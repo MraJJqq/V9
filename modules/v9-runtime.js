@@ -11,11 +11,9 @@ try{localStorage.removeItem("vegas-v9-signal-lifecycle-v1")}catch(_){}
 let pageLifecycle=null;
 const isRuntimeHidden=()=>pageLifecycle?pageLifecycle.isSuspended():document.hidden;
 const app=document.getElementById("app"),rollingFrame=document.getElementById("rolling-cards-frame");
-const logoFrame=document.getElementById("logo-frame"),timeframeFrame=document.getElementById("timeframe-frame");
+const logoFrame=document.getElementById("logo-frame");
 const klineHost=document.getElementById("kline-host"),RANDOM_START="vegas-v9-last-random-start";
-const TIMEFRAME_STORAGE="vegas-v9-selected-timeframe",VALID_TIMEFRAMES=new Set(["1H","2H","4H","8H","D"]);
-let timeframe="4H";
-try{const saved=localStorage.getItem(TIMEFRAME_STORAGE);if(VALID_TIMEFRAMES.has(saved))timeframe=saved;}catch(_){}
+const timeframe="4H";
 let destroyed=false,logoIndex=0,rotationTimer=null,transitionTimer=null,interactionResumeTimer=null,userRotationPaused=false;
 let transitionActive=false,activeTarget=null,queuedTarget=null;
 let quoteBusy=false,foregroundInterval=null,quoteAbort=null;
@@ -31,7 +29,6 @@ const GATE_INSTRUMENTS=INSTRUMENTS.map(item=>Object.freeze({...item,gateContract
 if(GATE_INSTRUMENTS.some(item=>!item.gateContract))throw new Error("V9 Gate contract mapping incomplete");
 function sendLogoSymbol(index=logoIndex){const item=sessionQueue[index];if(item&&logoFrame?.contentWindow)logoFrame.contentWindow.postMessage({type:"VEGAS_LOGO_SET_SYMBOL",symbol:item.symbol},location.origin);}
 function sendLogoTimeframe(value=timeframe){if(logoFrame?.contentWindow)logoFrame.contentWindow.postMessage({type:"VEGAS_LOGO_SET_TIMEFRAME",timeframe:value},location.origin);}
-function applyTimeframe(next){if(!VALID_TIMEFRAMES.has(next)||next===timeframe)return;timeframe=next;try{localStorage.setItem(TIMEFRAME_STORAGE,next)}catch(_){}sendLogoTimeframe(next);const item=sessionQueue[logoIndex];if(item)void controller.select(item.symbol,GATE_CONTRACTS[item.symbol],next);}
 function sendLogoState(index=logoIndex,value=timeframe){sendLogoSymbol(index);sendLogoTimeframe(value);}
 function setInteractionLock(source,active){
  if(destroyed)return;
@@ -155,17 +152,14 @@ async function refreshCardQuotes(){
 function startForegroundTimers(){if(destroyed||isRuntimeHidden())return;if(!foregroundInterval)foregroundInterval=lifecycle.interval(()=>{refreshCardQuotes();void controller.refresh();},300000);}
 function stopForegroundTimers(){foregroundInterval?.();foregroundInterval=null;quoteAbort?.abort();quoteAbort=null;}
 function suspendRuntime(){if(destroyed)return;interactionLocks.clear();if(interactionResumeTimer!==null){clearTimeout(interactionResumeTimer);interactionResumeTimer=null;}document.documentElement.classList.add("vegas-page-hidden");stopForegroundTimers();stopSymbolRotation();controller.suspend();}
-function resumeRuntime(){if(destroyed||isRuntimeHidden())return;document.documentElement.classList.remove("vegas-page-hidden");controller.resume();syncTimeframeFrame();refreshDrawingLayout();startForegroundTimers();startSymbolRotation();refreshCardQuotes();}
+function resumeRuntime(){if(destroyed||isRuntimeHidden())return;document.documentElement.classList.remove("vegas-page-hidden");controller.resume();refreshDrawingLayout();startForegroundTimers();startSymbolRotation();refreshCardQuotes();}
 function teardown(){if(destroyed)return;destroyed=true;drawingTools.destroy();if(interactionResumeTimer!==null)clearTimeout(interactionResumeTimer);interactionLocks.clear();pageLifecycle?.destroy();stopForegroundTimers();stopSymbolRotation();controller.destroy();rotationPause.destroy();view.destroy();lifecycle.destroy();}
 pageLifecycle=createPageLifecycle({documentRef:document,windowRef:window,onSuspend:suspendRuntime,onResume:resumeRuntime,onPageHideFinal:teardown});
 document.documentElement.classList.toggle("vegas-page-hidden",isRuntimeHidden());
 lifecycle.listen(window,"beforeunload",teardown,{once:true});
 lifecycle.listen(logoFrame,"load",()=>{if(!isRuntimeHidden()){if(transitionActive&&activeTarget)sendLogoState(activeTarget.symbolIndex,timeframe);else sendLogoState();}});
-function syncTimeframeFrame(){if(!isRuntimeHidden()&&timeframeFrame?.contentWindow)timeframeFrame.contentWindow.postMessage({type:"VEGAS_TIMEFRAME_SET",timeframe},location.origin);}
-lifecycle.listen(timeframeFrame,"load",syncTimeframeFrame);
 lifecycle.listen(window,"message",event=>{
  if(event.origin!==location.origin)return;
- if(event.source===timeframeFrame?.contentWindow){if(event.data?.type==="VEGAS_TIMEFRAME_SELECT"&&typeof event.data.timeframe==="string")applyTimeframe(event.data.timeframe);if(event.data?.type==="VEGAS_TIMEFRAME_READY")return;return;}
  if(event.source!==window)return;
  if(event.data?.type==="VEGAS_CARD_INTERACTION"&&typeof event.data.active==="boolean"){setInteractionLock("rolling-cards",event.data.active);return;}
  if(event.data?.type==="VEGAS_CARD_SELECT"&&typeof event.data.symbol==="string"){const i=sessionQueue.findIndex(x=>x.symbol===event.data.symbol);if(i>=0)transitionToIndex(i);}
@@ -177,6 +171,6 @@ function initializeCards(){
  return ready;
 }
 if(!initializeCards()&&document.readyState!=="complete")lifecycle.listen(window,"load",initializeCards,{once:true});
-selectSymbol(sessionQueue[logoIndex].symbol,true);startSymbolRotation();syncTimeframeFrame();refreshCardQuotes();startForegroundTimers();
+selectSymbol(sessionQueue[logoIndex].symbol,true);startSymbolRotation();refreshCardQuotes();startForegroundTimers();
 window.V9Kline=Object.freeze({select:selectSymbol,refresh:()=>controller.refresh(),get state(){return controller.state;}});
 console.info("[VEGAS V9] mounted",INSTRUMENTS.length,"Gate K-line + local cards");
