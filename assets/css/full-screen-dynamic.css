@@ -43,11 +43,3 @@ body{position:fixed;inset:0;overscroll-behavior:none}
 /* Drawing strokes follow the existing K-line symbol transition. */
 #v9-drawing-layer{opacity:1;transition:opacity 1.5s ease-in-out}
 #app.is-symbol-transitioning #v9-drawing-layer{opacity:0}
-
-
-
-/* Period wheel: full-screen iframe retains the supplied wheel viewport geometry.
-   Clip hit-testing to its lower-left footprint so K-line and drawing gestures remain available. */
-#timeframe-frame{position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;height:100dvh!important;margin:0!important;padding:0!important;border:0!important;background:transparent!important;z-index:2000!important;pointer-events:auto;clip-path:inset(72% 78% 0 0);-webkit-clip-path:inset(72% 78% 0 0);}
-
-@media(orientation:landscape){#timeframe-frame{clip-path:inset(62% 78% 0 0);-webkit-clip-path:inset(62% 78% 0 0);}}
