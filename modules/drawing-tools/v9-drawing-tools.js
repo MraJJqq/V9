@@ -211,20 +211,38 @@ export function mountV9DrawingTools({app,onModeChange=()=>{}}){
   if(b.dataset.action==="pen")setEnabled(!enabled);
   if(b.dataset.action==="clear"){clearHold();active=null;activeId=null;strokes=[];save();redraw();}
  }
- // iOS may leave synthesized click targeting stale coordinates after orientation changes.
- // Use the actual PointerEvent target and coordinates for touch/pen activation.
- bar.addEventListener("pointerup",e=>{
+ // Track the complete toolbar pointer lifecycle; invalidate taps across viewport rotation.
+ let toolbarPointer=null;
+ function cancelToolbarPointer(){
+  if(!toolbarPointer)return;
+  const id=toolbarPointer.pointerId;toolbarPointer=null;
+  try{if(bar.hasPointerCapture(id))bar.releasePointerCapture(id);}catch(_){}
+ }
+ bar.addEventListener("pointerdown",e=>{
   if(e.button!==0||!e.isPrimary)return;
-  const b=e.target.closest("button");if(!b)return;
+  const b=e.target.closest("button");if(!b||!bar.contains(b))return;
+  toolbarPointer={pointerId:e.pointerId,button:b};
+  try{bar.setPointerCapture(e.pointerId);}catch(_){}
+ });
+ bar.addEventListener("pointerup",e=>{
+  const state=toolbarPointer;if(!state||state.pointerId!==e.pointerId)return;
+  toolbarPointer=null;
+  try{if(bar.hasPointerCapture(e.pointerId))bar.releasePointerCapture(e.pointerId);}catch(_){}
+  const b=state.button;if(!b.isConnected||!bar.contains(b))return;
   const r=b.getBoundingClientRect();
   if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)return;
   e.preventDefault();runToolbarAction(b);
  });
+ const cancelToolbarEvent=e=>{if(toolbarPointer&&toolbarPointer.pointerId===e.pointerId)cancelToolbarPointer();};
+ bar.addEventListener("pointercancel",cancelToolbarEvent);
+ bar.addEventListener("lostpointercapture",cancelToolbarEvent);
  // Keep keyboard and assistive-technology activation.
  bar.addEventListener("click",e=>{
   if(e.detail!==0)return;
   runToolbarAction(e.target.closest("button"));
  });
+ window.addEventListener("orientationchange",cancelToolbarPointer);
+ window.addEventListener("resize",cancelToolbarPointer);
  canvas.addEventListener("pointerdown",down);canvas.addEventListener("pointermove",move);
  canvas.addEventListener("pointerup",up);canvas.addEventListener("pointercancel",up);
  canvas.addEventListener("contextmenu",e=>e.preventDefault());
@@ -232,14 +250,16 @@ export function mountV9DrawingTools({app,onModeChange=()=>{}}){
  const observer=new ResizeObserver(resize);observer.observe(app);resize();
  function refreshLayout(){
   if(destroyed)return;
+  cancelToolbarPointer();
   resize();
   // Force a fresh layout read for the toolbar and both hit targets after iOS rotation.
   bar.getBoundingClientRect();
   for(const button of bar.querySelectorAll("button"))button.getBoundingClientRect();
  }
  function destroy(){
-  if(destroyed)return;destroyed=true;clearHold();if(active?.points?.length){strokes.push(active);save();}
+  if(destroyed)return;destroyed=true;cancelToolbarPointer();clearHold();if(active?.points?.length){strokes.push(active);save();}
   active=null;activeId=null;observer.disconnect();document.removeEventListener("gesturestart",preventGesture);document.removeEventListener("gesturechange",preventGesture);
+  window.removeEventListener("orientationchange",cancelToolbarPointer);window.removeEventListener("resize",cancelToolbarPointer);
   canvas.removeEventListener("pointerdown",down);canvas.removeEventListener("pointermove",move);canvas.removeEventListener("pointerup",up);canvas.removeEventListener("pointercancel",up);
   canvas.remove();bar.remove();onModeChange(false);
  }
