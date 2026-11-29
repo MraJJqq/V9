@@ -154,8 +154,17 @@ html, body {
 
   const wrap = () => {
     const h = H();
-    if (tf.scrollTop < h * 1.5) tf.scrollTop += h;
-    else if (tf.scrollTop > h * 2.5) tf.scrollTop -= h;
+    if (tf.scrollTop < h * 1.5) {
+      tf.scrollTop += h;
+      if (activeIndex >= 0) activeIndex += n;
+      return true;
+    }
+    if (tf.scrollTop > h * 2.5) {
+      tf.scrollTop -= h;
+      if (activeIndex >= 0) activeIndex -= n;
+      return true;
+    }
+    return false;
   };
 
   let timer, pointerDown = false, settling = false, finalizing = false;
@@ -198,6 +207,7 @@ html, body {
   }, { passive: true });
   tf.addEventListener('scroll', () => {
     if (finalizing) return;
+    wrap();
     mark();
     finishScroll();
   }, { passive: true });
