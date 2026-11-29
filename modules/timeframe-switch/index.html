@@ -158,14 +158,27 @@ html, body {
     else if (tf.scrollTop > h * 2.5) tf.scrollTop -= h;
   };
 
-  let timer, pointerDown = false, settling = false;
+  let timer, pointerDown = false, settling = false, finalizing = false;
   const finishScroll = () => {
     clearTimeout(timer);
     settling = true;
     timer = setTimeout(() => {
+      if (pointerDown) return;
+      finalizing = true;
+      tf.style.scrollSnapType = 'none';
       wrap();
-      settling = false;
       mark();
+      if (activeIndex >= 0) {
+        tf.scrollTop = centerOf(activeIndex);
+        mark();
+      }
+      requestAnimationFrame(() => {
+        tf.style.scrollSnapType = '';
+        requestAnimationFrame(() => {
+          finalizing = false;
+          settling = false;
+        });
+      });
     }, 120);
   };
   tf.addEventListener('pointerdown', () => {
@@ -184,6 +197,7 @@ html, body {
     finishScroll();
   }, { passive: true });
   tf.addEventListener('scroll', () => {
+    if (finalizing) return;
     mark();
     finishScroll();
   }, { passive: true });
