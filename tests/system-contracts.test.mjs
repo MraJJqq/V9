@@ -55,17 +55,16 @@ test("logo consumes catalog-owned identity", async () => {
   assert.match(logo, /ROOT\+entry\[1\]/);
 });
 
-test("five timeframe controls and the full-screen stylesheet own the outer iframe geometry", async () => {
+test("period wheel preserves the supplied visuals and uses a clipped full-screen host", async () => {
   const html = await source("modules/timeframe-switch/index.html");
-  const host = await source("modules/timeframe-switch/host.css");
   const full = await source("assets/css/full-screen-dynamic.css");
-  const buttons = [...html.matchAll(/<button aria-pressed="(?:true|false)">([^<]+)<\/button>/g)].map(match => match[1]);
-  assert.deepEqual(buttons, ["1H", "2H", "4H", "8H", "D"]);
-  assert.match(html, /height:\s*20%/);
-  assert.match(html, /flex:\s*0\s+0\s+20%/);
-  assert.doesNotMatch(host, /#app\s+#timeframe-frame\s*\{[^}]*\bheight\s*:/);
-  assert.match(full, /#timeframe-frame\{[^}]*height:calc\(100vh/);
-  assert.match(full, /#timeframe-frame\{height:calc\(100dvh/);
+  assert.match(html, /var P=\['𝟏𝐇','𝟐𝐇','𝟒𝐇','𝟖𝐇','𝐃'\]/);
+  assert.match(html, /var RAW=\['1H','2H','4H','8H','D'\]/);
+  assert.match(html, /periodchange/);
+  assert.match(html, /VEGAS_TIMEFRAME_SELECT/);
+  assert.match(html, /VEGAS_TIMEFRAME_READY/);
+  assert.match(full, /#timeframe-frame\{[^}]*z-index:2000/);
+  assert.match(full, /clip-path:inset\(60% 76% 0 0\)/);
 });
 
 test("K-line host fills the viewport and both canvases share its geometry and viewport", async () => {
@@ -173,11 +172,9 @@ test("host, cards, timeframe and Logo retain their message integration contracts
   assert.match(runtime, /event\.origin!==location\.origin/);
   assert.match(runtime, /vegas-v9-selected-timeframe/);
   assert.match(runtime, /vegas-v9-last-random-start/);
-  assert.match(runtime, /vegas-v6-selected-timeframe/);
-  assert.match(runtime, /localStorage\.setItem\(STORAGE,saved\)/);
   assert.match(runtime, /vegas-v6-last-random-start/);
   assert.match(runtime, /event\.source===timeframeFrame\?\.contentWindow/);
-  assert.match(runtime, /localStorage\.setItem\(STORAGE,next\)/);
+  assert.match(runtime, /localStorage\.setItem\(TIMEFRAME_STORAGE,next\)/);
   assert.match(runtime, /VEGAS_TIMEFRAME_READY/);
   assert.match(timeframe, /VEGAS_TIMEFRAME_READY/);
   assert.match(runtime, /VEGAS_CARD_INTERACTION/);
