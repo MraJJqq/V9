@@ -41,7 +41,10 @@ var last=performance.now();
 function tick(now){var dt=Math.min(32,now-last)/16.67;last=now;if(!drag){if(target===null){rot+=vel*dt;vel*=Math.pow(.93,dt);if(Math.abs(vel)<.35)target=Math.round((rot+vel*6)/STEP)*STEP}if(target!==null){var f=(target-rot)*.16*dt;vel=(vel+f)*Math.pow(.78,dt);rot+=vel*dt;if(Math.abs(target-rot)<.02&&Math.abs(vel)<.02){rot=target;vel=0;reportSelection()}}}render();requestAnimationFrame(tick)}
 function onMessage(event){if(event.origin!==location.origin||event.source!==parent)return;var data=event.data;if(!data||typeof data!=="object")return;if(data.type==="VEGAS_TIMEFRAME_SET"&&P.indexOf(data.timeframe)>=0)setTimeframe(data.timeframe)}
 addEventListener("message",onMessage);
-addEventListener("resize",function(){measure();render()},{passive:true});
+function syncViewport(){requestAnimationFrame(function(){measure();render()})}
+addEventListener("resize",syncViewport,{passive:true});
+addEventListener("orientationchange",function(){requestAnimationFrame(function(){requestAnimationFrame(syncViewport)})},{passive:true});
+if(window.visualViewport)window.visualViewport.addEventListener("resize",syncViewport,{passive:true});
 measure();render();parent.postMessage({type:"VEGAS_TIMEFRAME_READY"},location.origin);requestAnimationFrame(tick);
 })();
 </script>
