@@ -38,13 +38,16 @@ function render(){
   var idx=((Math.round(pos)%N)+N)%N;
   if(idx!==cur){cur=idx;wheel.dispatchEvent(new CustomEvent('periodchange',{detail:RAW[idx],bubbles:true}))}
 }
-var last=performance.now();
+var last=performance.now(),pendingPeriod=null;
 function tick(now){
   var dt=Math.min(32,now-last)/16.67;last=now;
   if(!drag){
     if(target===null){pos+=vel*dt;vel*=Math.pow(0.93,dt);if(Math.abs(vel)<0.005)target=Math.round(pos+vel*6)}
     if(target!==null){var f=(target-pos)*0.16*dt;vel=(vel+f)*Math.pow(0.78,dt);pos+=vel*dt;
       if(Math.abs(target-pos)<0.0003&&Math.abs(vel)<0.0003){pos=target;vel=0}}
+  }
+  if(!drag&&target!==null&&Math.abs(target-pos)<0.0003&&Math.abs(vel)<0.0003&&pendingPeriod!==null){
+    parent.postMessage({type:'VEGAS_TIMEFRAME_CHANGE',timeframe:pendingPeriod},location.origin);pendingPeriod=null;
   }
   render();requestAnimationFrame(tick);
 }
@@ -65,7 +68,7 @@ wheel.addEventListener('wheel',function(e){
   e.preventDefault();target=null;pos+=e.deltaY*0.0025;vel=0;
   clearTimeout(idle);idle=setTimeout(function(){target=Math.round(pos)},90);
 },{passive:false});
-wheel.addEventListener('periodchange',function(e){parent.postMessage({type:'VEGAS_TIMEFRAME_CHANGE',timeframe:e.detail},location.origin)});
+wheel.addEventListener('periodchange',function(e){pendingPeriod=e.detail});
 window.addEventListener('message',function(e){
   if(e.origin!==location.origin||e.source!==parent)return;
   if(e.data&&e.data.type==='VEGAS_TIMEFRAME_SET'&&RAW.indexOf(e.data.timeframe)>=0){
