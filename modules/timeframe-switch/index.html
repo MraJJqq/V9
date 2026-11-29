@@ -42,7 +42,7 @@ html, body {
   gap: 0;
   perspective: 700px;
   overflow-y: auto;
-  scroll-snap-type: y mandatory;
+  scroll-snap-type: none;
   overscroll-behavior: contain;
   touch-action: pan-y;
   -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 20.833%, #000 79.167%, transparent 100%);
@@ -58,7 +58,7 @@ html, body {
   height: 20%;
   min-height: 0;
   flex: 0 0 20%;
-  scroll-snap-align: center;
+
   font: 700 clamp(18.67px, 2.87vh, 29.33px)/1.05 'Chakra Petch', sans-serif;
   color: var(--mute);
   cursor: pointer;
@@ -110,24 +110,34 @@ html, body {
   const centerOf = i => all[i].offsetTop + all[i].offsetHeight / 2 - tf.clientHeight / 2;
   const H = () => all[n].offsetTop - all[0].offsetTop;
   let selected = '';
+  let scrolling = false;
+  let snapping = false;
+  let settleTimer = 0;
+  let scrollFrame = 0;
 
-  const mark = (notify = true) => {
+  const nearest = () => {
     const mid = tf.scrollTop + tf.clientHeight / 2;
-    let best = 0, d = Infinity;
-    all.forEach((b, i) => {
-      const x = Math.abs(b.offsetTop + b.offsetHeight / 2 - mid);
-      if (x < d) { d = x; best = i; }
+    let best = 0, distance = Infinity;
+    all.forEach((button, index) => {
+      const center = button.offsetTop + button.offsetHeight / 2;
+      const delta = Math.abs(center - mid);
+      if (delta < distance) { distance = delta; best = index; }
     });
-    const key = all[best].textContent.trim();
-    const step = all[best].offsetHeight || 1;
-    all.forEach((b, i) => {
-      b.setAttribute('aria-pressed', i === best);
-      if (i === best) {
-        b.style.filter = '';
+    return { index: best, distance };
+  };
+
+  const applySelection = (index, notify = true) => {
+    const key = all[index].textContent.trim();
+    const mid = tf.scrollTop + tf.clientHeight / 2;
+    const step = all[index].offsetHeight || 1;
+    all.forEach((button, i) => {
+      button.setAttribute('aria-pressed', i === index);
+      if (i === index) {
+        button.style.filter = '';
       } else {
-        const distance = Math.abs(b.offsetTop + b.offsetHeight / 2 - mid);
-        const blur = Math.min(2, Math.max(0, (distance / step - 0.25) * 0.8));
-        b.style.filter = `blur(${blur.toFixed(2)}px)`;
+        const center = button.offsetTop + button.offsetHeight / 2;
+        const blur = Math.min(2, Math.max(0, (Math.abs(center - mid) / step - 0.25) * 0.8));
+        button.style.filter = `blur(${blur.toFixed(2)}px)`;
       }
     });
     if (notify && key !== selected) {
@@ -138,23 +148,76 @@ html, body {
     }
   };
 
+  const clearSelection = () => {
+    all.forEach(button => {
+      button.setAttribute('aria-pressed', 'false');
+      button.style.filter = '';
+    });
+  };
+
   const wrap = () => {
     const h = H();
     if (tf.scrollTop < h * 1.5) tf.scrollTop += h;
     else if (tf.scrollTop > h * 2.5) tf.scrollTop -= h;
   };
 
-  let timer;
-  tf.addEventListener('scroll', () => {
-    mark();
-    clearTimeout(timer);
-    timer = setTimeout(wrap, 120);
-  }, { passive: true });
+  const finishSnap = () => {
+    if (!snapping) return;
+    snapping = false;
+    scrolling = false;
+    clearTimeout(settleTimer);
+    const { index } = nearest();
+    applySelection(index);
+  };
+
+  const beginSnap = () => {
+    if (snapping) return;
+    wrap();
+    const { index, distance } = nearest();
+    if (distance <= 1.5) {
+      scrolling = false;
+      applySelection(index);
+      return;
+    }
+    snapping = true;
+    const target = centerOf(index);
+    tf.scrollTo({ top: target, behavior: 'smooth' });
+    clearTimeout(settleTimer);
+    settleTimer = setTimeout(finishSnap, 260);
+  };
+
+  const onScroll = () => {
+    if (!scrolling) {
+      scrolling = true;
+      clearSelection();
+    }
+    if (scrollFrame) return;
+    scrollFrame = requestAnimationFrame(() => {
+      scrollFrame = 0;
+      wrap();
+    });
+    clearTimeout(settleTimer);
+    settleTimer = setTimeout(() => {
+      if (snapping) finishSnap();
+      else beginSnap();
+    }, 220);
+  };
+
+  tf.addEventListener('scroll', onScroll, { passive: true });
+  tf.addEventListener('scrollend', () => {
+    if (snapping) finishSnap();
+    else if (scrolling) beginSnap();
+  });
 
   tf.addEventListener('click', e => {
-    const b = e.target.closest('button');
-    if (!b) return;
-    tf.scrollTo({ top: centerOf(all.indexOf(b)), behavior: 'smooth' });
+    const button = e.target.closest('button');
+    if (!button) return;
+    scrolling = true;
+    snapping = false;
+    clearSelection();
+    tf.scrollTo({ top: centerOf(all.indexOf(button)), behavior: 'smooth' });
+    clearTimeout(settleTimer);
+    settleTimer = setTimeout(() => beginSnap(), 220);
   });
 
   const setFromParent = value => {
@@ -170,7 +233,7 @@ html, body {
       selected = value;
       all.forEach((b, i) => b.setAttribute('aria-pressed', i === best));
       tf.scrollTo({ top: centerOf(best), behavior: 'auto' });
-      mark(false);
+      applySelection(best, false);
     }
   };
 
@@ -182,7 +245,7 @@ html, body {
   });
 
   tf.scrollTop = centerOf(2 * n + pressedIdx);
-  mark(false);
+  applySelection(2 * n + pressedIdx, false);
   // Parent sends the persisted selection only after this listener is ready.
   window.parent.postMessage({ type: 'VEGAS_TIMEFRAME_READY' }, location.origin);
 })();
