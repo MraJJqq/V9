@@ -59,7 +59,7 @@ test("period wheel preserves the supplied visuals and uses a clipped full-screen
   const html = await source("modules/timeframe-switch/index.html");
   const full = await source("assets/css/full-screen-dynamic.css");
   assert.match(html, /var P=\['𝟏𝐇','𝟐𝐇','𝟒𝐇','𝟖𝐇','𝐃'\]/);
-  assert.match(html, /var RAW=\['1H','2H','4H','8H','D'\]/);
+  assert.match(html, /RAW=\['1H','2H','4H','8H','D'\]/);
   assert.match(html, /periodchange/);
   assert.match(html, /VEGAS_TIMEFRAME_SELECT/);
   assert.match(html, /VEGAS_TIMEFRAME_READY/);
