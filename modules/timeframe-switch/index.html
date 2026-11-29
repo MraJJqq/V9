@@ -120,6 +120,14 @@ html, body {
       if (x < d) { d = x; best = i; }
     });
 
+    const step = all[best].offsetHeight || 1;
+    if (activeIndex >= 0 && best !== activeIndex) {
+      const currentDistance = Math.abs(
+        all[activeIndex].offsetTop + all[activeIndex].offsetHeight / 2 - mid
+      );
+      if (d + step * 0.12 >= currentDistance) best = activeIndex;
+    }
+
     const key = all[best].textContent.trim();
     activeIndex = best;
     all.forEach((b, i) => {
@@ -159,31 +167,33 @@ html, body {
     return false;
   };
 
-  let timer, pointerDown = false, finalizing = false;
+  let timer, pointerDown = false, settling = false, finalizing = false;
   const finishScroll = () => {
     clearTimeout(timer);
-    if (pointerDown || finalizing) return;
+    settling = true;
     timer = setTimeout(() => {
-      if (pointerDown || finalizing) return;
+      if (pointerDown) return;
       finalizing = true;
       tf.style.scrollSnapType = 'none';
       wrap();
       mark();
       if (activeIndex >= 0) {
         tf.scrollTop = centerOf(activeIndex);
-        mark(false);
+        mark();
       }
       requestAnimationFrame(() => {
         tf.style.scrollSnapType = '';
         requestAnimationFrame(() => {
           finalizing = false;
+          settling = false;
         });
       });
-    }, 180);
+    }, 120);
   };
   tf.addEventListener('pointerdown', () => {
     pointerDown = true;
     clearTimeout(timer);
+    settling = true;
   }, { passive: true });
   window.addEventListener('pointerup', () => {
     if (!pointerDown) return;
