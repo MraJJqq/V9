@@ -170,7 +170,7 @@ html, body {
     finishScroll();
   }, { passive: true });
   tf.addEventListener('scroll', () => {
-    if (!pointerDown && !settling) mark();
+    mark();
     finishScroll();
   }, { passive: true });
 
