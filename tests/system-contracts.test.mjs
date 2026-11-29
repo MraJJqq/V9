@@ -64,7 +64,8 @@ test("period wheel preserves the supplied visuals and uses a clipped full-screen
   assert.match(html, /VEGAS_TIMEFRAME_SELECT/);
   assert.match(html, /VEGAS_TIMEFRAME_READY/);
   assert.match(full, /#timeframe-frame\{[^}]*z-index:2000/);
-  assert.match(full, /clip-path:inset\(60% 76% 0 0\)/);
+  assert.match(full, /clip-path:inset\(72% 78% 0 0\)/);
+  assert.match(full, /orientation:landscape\)\{#timeframe-frame\{clip-path:inset\(62% 78% 0 0\)/);
 });
 
 test("K-line host fills the viewport and both canvases share its geometry and viewport", async () => {
