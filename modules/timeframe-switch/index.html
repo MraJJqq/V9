@@ -104,6 +104,7 @@ html, body {
   tf.prepend(...clone(), ...clone());
   tf.append(...clone(), ...clone());
   const all = [...tf.querySelectorAll('button')];
+  all.forEach(b => b.setAttribute('aria-pressed', 'false'));
 
   let centers = [];
   let step = 1;
