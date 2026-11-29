@@ -44,9 +44,7 @@ body{position:fixed;inset:0;overscroll-behavior:none}
 #v9-drawing-layer{opacity:1;transition:opacity 1.5s ease-in-out}
 #app.is-symbol-transitioning #v9-drawing-layer{opacity:0}
 
-/* Timeframe wheel: transparent independent panel within the global full-screen layout. */
-:root{--v9-timeframe-ch:clamp(34px,7vmin,72px)}
-#timeframe-frame{position:fixed!important;left:2.5vw!important;bottom:5vh!important;bottom:5dvh!important;width:calc(var(--v9-timeframe-ch)*1.8)!important;height:calc(var(--v9-timeframe-ch)*6.4)!important;max-width:none!important;max-height:none!important;margin:0!important;padding:0!important;border:0!important;box-sizing:border-box;background:transparent!important;overflow:hidden!important;z-index:2000!important;display:block;pointer-events:auto;opacity:1}
+/* Timeframe wheel iframe is a transparent full-screen hit-test layer; its own #wheel keeps the supplied viewport-relative geometry. */
+#timeframe-frame{position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;height:100dvh!important;max-width:none!important;max-height:none!important;margin:0!important;padding:0!important;border:0!important;box-sizing:border-box;background:transparent!important;overflow:hidden!important;z-index:2000!important;display:block;pointer-events:auto;opacity:1}
 html.vegas-page-hidden #timeframe-frame{visibility:hidden;opacity:0}
-@media(orientation:landscape){:root{--v9-timeframe-ch:clamp(30px,7vmin,56px)}}
-@supports not(height:100dvh){#timeframe-frame{bottom:5vh!important}}
+@supports not(height:100dvh){#timeframe-frame{height:100vh!important}}
