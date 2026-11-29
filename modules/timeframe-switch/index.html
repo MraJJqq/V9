@@ -10,7 +10,7 @@ html,body{margin:0;width:100%;height:100%;background:transparent!important;overf
 #wheel{position:absolute;left:0;bottom:0;width:100%;height:100%;perspective:calc(var(--ch)*9);touch-action:none;cursor:grab;pointer-events:auto;background:transparent}
 .card{position:absolute;left:0;top:50%;width:var(--cw);height:var(--ch);margin-top:calc(var(--ch)/-2);border-radius:calc(var(--ch)*.3);background:linear-gradient(160deg,#2a2e36 0%,#14161b 60%,#0d0f13 100%);border:1px solid rgba(255,255,255,.08);backface-visibility:hidden;display:flex;align-items:center;justify-content:space-between;padding:0 calc(var(--ch)*.4);box-sizing:border-box;color:#aab0bb;font-weight:600;font-size:calc(var(--ch)*.46);letter-spacing:.04em;will-change:transform,opacity}
 .card i{width:calc(var(--ch)*.09);height:calc(var(--ch)*.09);border-radius:50%;background:#6ee7ff;opacity:0;box-shadow:0 0 10px #6ee7ff}
-@supports not (height:100dvh){#root{--ch:min(40vw,27.7778vh)}}
+@supports not (height:100dvh){:root{--ch:min(40vw,27.7778vh)}}
 </style>
 </head>
 <body>
