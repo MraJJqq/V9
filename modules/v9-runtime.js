@@ -165,7 +165,7 @@ function syncTimeframeFrame(){if(!isRuntimeHidden()&&timeframeFrame?.contentWind
 lifecycle.listen(timeframeFrame,"load",syncTimeframeFrame);
 lifecycle.listen(window,"message",event=>{
  if(event.origin!==location.origin)return;
- if(event.source===timeframeFrame?.contentWindow){if(event.data?.type==="VEGAS_TIMEFRAME_SELECT"&&typeof event.data.timeframe==="string")applyTimeframe(event.data.timeframe);return;}
+ if(event.source===timeframeFrame?.contentWindow){if(event.data?.type==="VEGAS_TIMEFRAME_SELECT"&&typeof event.data.timeframe==="string")applyTimeframe(event.data.timeframe);if(event.data?.type==="VEGAS_TIMEFRAME_READY")return;return;}
  if(event.source!==window)return;
  if(event.data?.type==="VEGAS_CARD_INTERACTION"&&typeof event.data.active==="boolean"){setInteractionLock("rolling-cards",event.data.active);return;}
  if(event.data?.type==="VEGAS_CARD_SELECT"&&typeof event.data.symbol==="string"){const i=sessionQueue.findIndex(x=>x.symbol===event.data.symbol);if(i>=0)transitionToIndex(i);}
