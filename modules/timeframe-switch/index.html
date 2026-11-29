@@ -65,13 +65,15 @@ html, body {
   transform-style: preserve-3d;
   -webkit-tap-highlight-color: transparent;
   transition:
-    color .2s ease,
-    transform .22s cubic-bezier(.2,.8,.2,1),
-    filter .2s ease;
+    font-size .35s cubic-bezier(.2,.8,.2,1),
+    color .35s,
+    transform .35s cubic-bezier(.2,.8,.2,1),
+    filter .35s;
 }
 .tf button[aria-pressed="true"] {
+  font-size: clamp(28px, 4.3vh, 44px);
   color: var(--ink);
-  transform: translateZ(24px) scale(1.5);
+  transform: translateZ(24px);
   filter:
     drop-shadow(0 0 12px rgba(46,230,166,.7))
     drop-shadow(0 10px 14px rgba(0,0,0,.6));
@@ -104,60 +106,30 @@ html, body {
   tf.prepend(...clone(), ...clone());
   tf.append(...clone(), ...clone());
   const all = [...tf.querySelectorAll('button')];
-  all.forEach(b => b.setAttribute('aria-pressed', 'false'));
 
-  let centers = [];
-  let step = 1;
-  const measure = () => {
-    centers = all.map(b => b.offsetTop + b.offsetHeight / 2);
-    step = all[0].offsetHeight || 1;
-  };
-  measure();
-  const centerOf = i => centers[i] - tf.clientHeight / 2;
-  const H = () => centers[n] - centers[0];
+  const centerOf = i => all[i].offsetTop + all[i].offsetHeight / 2 - tf.clientHeight / 2;
+  const H = () => all[n].offsetTop - all[0].offsetTop;
   let selected = '';
-  let activeIndex = -1;
-  let rendered = new Set();
 
   const mark = (notify = true) => {
     const mid = tf.scrollTop + tf.clientHeight / 2;
-    let lo = 0, hi = centers.length - 1;
-    while (lo < hi) {
-      const m = (lo + hi) >> 1;
-      if (centers[m] < mid) lo = m + 1;
-      else hi = m;
-    }
-    let best = lo;
-    if (best > 0 && Math.abs(centers[best - 1] - mid) <= Math.abs(centers[best] - mid)) best--;
-
-    const d = Math.abs(centers[best] - mid);
-    if (activeIndex >= 0 && best !== activeIndex) {
-      const currentDistance = Math.abs(centers[activeIndex] - mid);
-      if (d + step * 0.12 >= currentDistance) best = activeIndex;
-    }
-
-    const key = all[best].textContent.trim();
-    activeIndex = best;
-    const nextRendered = new Set(rendered);
-    for (let i = Math.max(0, best - 2); i <= Math.min(all.length - 1, best + 2); i++) {
-      nextRendered.add(i);
-    }
-    nextRendered.forEach(i => {
-      const b = all[i];
-      if (!b) return;
-      const active = i === best;
-      if ((b.getAttribute('aria-pressed') === 'true') !== active) {
-        b.setAttribute('aria-pressed', String(active));
-      }
-      const distance = Math.abs(centers[i] - mid);
-      const blur = active ? 0 : Math.min(2, Math.max(0, (distance / step - 0.25) * 0.8));
-      const filter = active ? '' : `blur(${blur.toFixed(2)}px)`;
-      if (b.style.filter !== filter) b.style.filter = filter;
+    let best = 0, d = Infinity;
+    all.forEach((b, i) => {
+      const x = Math.abs(b.offsetTop + b.offsetHeight / 2 - mid);
+      if (x < d) { d = x; best = i; }
     });
-    rendered = new Set();
-    for (let i = Math.max(0, best - 2); i <= Math.min(all.length - 1, best + 2); i++) {
-      rendered.add(i);
-    }
+    const key = all[best].textContent.trim();
+    const step = all[best].offsetHeight || 1;
+    all.forEach((b, i) => {
+      b.setAttribute('aria-pressed', i === best);
+      if (i === best) {
+        b.style.filter = '';
+      } else {
+        const distance = Math.abs(b.offsetTop + b.offsetHeight / 2 - mid);
+        const blur = Math.min(2, Math.max(0, (distance / step - 0.25) * 0.8));
+        b.style.filter = `blur(${blur.toFixed(2)}px)`;
+      }
+    });
     if (notify && key !== selected) {
       selected = key;
       window.parent.postMessage({ type: 'VEGAS_TIMEFRAME_SELECT', timeframe: key }, location.origin);
@@ -168,80 +140,16 @@ html, body {
 
   const wrap = () => {
     const h = H();
-    if (tf.scrollTop < h * 1.5) {
-      tf.scrollTop += h;
-      if (activeIndex >= 0) activeIndex += n;
-      rendered = new Set([...rendered].map(i => i + n));
-      return true;
-    }
-    if (tf.scrollTop > h * 2.5) {
-      tf.scrollTop -= h;
-      if (activeIndex >= 0) activeIndex -= n;
-      rendered = new Set([...rendered].map(i => i - n));
-      return true;
-    }
-    return false;
+    if (tf.scrollTop < h * 1.5) tf.scrollTop += h;
+    else if (tf.scrollTop > h * 2.5) tf.scrollTop -= h;
   };
 
-  let timer, pointerDown = false, settling = false, finalizing = false;
-  const finishScroll = () => {
+  let timer;
+  tf.addEventListener('scroll', () => {
+    mark();
     clearTimeout(timer);
-    settling = true;
-    timer = setTimeout(() => {
-      if (pointerDown) return;
-      finalizing = true;
-      tf.style.scrollSnapType = 'none';
-      wrap();
-      mark();
-      if (activeIndex >= 0) {
-        tf.scrollTop = centerOf(activeIndex);
-        mark();
-      }
-      requestAnimationFrame(() => {
-        tf.style.scrollSnapType = '';
-        requestAnimationFrame(() => {
-          finalizing = false;
-          settling = false;
-        });
-      });
-    }, 120);
-  };
-  tf.addEventListener('pointerdown', () => {
-    pointerDown = true;
-    clearTimeout(timer);
-    settling = true;
+    timer = setTimeout(wrap, 120);
   }, { passive: true });
-  window.addEventListener('pointerup', () => {
-    if (!pointerDown) return;
-    pointerDown = false;
-    finishScroll();
-  }, { passive: true });
-  window.addEventListener('pointercancel', () => {
-    if (!pointerDown) return;
-    pointerDown = false;
-    finishScroll();
-  }, { passive: true });
-  let visualFrame = 0;
-  const scheduleVisualUpdate = () => {
-    if (visualFrame) return;
-    visualFrame = requestAnimationFrame(() => {
-      visualFrame = 0;
-      if (finalizing) return;
-      wrap();
-      mark();
-      finishScroll();
-    });
-  };
-  tf.addEventListener('scroll', scheduleVisualUpdate, { passive: true });
-
-  const refreshGeometry = () => {
-    measure();
-    mark(false);
-  };
-  window.addEventListener('resize', refreshGeometry, { passive: true });
-  if ('ResizeObserver' in window) {
-    new ResizeObserver(refreshGeometry).observe(tf);
-  }
 
   tf.addEventListener('click', e => {
     const b = e.target.closest('button');
