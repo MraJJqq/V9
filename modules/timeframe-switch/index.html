@@ -183,7 +183,7 @@ html, body {
     const target = centerOf(index);
     tf.scrollTo({ top: target, behavior: 'smooth' });
     clearTimeout(settleTimer);
-    settleTimer = setTimeout(finishSnap, 260);
+    settleTimer = setTimeout(finishSnap, 500);
   };
 
   const onScroll = () => {
@@ -200,7 +200,7 @@ html, body {
     settleTimer = setTimeout(() => {
       if (snapping) finishSnap();
       else beginSnap();
-    }, 220);
+    }, snapping ? 500 : 220);
   };
 
   tf.addEventListener('scroll', onScroll, { passive: true });
