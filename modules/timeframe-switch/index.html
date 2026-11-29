@@ -144,11 +144,34 @@ html, body {
     else if (tf.scrollTop > h * 2.5) tf.scrollTop -= h;
   };
 
-  let timer;
-  tf.addEventListener('scroll', () => {
-    mark();
+  let timer, pointerDown = false, settling = false;
+  const finishScroll = () => {
     clearTimeout(timer);
-    timer = setTimeout(wrap, 120);
+    settling = true;
+    timer = setTimeout(() => {
+      wrap();
+      settling = false;
+      mark();
+    }, 120);
+  };
+  tf.addEventListener('pointerdown', () => {
+    pointerDown = true;
+    clearTimeout(timer);
+    settling = true;
+  }, { passive: true });
+  window.addEventListener('pointerup', () => {
+    if (!pointerDown) return;
+    pointerDown = false;
+    finishScroll();
+  }, { passive: true });
+  window.addEventListener('pointercancel', () => {
+    if (!pointerDown) return;
+    pointerDown = false;
+    finishScroll();
+  }, { passive: true });
+  tf.addEventListener('scroll', () => {
+    if (!pointerDown && !settling) mark();
+    finishScroll();
   }, { passive: true });
 
   tf.addEventListener('click', e => {
