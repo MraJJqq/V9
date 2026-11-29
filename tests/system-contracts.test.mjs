@@ -206,3 +206,22 @@ test("EMA renders from available local history while backfill continues", async 
 });
 
 
+
+test("timeframe wheel preserves its supplied interaction and uses the V9 K-line bridge", async () => {
+  const html = await source("index.html");
+  const wheel = await source("modules/timeframe-switch/index.html");
+  const runtime = await source("modules/v9-runtime.js");
+  const full = await source("assets/css/full-screen-dynamic.css");
+  assert.match(html, /id="timeframe-frame"/);
+  assert.match(wheel, /periodchange/);
+  assert.match(wheel, /pendingPeriod/);
+  assert.match(wheel, /VEGAS_TIMEFRAME_CHANGE/);
+  assert.match(runtime, /TIMEFRAME_STORAGE/);
+  assert.match(runtime, /VALID_TIMEFRAMES/);
+  assert.match(runtime, /VEGAS_TIMEFRAME_CHANGE/);
+  assert.match(runtime, /controller\.select\(item\.symbol,GATE_CONTRACTS\[item\.symbol\],timeframe\)/);
+  assert.match(runtime, /},7000\)/);
+  assert.match(runtime, /},1500\)/);
+  assert.match(full, /#timeframe-frame\{position:fixed!important;inset:0!important/);
+  assert.match(full, /z-index:2000!important/);
+});
