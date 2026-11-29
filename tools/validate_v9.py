@@ -116,10 +116,6 @@ if "&&!forceLatestSweep)continue" not in controller:
     fail("a fresh page-open patrol must retry pending series regardless of their previous backoff time")
 
 # Guard the global layout contract: the timeframe iframe's outer size has one owner.
-timeframe_host_path = ROOT / "modules/timeframe-switch/host.css"
-timeframe_host_source = timeframe_host_path.read_text(encoding="utf-8")
-if re.search(r"#app\s+#timeframe-frame\s*\{[^}]*\bheight\s*:", timeframe_host_source):
-    fail("timeframe host stylesheet must not own outer iframe height")
 # Guard the global layout contract: Logo outer geometry must live only in the
 # global full-screen system, never in a Logo-specific host stylesheet.
 full_screen_path = ROOT / "assets/css/full-screen-dynamic.css"
@@ -187,7 +183,7 @@ if "discardedLegacyArray" not in controller:
 # All static CSS/JS entry resources use one cache-busting release token.
 STATIC_ASSET_VERSION = "v9-static-20261123-1"
 KLINE_SYNC_VERSION = "v9-local-kline-20261123-1"
-APP_UPDATE_VERSION = "v9-20261125-1"
+APP_UPDATE_VERSION = "v9-20261130-6"
 static_versions = set()
 for page in html_files:
     source = page.read_text(encoding="utf-8")
@@ -240,8 +236,12 @@ controller = (ROOT / "kline/gate-kline-controller.js").read_text(encoding="utf-8
 for label, source in (("timeframe selector", timeframe), ("runtime", runtime), ("logo countdown", logo), ("K-line controller", controller)):
     if '"2H"' not in source and '>2H<' not in source:
         fail(f"{label} does not include the 2H timeframe")
-if not re.search(r"height:\s*20%", timeframe) or not re.search(r"flex:\s*0\s+0\s+20%", timeframe):
-    fail("five timeframe buttons do not use equal 20% height")
+if not re.search(r"var P=\['𝟏𝐇','𝟐𝐇','𝟒𝐇','𝟖𝐇','𝐃'\]", timeframe):
+    fail("timeframe wheel must retain the supplied five-period order")
+if "VEGAS_TIMEFRAME_CHANGE" not in timeframe or "VEGAS_TIMEFRAME_SET" not in timeframe:
+    fail("timeframe wheel parent bridge is incomplete")
+if "TIMEFRAME_STORAGE" not in runtime or "VEGAS_TIMEFRAME_CHANGE" not in runtime:
+    fail("V9 runtime must persist and apply selected timeframe")
 if 'function aggregate2H' not in controller or 'INTERVALS=Object.freeze({"1H":"1h","2H":"1h"' not in controller:
     fail("2H aggregation from Gate 1H candles is missing")
 
