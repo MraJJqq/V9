@@ -213,11 +213,11 @@ html, body {
     const button = e.target.closest('button');
     if (!button) return;
     scrolling = true;
-    snapping = false;
+    snapping = true;
     clearSelection();
     tf.scrollTo({ top: centerOf(all.indexOf(button)), behavior: 'smooth' });
     clearTimeout(settleTimer);
-    settleTimer = setTimeout(() => beginSnap(), 220);
+    settleTimer = setTimeout(finishSnap, 260);
   });
 
   const setFromParent = value => {
@@ -230,6 +230,9 @@ html, body {
       if (x < d) { d = x; best = i; }
     });
     if (best >= 0) {
+      clearTimeout(settleTimer);
+      scrolling = false;
+      snapping = false;
       selected = value;
       all.forEach((b, i) => b.setAttribute('aria-pressed', i === best));
       tf.scrollTo({ top: centerOf(best), behavior: 'auto' });
