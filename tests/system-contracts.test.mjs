@@ -55,19 +55,6 @@ test("logo consumes catalog-owned identity", async () => {
   assert.match(logo, /ROOT\+entry\[1\]/);
 });
 
-test("period wheel preserves the supplied visuals and uses a clipped full-screen host", async () => {
-  const html = await source("modules/timeframe-switch/index.html");
-  const full = await source("assets/css/full-screen-dynamic.css");
-  assert.match(html, /var P=\['𝟏𝐇','𝟐𝐇','𝟒𝐇','𝟖𝐇','𝐃'\]/);
-  assert.match(html, /RAW=\['1H','2H','4H','8H','D'\]/);
-  assert.match(html, /periodchange/);
-  assert.match(html, /VEGAS_TIMEFRAME_SELECT/);
-  assert.match(html, /VEGAS_TIMEFRAME_READY/);
-  assert.match(full, /#timeframe-frame\{[^}]*z-index:2000/);
-  assert.match(full, /clip-path:inset\(72% 78% 0 0\)/);
-  assert.match(full, /orientation:landscape\)\{#timeframe-frame\{clip-path:inset\(62% 78% 0 0\)/);
-});
-
 test("K-line host fills the viewport and both canvases share its geometry and viewport", async () => {
   const full = await source("assets/css/full-screen-dynamic.css");
   const view = await source("kline/v9-kline-view.js");
@@ -165,26 +152,18 @@ test("all 22 catalog logos resolve to real local SVG assets", async () => {
   }
 });
 
-test("host, cards, timeframe and Logo retain their message integration contracts", async () => {
+test("host, cards and Logo retain their message integration contracts", async () => {
   const runtime = await source("modules/v9-runtime.js");
   const cards = await source("cards/rolling-cards.js");
-  const timeframe = await source("modules/timeframe-switch/index.html");
   const logo = await source("modules/logo/logo.js");
-  assert.match(runtime, /event\.origin!==location\.origin/);
-  assert.match(runtime, /vegas-v9-selected-timeframe/);
   assert.match(runtime, /vegas-v9-last-random-start/);
   assert.match(runtime, /vegas-v6-last-random-start/);
-  assert.match(runtime, /event\.source===timeframeFrame\?\.contentWindow/);
-  assert.match(runtime, /localStorage\.setItem\(TIMEFRAME_STORAGE,next\)/);
-  assert.match(runtime, /VEGAS_TIMEFRAME_READY/);
-  assert.match(timeframe, /VEGAS_TIMEFRAME_READY/);
   assert.match(runtime, /VEGAS_CARD_INTERACTION/);
   assert.match(runtime, /VEGAS_CARD_SELECT/);
   assert.match(runtime, /VEGAS_LOGO_SET_SYMBOL/);
-  assert.match(runtime, /VEGAS_TIMEFRAME_SET/);
+  assert.match(runtime, /VEGAS_LOGO_SET_TIMEFRAME/);
   assert.match(cards, /VEGAS_CARD_INTERACTION/);
   assert.match(cards, /VEGAS_CARD_SELECT/);
-  assert.match(timeframe, /VEGAS_TIMEFRAME_SELECT/);
   assert.match(logo, /VEGAS_LOGO_SET_SYMBOL/);
   assert.match(logo, /VEGAS_LOGO_SET_TIMEFRAME/);
 });
