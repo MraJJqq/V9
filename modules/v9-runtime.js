@@ -3,9 +3,9 @@ import { mountV9DrawingTools } from "./drawing-tools/v9-drawing-tools.js";
 import { createPageLifecycle } from "./shared/page-lifecycle-v9.js";
 import { INSTRUMENTS, GATE_CONTRACTS, createSessionQueue } from "./shared/universe-v9.js";
 import { createV9KlineView } from "../kline/v9-kline-view.js?v=v9-local-kline-20261123-1";
-import { createGateKlineController } from "../kline/gate-kline-controller.js?v=v9-local-kline-20261123-1";
+import { createGateKlineController } from "../kline/gate-kline-controller.js?v=v9-carousel-20261130-2";
 import { createKlineRotationPause } from "./kline-rotation-pause.js?v=v9-local-kline-20261123-1";
-import { mountV9KlineCarousel } from "../kline/v9-kline-carousel-adapter.js?v=v9-carousel-20261130-1";
+import { mountV9KlineCarousel } from "../kline/v9-kline-carousel-adapter.js?v=v9-carousel-20261130-2";
 
 const lifecycle=createLifecycleScope();
 try{localStorage.removeItem("vegas-v9-signal-lifecycle-v1")}catch(_){}
@@ -91,13 +91,13 @@ function selectSymbol(symbol,patrolOnOpen=false){
  const item=INSTRUMENTS.find(x=>x.symbol===symbol),contract=GATE_CONTRACTS[symbol];
  if(!item||!contract){console.warn("[VEGAS V9] Unknown symbol:",symbol);return false;}
  const index=sessionQueue.findIndex(x=>x.symbol===symbol);
- if(index>=0&&carousel&&index!==logoIndex){carousel.goTo(index);return true;}
+ if(index>=0&&carousel&&carousel.charts>=2&&index!==logoIndex){carousel.goTo(index);return true;}
  logoIndex=Math.max(0,index);sendLogoState();drawingTools.setSymbol(symbol);void controller.select(symbol,contract,timeframe,patrolOnOpen);return true;
 }
 function transitionToIndex(index){
  if(destroyed||isRuntimeHidden()||interactionLocks.size||!sessionQueue.length)return;
  const normalized=((index%sessionQueue.length)+sessionQueue.length)%sessionQueue.length;
- if(normalized!==logoIndex)carousel.goTo(normalized);
+ if(normalized!==logoIndex){if(carousel.charts>=2)carousel.goTo(normalized);else{logoIndex=normalized;const item=sessionQueue[normalized];sendLogoSymbol(normalized);drawingTools.setSymbol(item.symbol);void controller.select(item.symbol,GATE_CONTRACTS[item.symbol],timeframe);}}
 }
 function transitionToTimeframe(value){
  if(!VALID_TIMEFRAMES.has(value)||destroyed||isRuntimeHidden()||value===timeframe)return;
