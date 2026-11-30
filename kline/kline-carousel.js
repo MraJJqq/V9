@@ -7,7 +7,7 @@ function KlineCarousel(opt){
   var UP=opt.upColor||'#2de0a7',DN=opt.downColor||'#ff4d6d';
   var TOP=opt.top==null?0.14:opt.top,BOT=opt.bottom==null?0.86:opt.bottom;
   var SIDE=opt.side==null?0.05:opt.side,DIM=opt.dwellDim==null?0.4:opt.dwellDim;
-  var onSettle=opt.onSettle,onDrawOverlay=opt.onDrawOverlay,onTransition=opt.onTransition;
+  var onSettle=opt.onSettle,onDrawOverlay=opt.onDrawOverlay,onTransition=opt.onTransition,onGetRange=opt.onGetRange;
   var W=0,H=0,dpr=Math.min(window.devicePixelRatio||1,2),charts=[],N=0;
   function prep(arr){
     var d=[],lo=Infinity,hi=-Infinity;
@@ -23,6 +23,7 @@ function KlineCarousel(opt){
   }
   var pos=0,vel=0,target=0,dragging=false,settled=false,soft=false;
   var settleT=0,lastTouch=0,lastNow=0,lastDraw=0,lastSid=0,raf=0,dimA=[],paused=false,destroyed=false;
+  function expandRange(c,id){if(typeof onGetRange!=='function')return;var r=onGetRange(id);if(!r||!Number.isFinite(r.min)||!Number.isFinite(r.max))return;c.lo=Math.min(c.lo,r.min);c.hi=Math.max(c.hi,r.max);c.log=c.lo>0}
   function resetState(){N=charts.length;dimA=[];for(var i=0;i<N;i++)dimA.push(1);lastDraw=0}
   function resize(){W=cv.clientWidth;H=cv.clientHeight;cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr);ctx.setTransform(dpr,0,0,dpr,0,0);lastDraw=0}
   function sidOf(j){return N?((j%N)+N)%N:0}
@@ -78,8 +79,8 @@ function KlineCarousel(opt){
   var ro=null;if(window.ResizeObserver){ro=new ResizeObserver(resize);ro.observe(cv)}else window.addEventListener('resize',resize);
   resize();start();
   return {
-    setCharts:function(list){charts=(list||[]).map(prep);resetState()},
-    setChart:function(i,candles){charts[i]=prep(candles);if(charts.length!==N)resetState();else lastDraw=0},
+    setCharts:function(list){charts=(list||[]).map(prep);for(var i=0;i<charts.length;i++)expandRange(charts[i],i);resetState()},
+    setChart:function(i,candles){charts[i]=prep(candles);expandRange(charts[i],i);if(charts.length!==N)resetState();else lastDraw=0},
     next:function(){if(N>1)snapTo(Math.round(target)+1,true)},
     prev:function(){if(N>1)snapTo(Math.round(target)-1,true)},
     goTo:function(i){if(N<2)return;var cur=sidOf(target),dlt=((i-cur)%N+N)%N;if(dlt>N/2)dlt-=N;snapTo(target+dlt,true)},
