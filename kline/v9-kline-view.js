@@ -1,5 +1,5 @@
 import { KlineCarousel } from "./kline-carousel.js?v=v9-local-kline-20261130-1";
-import { EMA_DEFS, calculateVegasEma } from "./v9-vegas-ema.js?v=v9-local-kline-20261123-1";
+import { EMA_DEFS, calculateEmaFrom } from "./v9-vegas-ema.js?v=v9-local-kline-20261123-1";
 
 export function createV9KlineView({host,onInteractionChange=()=>{},onSettle=()=>{}}){
  if(!host)throw new TypeError("K-line host element is required");
@@ -7,7 +7,8 @@ export function createV9KlineView({host,onInteractionChange=()=>{},onSettle=()=>
  canvas.setAttribute("aria-label","K线品种轮播");
  canvas.style.cssText="position:absolute;inset:0;width:100%;height:100%;display:block;z-index:0;background:transparent;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none";
  host.appendChild(canvas);
- const symbols=[],symbolIndex=new Map(),candlesByIndex=[],emaByIndex=[];
+ const symbols=[],symbolIndex=new Map(),candlesByIndex=[],emaByIndex=[],emaSourceRowsByIndex=[],fullEmaByIndex=[];
+ let activeCalculatedIndex=-1;
  let activeSymbol="",destroyed=false,wheelTimer=null;
  const activeSources=new Set(),activePointers=new Set();
  function interaction(source,active){
@@ -15,20 +16,47 @@ export function createV9KlineView({host,onInteractionChange=()=>{},onSettle=()=>
   if(active)activeSources.add(source);else activeSources.delete(source);
   if(was!==active)onInteractionChange(source,active);
  }
- function normalizeEma(values,rows,calculateMissing=false){
-  const result=new Map(),calculated=calculateMissing?calculateVegasEma(rows):null;
+ function normalizeEma(values,rows){
+  const result=new Map();
   for(const def of EMA_DEFS){
-   const raw=values?.[String(def.period)]??values?.[def.period],source=raw&&raw.length>=rows.length?raw:calculated?.get(def.period);
-   const out=new Float64Array(Math.min(120,rows.length));out.fill(NaN);
-   const start=source?Math.max(0,source.length-out.length):0;
-   for(let i=0;i<out.length;i++){const value=source?.[start+i];if(Number.isFinite(value)&&value>0)out[i]=value}
+   const raw=values?.[String(def.period)]??values?.[def.period],out=new Float64Array(Math.min(120,rows.length));out.fill(NaN);
+   const start=raw&&raw.length>=rows.length?Math.max(0,raw.length-out.length):0;
+   for(let i=0;i<out.length;i++){const value=raw?.[start+i];if(Number.isFinite(value)&&value>0)out[i]=value}
    result.set(def.period,out);
   }
   return result;
  }
  function setEmaAt(index,rows,values=null,calculateMissing=false){
   if(index<0||index>=symbols.length)return;
-  emaByIndex[index]=normalizeEma(values,rows,calculateMissing);
+  if(values){
+   emaByIndex[index]=normalizeEma(values,rows);
+   const full=new Map();let hasFull=false;
+   for(const def of EMA_DEFS){
+    const raw=values[String(def.period)]??values[def.period];
+    if(raw&&raw.length===rows.length){
+     const out=new Float64Array(raw.length);
+     for(let i=0;i<raw.length;i++)out[i]=Number.isFinite(raw[i])&&raw[i]>0?raw[i]:NaN;
+     full.set(def.period,out);hasFull=true;
+    }
+   }
+   if(hasFull){fullEmaByIndex[index]=full;emaSourceRowsByIndex[index]=rows.slice();activeCalculatedIndex=index}
+   else{fullEmaByIndex[index]=null;emaSourceRowsByIndex[index]=null}
+   return;
+  }
+  if(!calculateMissing){emaByIndex[index]=normalizeEma(null,rows);return}
+  if(activeCalculatedIndex!==index){
+   if(activeCalculatedIndex>=0){fullEmaByIndex[activeCalculatedIndex]=null;emaSourceRowsByIndex[activeCalculatedIndex]=null}
+   activeCalculatedIndex=index;
+  }
+  const previousRows=emaSourceRowsByIndex[index]||[];
+  let prefix=0;
+  while(prefix<Math.min(previousRows.length,rows.length)&&previousRows[prefix].t===rows[prefix].t&&previousRows[prefix].c===rows[prefix].c)prefix++;
+  const previous=fullEmaByIndex[index],full=new Map();
+  for(const def of EMA_DEFS)full.set(def.period,calculateEmaFrom(rows,def.period,previous?.get(def.period)||null,prefix));
+  emaSourceRowsByIndex[index]=rows.slice();fullEmaByIndex[index]=full;
+  const tail=new Map();
+  for(const def of EMA_DEFS){const source=full.get(def.period),out=new Float64Array(Math.min(120,rows.length)),start=Math.max(0,source.length-out.length);for(let i=0;i<out.length;i++)out[i]=source[start+i];tail.set(def.period,out)}
+  emaByIndex[index]=tail;
  }
  function drawOverlay(ctx,rows,g,id){
   const values=emaByIndex[id];if(!values||!rows.length||!Number.isFinite(g.lo)||!Number.isFinite(g.hi))return;
@@ -61,7 +89,7 @@ export function createV9KlineView({host,onInteractionChange=()=>{},onSettle=()=>
  });
  function setCarouselCharts(list){
   const rows=Array.isArray(list)?list:[];
-  symbols.length=0;symbolIndex.clear();candlesByIndex.length=0;emaByIndex.length=0;
+  symbols.length=0;symbolIndex.clear();candlesByIndex.length=0;emaByIndex.length=0;emaSourceRowsByIndex.length=0;fullEmaByIndex.length=0;activeCalculatedIndex=-1;emaSourceRowsByIndex.length=0;fullEmaByIndex.length=0;activeCalculatedIndex=-1;
   for(let i=0;i<rows.length;i++){
    const item=rows[i]||{},symbol=String(item.symbol||"");
    symbols.push(symbol);if(symbol)symbolIndex.set(symbol,i);
