@@ -107,7 +107,7 @@ function selectSymbol(symbol,patrolOnOpen=false){
  if(index<0)return false;
  if(patrolOnOpen)firstCarouselSettle=true;
  view.goTo(index);
- if(view.index()===index)onCarouselSettle(index);
+ if(view.ready()&&view.index()===index)onCarouselSettle(index);
  return true;
 }
 function transitionToIndex(index){
