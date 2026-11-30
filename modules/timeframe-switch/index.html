@@ -78,7 +78,11 @@ addEventListener('keydown',function(e){
 wheel.addEventListener('periodchange',function(e){pendingPeriod=e.detail});
 window.addEventListener('message',function(e){
   if(e.origin!==location.origin||e.source!==parent)return;
-  if(e.data&&e.data.type==='VEGAS_TIMEFRAME_SET'&&RAW.indexOf(e.data.timeframe)>=0){
+  if(e.data&&e.data.type==='VEGAS_TIMEFRAME_STEP'&&(e.data.delta===1||e.data.delta===-1)){
+    if(drag)return;
+    var base=target!==null?target:Math.round(pos);
+    target=base+e.data.delta;vel=0;
+  }else if(e.data&&e.data.type==='VEGAS_TIMEFRAME_SET'&&RAW.indexOf(e.data.timeframe)>=0){
     var index=RAW.indexOf(e.data.timeframe);pos=index;target=index;vel=0;cur=index;render();
   }
 });
