@@ -83,7 +83,7 @@ export function createV9KlineView({host,onInteractionChange=()=>{},onTransition=
   return min===Infinity?null:{min,max};
  }
  const engine=new KlineCarousel({
-  canvas,autoMs:7000,maxCandles:120,log:true,
+  canvas,autoMs:10000,maxCandles:120,log:true,
   upColor:"#26a69a",downColor:"#ef5350",
   onTransition:index=>{if(!destroyed)onTransition(index)},
   onSettle:index=>{if(!destroyed)onSettle(index)},
