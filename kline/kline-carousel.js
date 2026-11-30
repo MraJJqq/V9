@@ -25,7 +25,7 @@ function KlineCarousel(opt){
   var pos=0,vel=0,target=0,dragging=false,settled=false,soft=false;
   var settleT=0,lastTouch=0,lastNow=0,lastDraw=0,lastSid=0,raf=0,dimA=[],paused=false,destroyed=false;
   function expandRange(c,id){if(typeof onGetRange!=='function')return;var r=onGetRange(id);if(!r||!Number.isFinite(r.min)||!Number.isFinite(r.max))return;c.lo=Math.min(c.lo,r.min);c.hi=Math.max(c.hi,r.max);c.log=c.lo>0}
-  function resetState(){N=charts.length;dimA=[];for(var i=0;i<N;i++)dimA.push(1);lastDraw=0}
+  function resetState(){N=charts.length;dimA=[];for(var i=0;i<N;i++)dimA.push(1);settled=false;lastDraw=0}
   function resize(){W=cv.clientWidth;H=cv.clientHeight;cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr);ctx.setTransform(dpr,0,0,dpr,0,0);lastDraw=0}
   function sidOf(j){return N?((j%N)+N)%N:0}
   function alphaOf(d){return Math.pow(Math.max(0,1-Math.abs(d)*1.7),2.4)}
