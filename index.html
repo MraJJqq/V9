@@ -23,6 +23,22 @@
   <div id="rolling-cards-frame" aria-label="22张行情卡片滚动"><div id="ring"><div id="vp"></div></div></div>
   <div id="bottom-signal"></div>
 </main>
+<script>
+/* VEGAS_TIMEFRAME_ARROW_PROXY：主页面方向键代理，仅补齐周期上下键。 */
+window.addEventListener('keydown',function(e){
+  if(e.key!=='ArrowUp'&&e.key!=='ArrowDown')return;
+  var t=e.target;
+  if(t&&(t.isContentEditable||/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)))return;
+  e.preventDefault();
+  var frame=document.getElementById('timeframe-frame');
+  if(frame&&frame.contentWindow){
+    frame.contentWindow.postMessage({
+      type:'VEGAS_TIMEFRAME_STEP',
+      delta:e.key==='ArrowDown'?1:-1
+    },location.origin);
+  }
+});
+</script>
 <script src="./modules/shared/instrument-catalog.js?v=v9-static-20261130-18"></script>
 <script src="./cards/rolling-cards.js?v=v9-static-20261130-18" defer></script>
 <script type="module" src="./modules/v9-runtime.js?v=v9-20261130-18"></script>
