@@ -4,7 +4,7 @@ export function mountV9DrawingTools({app,onModeChange=()=>{}}){
  const canvas=document.createElement("canvas");canvas.id="v9-drawing-layer";canvas.setAttribute("aria-label","交易图表绘图层");
  const ctx=canvas.getContext("2d",{alpha:true});
  const bar=document.createElement("div");bar.id="v9-drawing-tools";
- bar.innerHTML='<button type="button" data-action="pen" aria-pressed="false" aria-label="画笔">✏️</button><button type="button" data-action="clear" aria-label="清空">🗑︎</button>';
+ bar.innerHTML='<button type="button" class="pd-btn" id="pd-pen" data-action="pen" aria-pressed="false" aria-label="画笔">✏️</button><button type="button" class="pd-btn off" id="pd-trash" data-action="clear" aria-label="清空">🗑️</button>';
  app.append(canvas,bar);
 
  let symbol="",enabled=false,dpr=Math.min(window.devicePixelRatio||1,2),strokes=[],active=null,activeId=null,destroyed=false,holdTimer=null;
@@ -100,7 +100,7 @@ export function mountV9DrawingTools({app,onModeChange=()=>{}}){
  }
  function save(){if(!symbol)return;try{localStorage.setItem(key(),JSON.stringify(strokes));}catch(e){console.warn("[VEGAS V9 drawing] save failed",e);}}
  function clearHold(){if(holdTimer!==null){clearTimeout(holdTimer);holdTimer=null;}}
- function finishActive(){clearHold();if(active?.points?.length){strokes.push(active);save();}active=null;activeId=null;}
+ function finishActive(){clearHold();if(active?.points?.length){strokes.push(active);save();setInk(strokes.length>0);}active=null;activeId=null;}
  function resize(){
   const rect=app.getBoundingClientRect(),nextDpr=Math.min(window.devicePixelRatio||1,2),w=Math.max(1,rect.width),h=Math.max(1,rect.height);
   if(viewW!==w||viewH!==h){const sx=w/viewW,sy=h/viewH;const scalePoint=p=>({x:p.x*sx,y:p.y*sy});
@@ -118,9 +118,13 @@ export function mountV9DrawingTools({app,onModeChange=()=>{}}){
   catch(_){strokes=[];}
   redraw();
  }
+ function fire(name,detail){document.dispatchEvent(new CustomEvent(name,{detail}));}
+ function setInk(value){bar.querySelector("#pd-trash").classList.toggle("off",!value);}
  function setEnabled(value){
-  enabled=Boolean(value);bar.querySelector('[data-action="pen"]').setAttribute("aria-pressed",String(enabled));
-  canvas.style.pointerEvents=enabled?"auto":"none";canvas.style.touchAction=enabled?"none":"auto";onModeChange(enabled);
+  enabled=Boolean(value);const pen=bar.querySelector("#pd-pen");
+  pen.classList.toggle("on",enabled);pen.setAttribute("aria-pressed",String(enabled));
+  canvas.style.pointerEvents=enabled?"auto":"none";canvas.style.touchAction=enabled?"none":"auto";
+  onModeChange(enabled);fire("pd:pen",enabled);
  }
  const point=e=>{const r=canvas.getBoundingClientRect();return{x:e.clientX-r.left,y:e.clientY-r.top};};
  function armRecognition(){clearHold();holdTimer=setTimeout(()=>{holdTimer=null;recognize();},HOLD_MS);}
@@ -209,7 +213,12 @@ export function mountV9DrawingTools({app,onModeChange=()=>{}}){
  function runToolbarAction(b){
   if(!b||!bar.contains(b))return;
   if(b.dataset.action==="pen")setEnabled(!enabled);
-  if(b.dataset.action==="clear"){clearHold();active=null;activeId=null;strokes=[];save();redraw();}
+  if(b.dataset.action==="clear"){
+   const trash=bar.querySelector("#pd-trash");
+   if(trash.classList.contains("off"))return;
+   trash.classList.remove("shake");void trash.offsetWidth;trash.classList.add("shake");
+   fire("pd:clear");clearHold();active=null;activeId=null;strokes=[];save();setInk(false);redraw();
+  }
  }
  // Track the complete toolbar pointer lifecycle; invalidate taps across viewport rotation.
  let toolbarPointer=null;
@@ -247,6 +256,7 @@ export function mountV9DrawingTools({app,onModeChange=()=>{}}){
  canvas.addEventListener("pointerup",up);canvas.addEventListener("pointercancel",up);
  canvas.addEventListener("contextmenu",e=>e.preventDefault());
  const preventGesture=e=>e.preventDefault();document.addEventListener("gesturestart",preventGesture);document.addEventListener("gesturechange",preventGesture);
+ setInk(false);
  const observer=new ResizeObserver(resize);observer.observe(app);resize();
  function refreshLayout(){
   if(destroyed)return;
