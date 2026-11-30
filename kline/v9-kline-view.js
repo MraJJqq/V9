@@ -155,11 +155,17 @@ export function createV9KlineView({host,onInteractionChange=()=>{},onTransition=
   interaction("kline-wheel",true);if(wheelTimer!==null)clearTimeout(wheelTimer);
   wheelTimer=setTimeout(()=>{wheelTimer=null;interaction("kline-wheel",false)},250);
  },{passive:true});
+ function releasePointers(){activePointers.clear();interaction("kline-pointer",false)}
+ function onVisibilityChange(){if(document.hidden)releasePointers()}
+ window.addEventListener("orientationchange",releasePointers);
+ window.addEventListener("resize",releasePointers);
+ window.addEventListener("blur",releasePointers);
+ document.addEventListener("visibilitychange",onVisibilityChange);
  host.classList.add("is-ready");
  function destroy(){
   if(destroyed)return;destroyed=true;if(wheelTimer!==null)clearTimeout(wheelTimer);
   for(const source of activeSources)onInteractionChange(source,false);
-  activeSources.clear();activePointers.clear();pendingCandlesBySymbol.clear();pendingEmaBySymbol.clear();engine.destroy();canvas.remove();symbols.length=0;symbolIndex.clear();candlesByIndex.length=0;emaByIndex.length=0;
+  activeSources.clear();activePointers.clear();pendingCandlesBySymbol.clear();pendingEmaBySymbol.clear();window.removeEventListener("orientationchange",releasePointers);window.removeEventListener("resize",releasePointers);window.removeEventListener("blur",releasePointers);document.removeEventListener("visibilitychange",onVisibilityChange);engine.destroy();canvas.remove();symbols.length=0;symbolIndex.clear();candlesByIndex.length=0;emaByIndex.length=0;
  }
  return Object.freeze({setCandles,setVegasEmaCandles,setVegasEmaValues,setHistoryStatus,migrateLegacyViewportKey,setCarouselCharts,pauseCarousel,resumeCarousel,setAutoPaused,goTo,index,ready,destroy});
 }
