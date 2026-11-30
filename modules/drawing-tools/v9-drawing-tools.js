@@ -116,7 +116,7 @@ export function mountV9DrawingTools({app,onModeChange=()=>{}}){
   clearHold();active=null;symbol=validSymbol(next)?next:"";
   try{const data=symbol?JSON.parse(localStorage.getItem(key())||"[]"):[];strokes=Array.isArray(data)?data.filter(s=>Array.isArray(s.points)&&s.points.every(p=>Number.isFinite(p.x)&&Number.isFinite(p.y))):[];}
   catch(_){strokes=[];}
-  redraw();
+  setInk(strokes.length>0);redraw();
  }
  function fire(name,detail){document.dispatchEvent(new CustomEvent(name,{detail}));}
  function setInk(value){bar.querySelector("#pd-trash").classList.toggle("off",!value);}
