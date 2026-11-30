@@ -68,7 +68,7 @@ function KlineCarousel(opt){
     if(N<2){drawChart(charts[0],1,0,1,0);return}
     var b=Math.round(pos);for(var j=b-1;j<=b+1;j++){var d=j-pos,id=sidOf(j);drawChart(charts[id],alphaOf(d)*dimA[id],d*H*0.16,1-0.1*Math.min(1,Math.abs(d)),id)}
   }
-  function onVis(){if(document.hidden)cancelAnimationFrame(raf);else if(!paused)start()}
+  function onVis(){if(document.hidden)cancelAnimationFrame(raf);else if(!paused){if(settled)settleT=performance.now();start()}}
   var ps=new Map(),ly=0,lt=0,drag=false;
   function down(e){if(N<2||ps.size)return;cv.setPointerCapture(e.pointerId);ps.set(e.pointerId,1);ly=e.clientY;lt=e.timeStamp;vel=0;dragging=true;drag=true;lastTouch=performance.now()}
   function move(e){if(!drag||!ps.has(e.pointerId))return;var dy=e.clientY-ly,dts=Math.max(0.001,(e.timeStamp-lt)/1000);ly=e.clientY;lt=e.timeStamp;lastTouch=performance.now();var dp=-dy/(H*0.4);pos+=dp;vel=vel*0.6+(dp/dts)*0.4}
@@ -86,7 +86,7 @@ function KlineCarousel(opt){
     goTo:function(i){if(N<2)return;var cur=sidOf(target),dlt=((i-cur)%N+N)%N;if(dlt>N/2)dlt-=N;snapTo(target+dlt,true)},
     index:function(){return sidOf(target)},
     pause:function(){if(paused||destroyed)return;paused=true;cancelAnimationFrame(raf);raf=0},
-    resume:function(){if(!destroyed&&!document.hidden)start()},
+    resume:function(){if(!destroyed&&!document.hidden){if(settled)settleT=performance.now();lastTouch=performance.now();start()}},
     destroy:function(){destroyed=true;cancelAnimationFrame(raf);clearTimeout(wt);cv.removeEventListener('pointerdown',down);cv.removeEventListener('pointermove',move);cv.removeEventListener('pointerup',up);cv.removeEventListener('pointercancel',up);cv.removeEventListener('wheel',wheel);document.removeEventListener('visibilitychange',onVis);if(ro)ro.disconnect();else window.removeEventListener('resize',resize)}
   };
 }
