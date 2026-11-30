@@ -23,7 +23,7 @@ function KlineCarousel(opt){
     return {d:d,lo:lo,hi:hi,log:LOG&&lo>0};
   }
   var pos=0,vel=0,target=0,dragging=false,settled=false,soft=false;
-  var settleT=0,lastTouch=0,lastNow=0,lastDraw=0,lastSid=0,raf=0,dimA=[],paused=false,destroyed=false;
+  var settleT=0,lastTouch=0,lastNow=0,lastDraw=0,lastSid=0,raf=0,dimA=[],paused=false,autoPaused=false,destroyed=false;
   function expandRange(c,id){if(typeof onGetRange!=='function')return;var r=onGetRange(id);if(!r||!Number.isFinite(r.min)||!Number.isFinite(r.max))return;c.lo=Math.min(c.lo,r.min);c.hi=Math.max(c.hi,r.max);c.log=c.lo>0}
   function resetState(){N=charts.length;dimA=[];for(var i=0;i<N;i++)dimA.push(1);settled=false;lastDraw=0}
   function resize(){W=cv.clientWidth;H=cv.clientHeight;cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr);ctx.setTransform(dpr,0,0,dpr,0,0);lastDraw=0}
@@ -61,7 +61,7 @@ function KlineCarousel(opt){
     }
     if(near&&!settled){settled=true;settleT=now;lastSid=sidOf(target);if(onSettle&&N)onSettle(lastSid)}
     if(!near)settled=false;
-    if(N>1&&settled&&now-settleT>=AUTO&&now-lastTouch>3000)snapTo(target+1,true);
+    if(N>1&&settled&&now-settleT>=AUTO&&now-lastTouch>3000&&!autoPaused)snapTo(target+1,true);
     if(settled&&now-lastDraw<100)return;
     var gd=Math.min(0.1,(now-lastDraw)/1000);lastDraw=now;ctx.clearRect(0,0,W,H);if(!N)return;
     var sid=sidOf(target),dw=settled?Math.max(0,Math.min(1,(now-settleT)/AUTO)):0;
@@ -88,6 +88,7 @@ function KlineCarousel(opt){
     index:function(){return sidOf(target)},
     pause:function(){if(paused||destroyed)return;paused=true;cancelAnimationFrame(raf);raf=0},
     resume:function(){if(!destroyed&&!document.hidden){if(settled)settleT=performance.now();lastTouch=performance.now();start()}},
+    setAutoPaused:function(value){autoPaused=!!value;lastTouch=performance.now()},
     destroy:function(){destroyed=true;cancelAnimationFrame(raf);clearTimeout(wt);cv.removeEventListener('pointerdown',down);cv.removeEventListener('pointermove',move);cv.removeEventListener('pointerup',up);cv.removeEventListener('pointercancel',up);cv.removeEventListener('wheel',wheel);document.removeEventListener('visibilitychange',onVis);if(ro)ro.disconnect();else window.removeEventListener('resize',resize)}
   };
 }
