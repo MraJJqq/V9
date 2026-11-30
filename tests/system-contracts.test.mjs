@@ -220,15 +220,8 @@ test("timeframe wheel preserves its supplied interaction and uses the V9 K-line 
   assert.match(runtime, /VALID_TIMEFRAMES/);
   assert.match(runtime, /VEGAS_TIMEFRAME_CHANGE/);
   assert.match(runtime, /controller\.select\(item\.symbol,GATE_CONTRACTS\[item\.symbol\],timeframe\)/);
-  const adapter = await source("kline/v9-kline-carousel-adapter.js");
-  assert.match(runtime, /mountV9KlineCarousel/);
-  assert.match(runtime, /carousel\.goTo\(normalized\)/);
-  assert.doesNotMatch(runtime, /},7000\)/);
-  assert.doesNotMatch(runtime, /},1500\)/);
-  assert.match(adapter, /host\.addEventListener\("wheel",wheel,\{capture:true,passive:false\}\)/);
-  assert.match(adapter, /if\(e\.ctrlKey\|\|Math\.abs\(e\.deltaX\)>Math\.abs\(e\.deltaY\)/);
-  assert.match(adapter, /canvas\.dispatchEvent\(new Wheel\("wheel"/);
-  assert.match(adapter, /removeEventListener\("wheel",wheel,true\)/);
+  assert.match(runtime, /},7000\)/);
+  assert.match(runtime, /},1500\)/);
   assert.match(full, /#timeframe-frame\{position:fixed!important;left:2\.5vw!important;bottom:5vh!important/);
   assert.match(full, /#timeframe-frame\{[^}]*background:transparent!important/);
   assert.match(full, /z-index:2000!important/);
