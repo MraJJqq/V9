@@ -151,6 +151,7 @@ test("K-line carousel separates vertical navigation from horizontal gestures and
   const runtime = await source("modules/v9-runtime.js");
   assert.match(runtime, /onTransition:onCarouselTransition/);
   assert.match(runtime, /function onCarouselTransition\(index\)/);
+  assert.match(runtime, /transitionLogoIndex\?\?logoIndex/);
   assert.match(engine, /Math\.abs\(e\.deltaY\)<=Math\.abs\(e\.deltaX\)/);
   assert.match(engine, /function resetGesture\(\)/);
   assert.match(view, /function releasePointers\(\)/);
