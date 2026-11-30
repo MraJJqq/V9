@@ -196,8 +196,8 @@ test("EMA renders from available local history while backfill continues", async 
   assert.match(controller, /timezone=utc8/);
   assert.match(controller, /timeframe==="2H"\|\|timeframe==="D"/);
   assert.match(controller, /mergePendingWriteRows\(pendingWrites\.get\(key\)/);
-  assert.match(controller, /w\\.setVegasEmaCandles\\?\\.\\(rows,emaValues,tf\\)/);
-  assert.match(controller, /w\\.setVegasEmaCandles\\?\\.\\(rows,null,tf\\)/);
+  assert.match(controller, /w\.setVegasEmaCandles\?\.\(rows,emaValues,tf\)/);
+  assert.match(controller, /w\.setVegasEmaCandles\?\.\(rows,null,tf\)/);
   assert.doesNotMatch(controller, /w\.setVegasEmaCandles\?\.\(complete\?rows:\[\]\)/);
   assert.doesNotMatch(controller, /payload\.ema|cloudEma/);
   assert.match(controller, /from "\.\/ema-engine\.js\?v=/);
@@ -209,7 +209,7 @@ test("EMA renders from available local history while backfill continues", async 
   assert.match(view, /engine\.setChart\(index,next\)/);
   assert.match(controller, /async function loadCarouselCharts\(tf=timeframe\)/);
   assert.match(controller, /rows\.slice\(-120\)/);
-  assert.match(controller, /w\\.setCandles\\?\\.\\(rows,symbol,tf\\)/);
+  assert.match(controller, /w\.setCandles\?\.\(rows,symbol,tf\)/);
   assert.match(overlay, /function setCandles\(next,precomputed=null\)/);
   assert.doesNotMatch(controller, /getContracts|assertContract|contractsPromise/);
   const activeSelect = controller.slice(controller.indexOf("async function select("), controller.indexOf("async function refresh("));
