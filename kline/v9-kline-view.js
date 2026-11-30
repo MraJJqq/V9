@@ -83,6 +83,7 @@ export function createV9KlineView({host,onInteractionChange=()=>{},onSettle=()=>
   const source=Array.isArray(rows)&&rows.length?rows:candlesByIndex[index]||[];
   if(values)setEmaAt(index,source,values);
   else setEmaAt(index,source,null,true);
+  engine.setChart(index,candlesByIndex[index]||[]);
  }
  function setVegasEmaValues(values){setVegasEmaCandles(candlesByIndex[symbolIndex.get(activeSymbol)]||[],values)}
  function setHistoryStatus(symbol,count,complete,state,error,timeframe="4H"){
