@@ -67,7 +67,7 @@ function setUserRotationPaused(paused){
  if(!destroyed&&!isRuntimeHidden()&&!interactionLocks.size)carousel?.resume();
 }
 const rotationPause=createKlineRotationPause({target:klineHost,onToggle:()=>setUserRotationPaused(!userRotationPaused)});
-const controller=createGateKlineController({frame:{contentWindow:view},instruments:GATE_INSTRUMENTS,isHidden:isRuntimeHidden,onState:s=>{if(s.status==="gap-patrol-started"||s.status==="gap-patrol-completed")console.info("[VEGAS V9 K-line patrol]",s);if(s.status==="request-failed"||s.status==="cache-unavailable"||s.status==="cache-write-failed")console.warn("[VEGAS V9 data]",s);}});
+const controller=createGateKlineController({frame:{contentWindow:view},instruments:GATE_INSTRUMENTS,isHidden:isRuntimeHidden,onState:s=>{if(s.status==="gap-patrol-started"||s.status==="gap-patrol-completed")console.info("[VEGAS V9 K-line patrol]",s);if(s.status==="request-failed"||s.status==="cache-unavailable"||s.status==="cache-write-failed")console.warn("[VEGAS V9 data]",s);if((s.status==="latest-gap-repaired"||s.status==="history-boundary-reached")&&s.symbol&&s.timeframe===timeframe)void refreshCarouselSeries(s.symbol,s.timeframe);}});
 lifecycle.listen(window,"unhandledrejection",event=>console.error("[VEGAS V9 unhandled rejection]",event.reason));
 lifecycle.listen(window,"error",event=>console.error("[VEGAS V9 runtime error]",event.message,event.filename,event.lineno));
 function applyCarouselIndex(index){
@@ -76,6 +76,11 @@ function applyCarouselIndex(index){
  if(changed){sendLogoSymbol(index);drawingTools.setSymbol(item.symbol);void controller.select(item.symbol,GATE_CONTRACTS[item.symbol],timeframe);}
 }
 carousel=mountV9KlineCarousel({host:klineHost,onSettle:applyCarouselIndex});
+async function refreshCarouselSeries(symbol,tf){
+ const item=sessionQueue.find(entry=>entry.symbol===symbol);if(!item||destroyed||tf!==timeframe)return;
+ try{const series=await controller.loadCarouselSeries(symbol,GATE_CONTRACTS[symbol],tf);if(!destroyed&&tf===timeframe)carousel.updateSeries(series);}
+ catch(error){console.warn("[VEGAS V9 carousel cache]",symbol,tf,error);}
+}
 async function loadCarouselCharts(tf=timeframe){
  const token=++carouselLoadToken;
  const series=await Promise.all(sessionQueue.map(item=>controller.loadCarouselSeries(item.symbol,GATE_CONTRACTS[item.symbol],tf).catch(error=>({symbol:item.symbol,timeframe:tf,candles:[],emaValues:null,error:String(error?.message||error)}))));
