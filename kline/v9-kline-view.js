@@ -16,14 +16,12 @@ export function createV9KlineView({host,onInteractionChange=()=>{},onSettle=()=>
   if(was!==active)onInteractionChange(source,active);
  }
  function normalizeEma(values,rows){
-  const result=new Map(),calculated=calculateVegasEma(rows);
+  const result=new Map(),calculated=calculateVegasEma(rows),start=Math.max(0,rows.length-120);
   for(const def of EMA_DEFS){
-   const raw=values?.[String(def.period)]??values?.[def.period];
-   if(raw&&raw.length===rows.length){
-    const out=new Float64Array(raw.length);out.fill(NaN);
-    for(let i=0;i<raw.length;i++)if(Number.isFinite(raw[i])&&raw[i]>0)out[i]=raw[i];
-    result.set(def.period,out);
-   }else result.set(def.period,calculated.get(def.period));
+   const raw=values?.[String(def.period)]??values?.[def.period],source=raw&&raw.length===rows.length?raw:calculated.get(def.period);
+   const out=new Float64Array(Math.min(120,rows.length));out.fill(NaN);
+   for(let i=0;i<out.length;i++){const value=source[start+i];if(Number.isFinite(value)&&value>0)out[i]=value}
+   result.set(def.period,out);
   }
   return result;
  }
@@ -66,17 +64,17 @@ export function createV9KlineView({host,onInteractionChange=()=>{},onSettle=()=>
   for(let i=0;i<rows.length;i++){
    const item=rows[i]||{},symbol=String(item.symbol||"");
    symbols.push(symbol);if(symbol)symbolIndex.set(symbol,i);
-   const candles=Array.isArray(item.candles)?item.candles:[];
+   const full=Array.isArray(item.candles)?item.candles:[],candles=full.slice(-120);
    candlesByIndex[i]=candles;
-   setEmaAt(i,candles,item.ema||null);
+   setEmaAt(i,full,item.ema||null);
   }
   engine.setCharts(candlesByIndex);
  }
  function setCandles(rows,symbol=activeSymbol){
   const index=symbolIndex.get(symbol);
   if(index==null)return;
-  const next=Array.isArray(rows)?rows:[];
-  activeSymbol=symbol;candlesByIndex[index]=next;setEmaAt(index,next);
+  const full=Array.isArray(rows)?rows:[],next=full.slice(-120);
+  activeSymbol=symbol;candlesByIndex[index]=next;setEmaAt(index,full);
   engine.setChart(index,next);
  }
  function setVegasEmaCandles(rows,values=null){
