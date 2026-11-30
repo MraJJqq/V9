@@ -2,7 +2,7 @@ import { createLifecycleScope } from "./shared/lifecycle.js";
 import { mountV9DrawingTools } from "./drawing-tools/v9-drawing-tools.js";
 import { createPageLifecycle } from "./shared/page-lifecycle-v9.js";
 import { INSTRUMENTS, GATE_CONTRACTS, createSessionQueue } from "./shared/universe-v9.js";
-import { createV9KlineView } from "../kline/v9-kline-view.js?v=v9-local-kline-20261130-1";
+import { createV9KlineView } from "../kline/v9-kline-view.js?v=v9-local-kline-20261130-2";
 import { createGateKlineController } from "../kline/gate-kline-controller.js?v=v9-local-kline-20261130-1";
 import { createKlineRotationPause } from "./kline-rotation-pause.js?v=v9-local-kline-20261130-1";
 
