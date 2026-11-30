@@ -37,14 +37,14 @@ function setInteractionLock(source,active){
  if(active){
   interactionLocks.add(source);
   if(interactionResumeTimer!==null){clearTimeout(interactionResumeTimer);interactionResumeTimer=null;}
-  view?.pauseCarousel?.();
+  if(source!=="kline-pointer"&&source!=="kline-wheel")view?.setAutoPaused?.(true);
   return;
  }
  interactionLocks.delete(source);
  if(interactionLocks.size||interactionResumeTimer!==null)return;
  interactionResumeTimer=setTimeout(()=>{
   interactionResumeTimer=null;
-  if(!destroyed&&!isRuntimeHidden()&&!interactionLocks.size&&!userRotationPaused)view?.resumeCarousel?.();
+  if(!destroyed&&!isRuntimeHidden()&&!interactionLocks.size&&!userRotationPaused)view?.setAutoPaused?.(false);
  },0);
 }
 function onCarouselSettle(index){
@@ -88,10 +88,10 @@ function setUserRotationPaused(paused){
  userRotationPaused=paused;
  if(paused){
   if(interactionResumeTimer!==null){clearTimeout(interactionResumeTimer);interactionResumeTimer=null;}
-  view.pauseCarousel();
+  view.setAutoPaused(true);
   return;
  }
- if(!destroyed&&!isRuntimeHidden()&&!interactionLocks.size)view.resumeCarousel();
+ if(!destroyed&&!isRuntimeHidden()&&!interactionLocks.size)view.setAutoPaused(false);
 }
 const rotationPause=createKlineRotationPause({target:klineHost,onToggle:()=>setUserRotationPaused(!userRotationPaused)});
 controller=createGateKlineController({frame:{contentWindow:view},instruments:GATE_INSTRUMENTS,isHidden:isRuntimeHidden,onState:s=>{if(s.status==="gap-patrol-started"||s.status==="gap-patrol-completed")console.info("[VEGAS V9 K-line patrol]",s);if(s.status==="request-failed"||s.status==="cache-unavailable"||s.status==="cache-write-failed")console.warn("[VEGAS V9 data]",s);}});
@@ -136,7 +136,7 @@ function syncTimeframeWheel(){
 function startSymbolRotation(){
  if(destroyed||isRuntimeHidden())return;
  sendLogoState();syncTimeframeWheel();
- if(!interactionLocks.size&&!userRotationPaused)view.resumeCarousel();
+ if(!interactionLocks.size&&!userRotationPaused){view.setAutoPaused(false);view.resumeCarousel();}
 }
 function stopSymbolRotation(){
  clearRotationTimers();view.pauseCarousel();
