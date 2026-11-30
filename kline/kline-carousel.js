@@ -7,7 +7,7 @@ function KlineCarousel(opt){
   var UP=opt.upColor||'#2de0a7',DN=opt.downColor||'#ff4d6d';
   var TOP=opt.top==null?0.14:opt.top,BOT=opt.bottom==null?0.86:opt.bottom;
   var SIDE=opt.side==null?0.05:opt.side,DIM=opt.dwellDim==null?0.4:opt.dwellDim;
-  var onSettle=opt.onSettle,onDrawOverlay=opt.onDrawOverlay;
+  var onSettle=opt.onSettle,onDrawOverlay=opt.onDrawOverlay,onTransition=opt.onTransition;
   var W=0,H=0,dpr=Math.min(window.devicePixelRatio||1,2),charts=[],N=0;
   function prep(arr){
     var d=[],lo=Infinity,hi=-Infinity;
@@ -27,7 +27,7 @@ function KlineCarousel(opt){
   function resize(){W=cv.clientWidth;H=cv.clientHeight;cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr);ctx.setTransform(dpr,0,0,dpr,0,0);lastDraw=0}
   function sidOf(j){return N?((j%N)+N)%N:0}
   function alphaOf(d){return Math.pow(Math.max(0,1-Math.abs(d)*1.7),2.4)}
-  function snapTo(t,s){target=t;dragging=false;soft=!!s}
+  function snapTo(t,s){target=t;dragging=false;soft=!!s;if(onTransition)onTransition()}
   function drawChart(c,a,dy,sc,id){
     var n=c.d.length;if(a<0.004||!n)return;
     var px=W*(1-2*SIDE)/n,off=W*SIDE,top=H*TOP,bot=H*BOT;
