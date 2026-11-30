@@ -100,7 +100,7 @@ function setUserRotationPaused(paused){
  if(!destroyed&&!isRuntimeHidden()&&!interactionLocks.size)view.setAutoPaused(false);
 }
 const rotationPause=createKlineRotationPause({target:klineHost,onToggle:()=>setUserRotationPaused(!userRotationPaused)});
-controller=createGateKlineController({frame:{contentWindow:view},instruments:GATE_INSTRUMENTS,isHidden:isRuntimeHidden,onState:s=>{if(s.status==="gap-patrol-started"||s.status==="gap-patrol-completed")console.info("[VEGAS V9 K-line patrol]",s);if(s.status==="request-failed"||s.status==="cache-unavailable"||s.status==="cache-write-failed")console.warn("[VEGAS V9 data]",s);}});
+controller=createGateKlineController({frame:{contentWindow:view},instruments:GATE_INSTRUMENTS,isHidden:isRuntimeHidden,onState:s=>{if(s.status==="gap-patrol-started"||s.status==="gap-patrol-completed")console.info("[VEGAS V9 K-line patrol]",s);if(s.status==="request-failed"||s.status==="cache-unavailable"||s.status==="cache-write-failed"||s.status==="carousel-cache-read-failed")console.warn("[VEGAS V9 data]",s);}});
 lifecycle.listen(window,"unhandledrejection",event=>console.error("[VEGAS V9 unhandled rejection]",event.reason));
 lifecycle.listen(window,"error",event=>console.error("[VEGAS V9 runtime error]",event.message,event.filename,event.lineno));
 function selectSymbol(symbol,patrolOnOpen=false){
