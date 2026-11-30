@@ -9,7 +9,7 @@ export function createV9KlineView({host,onInteractionChange=()=>{},onSettle=()=>
  host.appendChild(canvas);
  const symbols=[],symbolIndex=new Map(),candlesByIndex=[],emaByIndex=[];
  let activeSymbol="",destroyed=false,wheelTimer=null;
- const activeSources=new Set();
+ const activeSources=new Set(),activePointers=new Set();
  function interaction(source,active){
   const was=activeSources.has(source);
   if(active)activeSources.add(source);else activeSources.delete(source);
@@ -98,8 +98,8 @@ export function createV9KlineView({host,onInteractionChange=()=>{},onSettle=()=>
  function resumeCarousel(){engine.resume()}
  function goTo(index){engine.goTo(index)}
  function index(){return engine.index()}
- canvas.addEventListener("pointerdown",()=>interaction("kline-pointer",true));
- for(const type of ["pointerup","pointercancel","lostpointercapture"])canvas.addEventListener(type,()=>interaction("kline-pointer",false));
+ canvas.addEventListener("pointerdown",event=>{activePointers.add(event.pointerId);interaction("kline-pointer",true)});
+ for(const type of ["pointerup","pointercancel","lostpointercapture"])canvas.addEventListener(type,event=>{activePointers.delete(event.pointerId);if(!activePointers.size)interaction("kline-pointer",false)});
  canvas.addEventListener("wheel",()=>{
   interaction("kline-wheel",true);if(wheelTimer!==null)clearTimeout(wheelTimer);
   wheelTimer=setTimeout(()=>{wheelTimer=null;interaction("kline-wheel",false)},250);
@@ -108,7 +108,7 @@ export function createV9KlineView({host,onInteractionChange=()=>{},onSettle=()=>
  function destroy(){
   if(destroyed)return;destroyed=true;if(wheelTimer!==null)clearTimeout(wheelTimer);
   for(const source of activeSources)onInteractionChange(source,false);
-  activeSources.clear();engine.destroy();canvas.remove();symbols.length=0;symbolIndex.clear();candlesByIndex.length=0;emaByIndex.length=0;
+  activeSources.clear();activePointers.clear();engine.destroy();canvas.remove();symbols.length=0;symbolIndex.clear();candlesByIndex.length=0;emaByIndex.length=0;
  }
  return Object.freeze({setCandles,setVegasEmaCandles,setVegasEmaValues,setHistoryStatus,migrateLegacyViewportKey,setCarouselCharts,pauseCarousel,resumeCarousel,goTo,index,destroy});
 }
