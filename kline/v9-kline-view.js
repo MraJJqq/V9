@@ -9,7 +9,7 @@ export function createV9KlineView({host,onInteractionChange=()=>{},onTransition=
  host.appendChild(canvas);
  const symbols=[],symbolIndex=new Map(),candlesByIndex=[],emaByIndex=[],emaSourceRowsByIndex=[],fullEmaByIndex=[];
  let activeCalculatedIndex=-1;
- let activeSymbol="",destroyed=false,wheelTimer=null;
+ let activeSymbol="",activeTimeframe="",destroyed=false,wheelTimer=null;
  const activeSources=new Set(),activePointers=new Set(),pendingCandlesBySymbol=new Map(),pendingEmaBySymbol=new Map();
  function interaction(source,active){
   const was=activeSources.has(source);
@@ -90,7 +90,11 @@ export function createV9KlineView({host,onInteractionChange=()=>{},onTransition=
   onDrawOverlay:drawOverlay,
   onGetRange:getRange
  });
- function setCarouselCharts(list){
+ function seriesKey(symbol,timeframe){return String(timeframe||"")+"|"+String(symbol||"")}
+ function setCarouselCharts(list,timeframe="4H"){
+  activeTimeframe=String(timeframe||"4H");
+  for(const key of pendingCandlesBySymbol.keys())if(!key.startsWith(activeTimeframe+"|"))pendingCandlesBySymbol.delete(key);
+  for(const key of pendingEmaBySymbol.keys())if(!key.startsWith(activeTimeframe+"|"))pendingEmaBySymbol.delete(key);
   const rows=Array.isArray(list)?list:[];
   symbols.length=0;symbolIndex.clear();candlesByIndex.length=0;emaByIndex.length=0;emaSourceRowsByIndex.length=0;fullEmaByIndex.length=0;activeCalculatedIndex=-1;
   for(let i=0;i<rows.length;i++){
@@ -101,32 +105,35 @@ export function createV9KlineView({host,onInteractionChange=()=>{},onTransition=
    setEmaAt(i,full,item.ema||null);
   }
   engine.setCharts(candlesByIndex);
-  for(const [symbol,full] of pendingCandlesBySymbol){
-   const index=symbolIndex.get(symbol);if(index==null)continue;
-   const next=full.slice(-120);activeSymbol=symbol;candlesByIndex[index]=next;setEmaAt(index,full);engine.setChart(index,next);pendingCandlesBySymbol.delete(symbol);
+  for(const [key,full] of pendingCandlesBySymbol){
+   if(!key.startsWith(activeTimeframe+"|"))continue;
+   const symbol=key.slice(activeTimeframe.length+1),index=symbolIndex.get(symbol);if(index==null)continue;
+   const next=full.slice(-120);activeSymbol=symbol;candlesByIndex[index]=next;setEmaAt(index,full);engine.setChart(index,next);pendingCandlesBySymbol.delete(key);
   }
-  for(const [symbol,pending] of pendingEmaBySymbol){
-   if(symbolIndex.has(symbol)){activeSymbol=symbol;setVegasEmaCandles(pending.rows,pending.values);pendingEmaBySymbol.delete(symbol)}
+  for(const [key,pending] of pendingEmaBySymbol){
+   if(!key.startsWith(activeTimeframe+"|"))continue;
+   const symbol=key.slice(activeTimeframe.length+1);
+   if(symbolIndex.has(symbol)){activeSymbol=symbol;setVegasEmaCandles(pending.rows,pending.values,activeTimeframe);pendingEmaBySymbol.delete(key)}
   }
  }
- function setCandles(rows,symbol=activeSymbol){
+ function setCandles(rows,symbol=activeSymbol,timeframe=activeTimeframe){
   if(!symbol)return;
-  const full=Array.isArray(rows)?rows:[],index=symbolIndex.get(symbol);
+  const full=Array.isArray(rows)?rows:[],index=symbolIndex.get(symbol),key=seriesKey(symbol,timeframe);
   activeSymbol=symbol;
-  if(index==null){pendingCandlesBySymbol.set(symbol,full);return}
+  if(index==null||String(timeframe)!==activeTimeframe){pendingCandlesBySymbol.set(key,full);return}
   const next=full.slice(-120);
   candlesByIndex[index]=next;setEmaAt(index,full);
   engine.setChart(index,next);
  }
- function setVegasEmaCandles(rows,values=null){
-  const index=symbolIndex.get(activeSymbol),incoming=Array.isArray(rows)?rows:[];
-  if(index==null){pendingEmaBySymbol.set(activeSymbol,{rows:incoming,values});return}
+ function setVegasEmaCandles(rows,values=null,timeframe=activeTimeframe){
+  const index=symbolIndex.get(activeSymbol),incoming=Array.isArray(rows)?rows:[],key=seriesKey(activeSymbol,timeframe);
+  if(index==null||String(timeframe)!==activeTimeframe){pendingEmaBySymbol.set(key,{rows:incoming,values});return}
   const source=incoming.length?incoming:candlesByIndex[index]||[];
   if(values)setEmaAt(index,source,values);
   else setEmaAt(index,source,null,true);
   engine.setChart(index,candlesByIndex[index]||[]);
  }
- function setVegasEmaValues(values){setVegasEmaCandles(candlesByIndex[symbolIndex.get(activeSymbol)]||[],values)}
+ function setVegasEmaValues(values){setVegasEmaCandles(candlesByIndex[symbolIndex.get(activeSymbol)]||[],values,activeTimeframe)}
  function setHistoryStatus(symbol,count,complete,state,error,timeframe="4H"){
   const status=state||(complete?(count>=676?"ready":"exchange-history-exhausted"):"incomplete");
   host.dataset.emaHistoryStatus=status;host.dataset.emaHistorySymbol=symbol;host.dataset.emaHistoryCount=String(count);
