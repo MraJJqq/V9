@@ -5,6 +5,7 @@ import { INSTRUMENTS, GATE_CONTRACTS, createSessionQueue } from "./shared/univer
 import { createV9KlineView } from "../kline/v9-kline-view.js?v=v9-local-kline-20261123-1";
 import { createGateKlineController } from "../kline/gate-kline-controller.js?v=v9-local-kline-20261123-1";
 import { createKlineRotationPause } from "./kline-rotation-pause.js?v=v9-local-kline-20261123-1";
+import { mountV9KlineCarousel } from "../kline/v9-kline-carousel-adapter.js?v=v9-carousel-20261130-1";
 
 const lifecycle=createLifecycleScope();
 try{localStorage.removeItem("vegas-v9-signal-lifecycle-v1")}catch(_){}
@@ -16,8 +17,7 @@ const klineHost=document.getElementById("kline-host"),RANDOM_START="vegas-v9-las
 const TIMEFRAME_STORAGE="vegas-v9-selected-timeframe",VALID_TIMEFRAMES=new Set(["1H","2H","4H","8H","D"]);
 function loadTimeframe(){try{const saved=localStorage.getItem(TIMEFRAME_STORAGE);if(VALID_TIMEFRAMES.has(saved))return saved;}catch(_){}return "4H";}
 let timeframe=loadTimeframe();
-let destroyed=false,logoIndex=0,rotationTimer=null,transitionTimer=null,interactionResumeTimer=null,userRotationPaused=false;
-let transitionActive=false,activeTarget=null,queuedTarget=null;
+let destroyed=false,logoIndex=0,interactionResumeTimer=null,userRotationPaused=false,carouselLoadToken=0,carousel=null;
 let quoteBusy=false,foregroundInterval=null,quoteAbort=null;
 const interactionLocks=new Set();
 let sessionQueue=[...createSessionQueue()],previous="";
@@ -34,10 +34,10 @@ function sendLogoTimeframe(value=timeframe){if(logoFrame?.contentWindow)logoFram
 function sendLogoState(index=logoIndex,value=timeframe){sendLogoSymbol(index);sendLogoTimeframe(value);}
 function setInteractionLock(source,active){
  if(destroyed)return;
- if(active){interactionLocks.add(source);if(interactionResumeTimer!==null){clearTimeout(interactionResumeTimer);interactionResumeTimer=null;}if(rotationTimer!==null){clearTimeout(rotationTimer);rotationTimer=null;}return;}
+ if(active){interactionLocks.add(source);if(interactionResumeTimer!==null){clearTimeout(interactionResumeTimer);interactionResumeTimer=null;}carousel?.pause();return;}
  interactionLocks.delete(source);
- if(interactionLocks.size||interactionResumeTimer!==null||transitionActive)return;
- interactionResumeTimer=setTimeout(()=>{interactionResumeTimer=null;if(!destroyed&&!isRuntimeHidden()&&!interactionLocks.size&&!userRotationPaused)scheduleSymbolRotation();},0);
+ if(interactionLocks.size||interactionResumeTimer!==null)return;
+ interactionResumeTimer=setTimeout(()=>{interactionResumeTimer=null;if(!destroyed&&!isRuntimeHidden()&&!interactionLocks.size&&!userRotationPaused)carousel?.resume();},0);
 }
 const view=createV9KlineView({host:klineHost,onInteractionChange:setInteractionLock});
 const drawingTools=mountV9DrawingTools({app,onModeChange:active=>setInteractionLock("drawing-tools",active)});
@@ -63,81 +63,49 @@ if(window.visualViewport)lifecycle.listen(window.visualViewport,"resize",refresh
 function setUserRotationPaused(paused){
  if(userRotationPaused===paused)return;
  userRotationPaused=paused;
- if(paused){
-  if(rotationTimer!==null){clearTimeout(rotationTimer);rotationTimer=null;}
-  if(interactionResumeTimer!==null){clearTimeout(interactionResumeTimer);interactionResumeTimer=null;}
-  return;
- }
- if(!destroyed&&!isRuntimeHidden()&&!interactionLocks.size&&!transitionActive)scheduleSymbolRotation();
+ if(paused){if(interactionResumeTimer!==null){clearTimeout(interactionResumeTimer);interactionResumeTimer=null;}carousel?.pause();return;}
+ if(!destroyed&&!isRuntimeHidden()&&!interactionLocks.size)carousel?.resume();
 }
 const rotationPause=createKlineRotationPause({target:klineHost,onToggle:()=>setUserRotationPaused(!userRotationPaused)});
 const controller=createGateKlineController({frame:{contentWindow:view},instruments:GATE_INSTRUMENTS,isHidden:isRuntimeHidden,onState:s=>{if(s.status==="gap-patrol-started"||s.status==="gap-patrol-completed")console.info("[VEGAS V9 K-line patrol]",s);if(s.status==="request-failed"||s.status==="cache-unavailable"||s.status==="cache-write-failed")console.warn("[VEGAS V9 data]",s);}});
 lifecycle.listen(window,"unhandledrejection",event=>console.error("[VEGAS V9 unhandled rejection]",event.reason));
 lifecycle.listen(window,"error",event=>console.error("[VEGAS V9 runtime error]",event.message,event.filename,event.lineno));
-function selectSymbol(symbol,patrolOnOpen=false){const item=INSTRUMENTS.find(x=>x.symbol===symbol),contract=GATE_CONTRACTS[symbol];if(!item||!contract){console.warn("[VEGAS V9] Unknown symbol:",symbol);return false;}drawingTools.setSymbol(symbol);void controller.select(symbol,contract,timeframe,patrolOnOpen);return true;}
-function clearRotationTimers(){if(rotationTimer!==null){clearTimeout(rotationTimer);rotationTimer=null;}if(transitionTimer!==null){clearTimeout(transitionTimer);transitionTimer=null;}}
-function desiredTarget(){return queuedTarget||activeTarget||{symbolIndex:logoIndex,timeframe};}
-function beginTransition(target){
- if(destroyed||isRuntimeHidden())return;
- const next={symbolIndex:target.symbolIndex,timeframe:target.timeframe};
- if(next.symbolIndex===logoIndex&&next.timeframe===timeframe){scheduleSymbolRotation();return;}
- transitionActive=true;activeTarget=next;
- if(rotationTimer!==null){clearTimeout(rotationTimer);rotationTimer=null;}
- const symbolChanged=next.symbolIndex!==logoIndex,timeframeChanged=next.timeframe!==timeframe;
- app.classList.add("is-symbol-transitioning");
- if(symbolChanged)sendLogoSymbol(next.symbolIndex);
- transitionTimer=setTimeout(()=>{
-  transitionTimer=null;
-  if(destroyed||isRuntimeHidden()){transitionActive=false;activeTarget=null;return;}
-  logoIndex=next.symbolIndex;
-  timeframe=next.timeframe;
-  try{localStorage.setItem(TIMEFRAME_STORAGE,timeframe)}catch(_){}
-  sendLogoTimeframe(timeframe);
-  if(symbolChanged||timeframeChanged){
-   const item=sessionQueue[logoIndex];
-   if(item){
-    if(symbolChanged)drawingTools.setSymbol(item.symbol);
-    void controller.select(item.symbol,GATE_CONTRACTS[item.symbol],timeframe);
-   }
-  }
-  app.classList.remove("is-symbol-transitioning");
-  transitionTimer=setTimeout(()=>{
-   transitionTimer=null;transitionActive=false;activeTarget=null;
-   const queued=queuedTarget;queuedTarget=null;
-   if(queued&&(queued.symbolIndex!==logoIndex||queued.timeframe!==timeframe))beginTransition(queued);
-   else if(!interactionLocks.size&&!userRotationPaused)scheduleSymbolRotation();
-  },1500);
- },1500);
+function applyCarouselIndex(index){
+ const item=sessionQueue[index];if(!item)return;
+ const changed=index!==logoIndex;logoIndex=index;
+ if(changed){sendLogoSymbol(index);drawingTools.setSymbol(item.symbol);void controller.select(item.symbol,GATE_CONTRACTS[item.symbol],timeframe);}
 }
-function requestTransition(patch){
- if(destroyed||isRuntimeHidden()||!sessionQueue.length)return;
- const base=desiredTarget(),next={...base,...patch};
- if(transitionActive){queuedTarget=next;return;}
- if(next.symbolIndex===logoIndex&&next.timeframe===timeframe)return;
- beginTransition(next);
+carousel=mountV9KlineCarousel({host:klineHost,onSettle:applyCarouselIndex});
+async function loadCarouselCharts(tf=timeframe){
+ const token=++carouselLoadToken;
+ const series=await Promise.all(sessionQueue.map(item=>controller.loadCarouselSeries(item.symbol,GATE_CONTRACTS[item.symbol],tf).catch(error=>({symbol:item.symbol,timeframe:tf,candles:[],emaValues:null,error:String(error?.message||error)}))));
+ if(destroyed||token!==carouselLoadToken)return;
+ carousel.setCharts(series);carousel.goTo(logoIndex);
 }
-
-function scheduleSymbolRotation(){
- if(destroyed||isRuntimeHidden()||interactionLocks.size||userRotationPaused||transitionActive)return;
- if(rotationTimer!==null)clearTimeout(rotationTimer);
- rotationTimer=setTimeout(()=>{rotationTimer=null;requestTransition({symbolIndex:(logoIndex+1)%sessionQueue.length});},7000);
+function selectSymbol(symbol,patrolOnOpen=false){
+ const item=INSTRUMENTS.find(x=>x.symbol===symbol),contract=GATE_CONTRACTS[symbol];
+ if(!item||!contract){console.warn("[VEGAS V9] Unknown symbol:",symbol);return false;}
+ const index=sessionQueue.findIndex(x=>x.symbol===symbol);
+ if(index>=0&&carousel&&index!==logoIndex){carousel.goTo(index);return true;}
+ logoIndex=Math.max(0,index);sendLogoState();drawingTools.setSymbol(symbol);void controller.select(symbol,contract,timeframe,patrolOnOpen);return true;
 }
 function transitionToIndex(index){
  if(destroyed||isRuntimeHidden()||interactionLocks.size||!sessionQueue.length)return;
  const normalized=((index%sessionQueue.length)+sessionQueue.length)%sessionQueue.length;
- if(normalized===desiredTarget().symbolIndex)return;
- requestTransition({symbolIndex:normalized});
+ if(normalized!==logoIndex)carousel.goTo(normalized);
 }
 function transitionToTimeframe(value){
- if(!VALID_TIMEFRAMES.has(value)||destroyed||isRuntimeHidden())return;
- if(value===desiredTarget().timeframe)return;
- requestTransition({timeframe:value});
+ if(!VALID_TIMEFRAMES.has(value)||destroyed||isRuntimeHidden()||value===timeframe)return;
+ timeframe=value;try{localStorage.setItem(TIMEFRAME_STORAGE,timeframe)}catch(_){}
+ sendLogoTimeframe(timeframe);syncTimeframeWheel();
+ const item=sessionQueue[logoIndex];if(item)void controller.select(item.symbol,GATE_CONTRACTS[item.symbol],timeframe);
+ void loadCarouselCharts(timeframe);
 }
 function syncTimeframeWheel(){
  if(timeframeFrame?.contentWindow)timeframeFrame.contentWindow.postMessage({type:"VEGAS_TIMEFRAME_SET",timeframe},location.origin);
 }
-function startSymbolRotation(){if(destroyed||isRuntimeHidden())return;sendLogoState();syncTimeframeWheel();scheduleSymbolRotation();}
-function stopSymbolRotation(){clearRotationTimers();transitionActive=false;activeTarget=null;queuedTarget=null;app.classList.remove("is-symbol-transitioning");}
+function startSymbolRotation(){if(destroyed||isRuntimeHidden())return;sendLogoState();syncTimeframeWheel();if(!interactionLocks.size&&!userRotationPaused)carousel?.resume();}
+function stopSymbolRotation(){carousel?.pause();}
 async function refreshCardQuotes(){
  if(destroyed||isRuntimeHidden()||quoteBusy||typeof window.updateQuotes!=="function")return;
  quoteBusy=true;const abort=new AbortController();quoteAbort=abort;
@@ -165,11 +133,11 @@ function startForegroundTimers(){if(destroyed||isRuntimeHidden())return;if(!fore
 function stopForegroundTimers(){foregroundInterval?.();foregroundInterval=null;quoteAbort?.abort();quoteAbort=null;}
 function suspendRuntime(){if(destroyed)return;interactionLocks.clear();if(interactionResumeTimer!==null){clearTimeout(interactionResumeTimer);interactionResumeTimer=null;}document.documentElement.classList.add("vegas-page-hidden");stopForegroundTimers();stopSymbolRotation();controller.suspend();}
 function resumeRuntime(){if(destroyed||isRuntimeHidden())return;document.documentElement.classList.remove("vegas-page-hidden");controller.resume();refreshDrawingLayout();startForegroundTimers();startSymbolRotation();refreshCardQuotes();}
-function teardown(){if(destroyed)return;destroyed=true;drawingTools.destroy();if(interactionResumeTimer!==null)clearTimeout(interactionResumeTimer);interactionLocks.clear();pageLifecycle?.destroy();stopForegroundTimers();stopSymbolRotation();controller.destroy();rotationPause.destroy();view.destroy();lifecycle.destroy();}
+function teardown(){if(destroyed)return;destroyed=true;drawingTools.destroy();if(interactionResumeTimer!==null)clearTimeout(interactionResumeTimer);interactionLocks.clear();pageLifecycle?.destroy();stopForegroundTimers();stopSymbolRotation();controller.destroy();carousel?.destroy();rotationPause.destroy();view.destroy();lifecycle.destroy();}
 pageLifecycle=createPageLifecycle({documentRef:document,windowRef:window,onSuspend:suspendRuntime,onResume:resumeRuntime,onPageHideFinal:teardown});
 document.documentElement.classList.toggle("vegas-page-hidden",isRuntimeHidden());
 lifecycle.listen(window,"beforeunload",teardown,{once:true});
-lifecycle.listen(logoFrame,"load",()=>{if(!isRuntimeHidden()){if(transitionActive&&activeTarget)sendLogoState(activeTarget.symbolIndex,timeframe);else sendLogoState();}});
+lifecycle.listen(logoFrame,"load",()=>{if(!isRuntimeHidden()){sendLogoState();}});
 lifecycle.listen(timeframeFrame,"load",syncTimeframeWheel);
 lifecycle.listen(window,"message",event=>{
  if(event.origin!==location.origin)return;
@@ -189,6 +157,6 @@ function initializeCards(){
  return ready;
 }
 if(!initializeCards()&&document.readyState!=="complete")lifecycle.listen(window,"load",initializeCards,{once:true});
-syncTimeframeWheel();selectSymbol(sessionQueue[logoIndex].symbol,true);startSymbolRotation();refreshCardQuotes();startForegroundTimers();
+syncTimeframeWheel();selectSymbol(sessionQueue[logoIndex].symbol,true);void loadCarouselCharts(timeframe);startSymbolRotation();refreshCardQuotes();startForegroundTimers();
 window.V9Kline=Object.freeze({select:selectSymbol,refresh:()=>controller.refresh(),get state(){return controller.state;}});
 console.info("[VEGAS V9] mounted",INSTRUMENTS.length,"Gate K-line + local cards");
