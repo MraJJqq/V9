@@ -120,14 +120,11 @@ async function transitionToTimeframe(value){
  timeframe=value;
  try{localStorage.setItem(TIMEFRAME_STORAGE,timeframe)}catch(_){}
  sendLogoTimeframe(timeframe);
- const item=sessionQueue[logoIndex];
- if(item)await controller.select(item.symbol,GATE_CONTRACTS[item.symbol],timeframe);
  const cached=await controller.loadCarouselCharts(timeframe);
  if(destroyed||isRuntimeHidden())return;
  const bySymbol=new Map(cached.map(entry=>[entry.symbol,entry]));
  view.setCarouselCharts(sessionQueue.map(entry=>bySymbol.get(entry.symbol)||{symbol:entry.symbol,candles:[],ema:null}));
  onCarouselSettle(view.index());
- if(item)void controller.select(item.symbol,GATE_CONTRACTS[item.symbol],timeframe,false);
 }
 function syncTimeframeWheel(){
  if(timeframeFrame?.contentWindow)timeframeFrame.contentWindow.postMessage({type:"VEGAS_TIMEFRAME_SET",timeframe},location.origin);
@@ -144,8 +141,6 @@ async function initializeCarousel(){
  const bySymbol=new Map(cached.map(entry=>[entry.symbol,entry]));
  view.setCarouselCharts(sessionQueue.map(entry=>bySymbol.get(entry.symbol)||{symbol:entry.symbol,candles:[],ema:null}));
  carouselInitialized=true;
- const active=sessionQueue[view.index()];
- if(active)void controller.select(active.symbol,GATE_CONTRACTS[active.symbol],timeframe,false);
 }
 async function refreshCardQuotes(){
  if(destroyed||isRuntimeHidden()||quoteBusy||typeof window.updateQuotes!=="function")return;
