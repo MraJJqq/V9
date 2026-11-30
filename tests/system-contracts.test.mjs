@@ -152,6 +152,8 @@ test("K-line carousel separates vertical navigation from horizontal gestures and
   assert.match(runtime, /onTransition:onCarouselTransition/);
   assert.match(runtime, /function onCarouselTransition\(index\)/);
   assert.match(engine, /Math\.abs\(e\.deltaY\)<=Math\.abs\(e\.deltaX\)/);
+  assert.match(engine, /function resetGesture\(\)/);
+  assert.match(view, /function releasePointers\(\)/);
 });
 
 test("all 22 catalog logos resolve to real local SVG assets", async () => {
