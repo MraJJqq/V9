@@ -312,7 +312,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   })}catch(error){putMemory(key,memoryCache.get(key)||{},rows,done,status,String(error?.message||error));markDBUnavailable(error);onState({status:"cache-write-failed",key,mode:"memory-fallback",error:String(error?.message||error)});return}
   void checkStorage()
  } function scheduleWrite(key,rows,done,status="ok",error=null){pendingWrites.set(key,mergePendingWriteRows(pendingWrites.get(key),{rows:rows.slice(),done,status,error}));if(!writeTimer)writeTimer=setTimeout(()=>{void flushPendingWrites()},750)}
- async function flushPendingWrites(){if(writeTimer){clearTimeout(writeTimer);writeTimer=0}const jobs=[...pendingWrites.entries()];pendingWrites.clear();await Promise.all(jobs.map(async([key,p])=>{try{await write(key,p.rows,p.done,p.status,p.error,true);const snapshot=await read(key);await updateEmaCache(key,snapshot.candles);if(key===keyOf(contract,timeframe))onState({symbol,contract,timeframe,count:snapshot.candles.length,status:"carousel-series-updated"})}catch(error){onState({status:"cache-write-failed",key,error:String(error?.message||error)})}}))}
+ async function flushPendingWrites(){if(writeTimer){clearTimeout(writeTimer);writeTimer=0}const jobs=[...pendingWrites.entries()];pendingWrites.clear();await Promise.all(jobs.map(async([key,p])=>{try{await write(key,p.rows,p.done,p.status,p.error,true);const snapshot=await read(key);await updateEmaCache(key,snapshot.candles)}catch(error){onState({status:"cache-write-failed",key,error:String(error?.message||error)})}}))}
  function mergeLive(rows,incoming){for(const item of incoming){const last=rows[rows.length-1];if(!last||item.t>last.t){rows.push(item);continue}if(item.t===last.t){rows[rows.length-1]=item;continue}const index=rows.findIndex(row=>row.t===item.t);if(index>=0)rows[index]=item;else{rows.push(item);rows.sort((a,b)=>a.t-b.t)}}return rows}
  async function request(url,tf){
   let lastError;
@@ -451,7 +451,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   if(rows.length!==before)done=false;
   await write(key,[],done,fresh.length?"latest-verified":"history-backfill");if(dbRetryAt>Date.now())return;
   if(isActive(c,tf)){candles=rows;loadedKey=keyOf(c,tf);complete=done;render(rows,selection,tf)}
-  if(done){const emaValues=await updateEmaCache(key,rows,true);if(isActive(c,tf))render(rows,selection,tf,emaValues||undefined);else{const owner=instruments.find(entry=>(entry.gateContract||entry.contract)===c)?.symbol;if(owner)onState({symbol:owner,contract:c,timeframe:tf,count:rows.length,historyComplete:true,status:"history-boundary-reached"})}completed.add(key);failed.delete(key);return}
+  if(done){const emaValues=await updateEmaCache(key,rows,true);if(isActive(c,tf))render(rows,selection,tf,emaValues||undefined);completed.add(key);failed.delete(key);return}
   while(canWork()&&rows.length){
    let page=await older(c,tf,rows[0].t);
    if(!canWork()){await write(key,rows,false,"paused");return}
@@ -471,7 +471,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   }
   const emaValues=await updateEmaCache(key,rows,true);
   if(done){completed.add(key);failed.delete(key)}
-  if(isActive(c,tf)){candles=rows;loadedKey=keyOf(c,tf);complete=done;render(rows,selection,tf,emaValues);onState({symbol,contract:c,timeframe:tf,count:rows.length,historyComplete:done,status:done?"history-boundary-reached":"paused"})}else if(done){const owner=instruments.find(entry=>(entry.gateContract||entry.contract)===c)?.symbol;if(owner)onState({symbol:owner,contract:c,timeframe:tf,count:rows.length,historyComplete:true,status:"history-boundary-reached"})}
+  if(isActive(c,tf)){candles=rows;loadedKey=keyOf(c,tf);complete=done;render(rows,selection,tf,emaValues);onState({symbol,contract:c,timeframe:tf,count:rows.length,historyComplete:done,status:done?"history-boundary-reached":"paused"})}
  }
  async function backfillPeriod(c,tf){const key=keyOf(c,tf);if(backfillJobs.has(key))return;backfillJobs.add(key);try{return await runBackfillPeriod(c,tf)}finally{backfillJobs.delete(key)}}
  async function runHistoryQueue(){
@@ -605,20 +605,6 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    void select(resumeSymbol,resumeContract,resumeTimeframe,true);
   }else startHistoryQueue(true);
  }
- async function loadCarouselSeries(nextSymbol,nextContract,tf=timeframe){
-  if(!TIMEFRAMES.includes(tf))throw new Error("Unsupported timeframe: "+tf);
-  const item=bySymbol.get(nextSymbol),c=nextContract||item?.gateContract||item?.contract;
-  if(!c)throw new Error("A Gate USDT perpetual contract is required");
-  const key=keyOf(c,tf),cached=await read(key),rows=merge(cached.candles);
-  if(!rows.length)return {symbol:nextSymbol,timeframe:tf,candles:[],emaValues:null,historyComplete:cached.historyComplete===true};
-  const db=await getDB();
-  let emaValues=await readEmaSeries(key,rows,db);
-  if(!emaValues){
-   try{emaValues=await ensureEmaSeries(key,rows,db)}catch(error){onState({status:"carousel-ema-cache-failed",symbol:nextSymbol,timeframe:tf,error:String(error?.message||error)})}
-   if(!emaValues){const computed=calculateVegasEma(rows);emaValues=Object.fromEntries([...computed].map(([period,values])=>[String(period),Array.from(values,value=>Number.isFinite(value)?value:null)]))}
-  }
-  return {symbol:nextSymbol,timeframe:tf,candles:rows,emaValues,historyComplete:cached.historyComplete===true};
- }
  function destroy(){if(stopped)return;stopped=true;paused=true;if(historyRetryTimer){clearTimeout(historyRetryTimer);historyRetryTimer=0}if(cacheRetryTimer){clearTimeout(cacheRetryTimer);cacheRetryTimer=0}selection++;for(const controller of requestControllers)controller.abort("controller-destroyed");closeWS();void flushPendingWrites()}
- return Object.freeze({select,loadCarouselSeries,refresh,resume,suspend,destroy,get state(){const key=keyOf(contract,timeframe);return Object.freeze({symbol,contract,timeframe,count:candles.length,oldestTimestamp:candles[0]?.t??null,newestTimestamp:candles.at(-1)?.t??null,dataReady:loadedKey===key,historyComplete:complete,historyQueue:Object.freeze({running:queueRunning,completed:completed.size,total:instruments.length*TIMEFRAMES.length,failed:Object.fromEntries(failed)})})}});
+ return Object.freeze({select,refresh,resume,suspend,destroy,get state(){const key=keyOf(contract,timeframe);return Object.freeze({symbol,contract,timeframe,count:candles.length,oldestTimestamp:candles[0]?.t??null,newestTimestamp:candles.at(-1)?.t??null,dataReady:loadedKey===key,historyComplete:complete,historyQueue:Object.freeze({running:queueRunning,completed:completed.size,total:instruments.length*TIMEFRAMES.length,failed:Object.fromEntries(failed)})})}});
 }
