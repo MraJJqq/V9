@@ -47,6 +47,11 @@ function setInteractionLock(source,active){
   if(!destroyed&&!isRuntimeHidden()&&!interactionLocks.size&&!userRotationPaused)view?.setAutoPaused?.(false);
  },0);
 }
+function onCarouselTransition(index){
+ if(destroyed||!sessionQueue.length)return;
+ const normalized=((index%sessionQueue.length)+sessionQueue.length)%sessionQueue.length;
+ sendLogoSymbol(normalized);
+}
 function onCarouselSettle(index){
  if(destroyed||!sessionQueue.length)return;
  const normalized=((index%sessionQueue.length)+sessionQueue.length)%sessionQueue.length,item=sessionQueue[normalized];
@@ -62,7 +67,7 @@ function onCarouselSettle(index){
   }
  }
 }
-const view=createV9KlineView({host:klineHost,onInteractionChange:setInteractionLock,onSettle:onCarouselSettle});
+const view=createV9KlineView({host:klineHost,onInteractionChange:setInteractionLock,onTransition:onCarouselTransition,onSettle:onCarouselSettle});
 drawingTools=mountV9DrawingTools({app,onModeChange:active=>setInteractionLock("drawing-tools",active)});
 let drawingLayoutRefresh=null,drawingLayoutRefreshSecond=null;
 function refreshDrawingLayout(){
