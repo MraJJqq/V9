@@ -146,6 +146,10 @@ test("K-line carousel separates vertical navigation from horizontal gestures and
   assert.match(view, /interaction\("kline-pointer",false\)/);
   assert.match(engine, /axis=Math\.abs\(dy\)>Math\.abs\(dx\)\?"vertical":"horizontal"/);
   assert.match(engine, /setAutoPaused:function\(value\)/);
+  assert.match(engine, /onTransition\(sidOf\(target\)\)/);
+  const runtime = await source("modules/v9-runtime.js");
+  assert.match(runtime, /onTransition:onCarouselTransition/);
+  assert.match(runtime, /function onCarouselTransition\(index\)/);
   assert.match(engine, /Math\.abs\(e\.deltaY\)<=Math\.abs\(e\.deltaX\)/);
 });
 
