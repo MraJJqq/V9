@@ -94,6 +94,7 @@ export function createV9KlineView({host,onInteractionChange=()=>{},onSettle=()=>
  function migrateLegacyViewportKey(key){host.dataset.klineSeriesKey=String(key||"")}
  function pauseCarousel(){engine.pause()}
  function resumeCarousel(){engine.resume()}
+ function setAutoPaused(value){engine.setAutoPaused(value)}
  function goTo(index){engine.goTo(index)}
  function index(){return engine.index()}
  canvas.addEventListener("pointerdown",event=>{activePointers.add(event.pointerId);interaction("kline-pointer",true)});
@@ -108,5 +109,5 @@ export function createV9KlineView({host,onInteractionChange=()=>{},onSettle=()=>
   for(const source of activeSources)onInteractionChange(source,false);
   activeSources.clear();activePointers.clear();engine.destroy();canvas.remove();symbols.length=0;symbolIndex.clear();candlesByIndex.length=0;emaByIndex.length=0;
  }
- return Object.freeze({setCandles,setVegasEmaCandles,setVegasEmaValues,setHistoryStatus,migrateLegacyViewportKey,setCarouselCharts,pauseCarousel,resumeCarousel,goTo,index,destroy});
+ return Object.freeze({setCandles,setVegasEmaCandles,setVegasEmaValues,setHistoryStatus,migrateLegacyViewportKey,setCarouselCharts,pauseCarousel,resumeCarousel,setAutoPaused,goTo,index,destroy});
 }
