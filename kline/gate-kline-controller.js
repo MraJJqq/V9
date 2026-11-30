@@ -594,9 +594,14 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   return Promise.all(instruments.map(async item=>{
    const c=item.gateContract||item.contract;
    if(!c)return {symbol:item.symbol,candles:[],ema:null};
-   const key=keyOf(c,tf),snapshot=await read(key),rows=merge(snapshot.candles||[]);
-   const ema=rows.length?await readEmaSeries(key,rows,db):null;
-   return {symbol:item.symbol,candles:rows,ema};
+   try{
+    const key=keyOf(c,tf),snapshot=await read(key),rows=merge(snapshot.candles||[]);
+    const ema=rows.length?await readEmaSeries(key,rows,db):null;
+    return {symbol:item.symbol,candles:rows,ema};
+   }catch(error){
+    onState({status:"carousel-cache-read-failed",symbol:item.symbol,timeframe:tf,error:String(error?.message||error)});
+    return {symbol:item.symbol,candles:[],ema:null};
+   }
   }));
  }
  async function refresh(){if(stopped||!contract||!canWork())return false;const key=keyOf(contract,timeframe);if(backfillJobs.has(key)||(queueRunning&&!completed.has(key)))return true;return updateLatest(contract,timeframe,selection,true)}
