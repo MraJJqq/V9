@@ -174,8 +174,8 @@ lifecycle.listen(timeframeFrame,"load",sendTimeframeState);
 lifecycle.listen(window,"message",event=>{
  if(event.origin!==location.origin)return;
  if(event.source===timeframeFrame?.contentWindow){
-  if(event.data?.type==="VEGAS_TIMEFRAME_READY"){sendTimeframeState(desiredTarget().timeframe);return;}
-  if(event.data?.type==="VEGAS_TIMEFRAME_SELECT"){switchTimeframe(event.data.timeframe);return;}
+  if(event.data?.type==="VEGAS_TIMEFRAME_CHANGE"&&typeof event.data.timeframe==="string"){switchTimeframe(event.data.timeframe);return;}
+  if(event.data?.type==="VEGAS_TIMEFRAME_INTERACTION"&&typeof event.data.active==="boolean"){setInteractionLock("timeframe-wheel",event.data.active);return;}
   return;
  }
  if(event.source!==window)return;
