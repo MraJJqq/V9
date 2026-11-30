@@ -16,7 +16,7 @@ const klineHost=document.getElementById("kline-host"),RANDOM_START="vegas-v9-las
 const TIMEFRAME_STORAGE="vegas-v9-selected-timeframe",VALID_TIMEFRAMES=new Set(["1H","2H","4H","8H","D"]);
 function loadTimeframe(){try{const saved=localStorage.getItem(TIMEFRAME_STORAGE);if(VALID_TIMEFRAMES.has(saved))return saved;}catch(_){}return "4H";}
 let timeframe=loadTimeframe();
-let destroyed=false,logoIndex=0,rotationTimer=null,transitionTimer=null,interactionResumeTimer=null,userRotationPaused=false;
+let destroyed=false,logoIndex=0,interactionResumeTimer=null,userRotationPaused=false;
 let firstCarouselSettle=true,controller=null,drawingTools=null;
 let quoteBusy=false,foregroundInterval=null,quoteAbort=null;
 const interactionLocks=new Set();
@@ -105,10 +105,6 @@ function selectSymbol(symbol,patrolOnOpen=false){
  if(view.index()===index)onCarouselSettle(index);
  return true;
 }
-function clearRotationTimers(){
- if(rotationTimer!==null){clearTimeout(rotationTimer);rotationTimer=null;}
- if(transitionTimer!==null){clearTimeout(transitionTimer);transitionTimer=null;}
-}
 function transitionToIndex(index){
  if(destroyed||isRuntimeHidden()||!sessionQueue.length)return;
  const normalized=((index%sessionQueue.length)+sessionQueue.length)%sessionQueue.length;
@@ -127,9 +123,6 @@ async function transitionToTimeframe(value){
  view.setCarouselCharts(sessionQueue.map(entry=>bySymbol.get(entry.symbol)||{symbol:entry.symbol,candles:[],ema:null}));
  onCarouselSettle(view.index());
 }
-function scheduleSymbolRotation(){
- if(!destroyed&&!isRuntimeHidden()&&!interactionLocks.size&&!userRotationPaused)view.resumeCarousel();
-}
 function syncTimeframeWheel(){
  if(timeframeFrame?.contentWindow)timeframeFrame.contentWindow.postMessage({type:"VEGAS_TIMEFRAME_SET",timeframe},location.origin);
 }
@@ -138,9 +131,7 @@ function startSymbolRotation(){
  sendLogoState();syncTimeframeWheel();
  if(!interactionLocks.size&&!userRotationPaused){view.setAutoPaused(false);view.resumeCarousel();}
 }
-function stopSymbolRotation(){
- clearRotationTimers();view.pauseCarousel();
-}
+function stopSymbolRotation(){view.pauseCarousel();}
 async function initializeCarousel(){
  const cached=await controller.loadCarouselCharts(timeframe);
  if(destroyed||isRuntimeHidden())return;
