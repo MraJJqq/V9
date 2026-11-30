@@ -66,7 +66,7 @@ function KlineCarousel(opt){
     if(N>1&&settled&&now-settleT>=AUTO&&now-lastTouch>3000&&!autoPaused)snapTo(target+1,true);
     if(settled&&now-lastDraw<100)return;
     var gd=Math.min(0.1,(now-lastDraw)/1000);lastDraw=now;ctx.clearRect(0,0,W,H);if(!N)return;
-    var sid=sidOf(target),dw=settled?Math.max(0,Math.min(1,(now-settleT)/AUTO)):0;
+    var sid=sidOf(target),dw=settled&&!autoPaused?Math.max(0,Math.min(1,(now-settleT)/AUTO)):0;
     for(var i=0;i<N;i++){var want=1;if(N>1&&settled&&i===sid)want=1-DIM*dw;else if(!settled&&i===lastSid)want=dimA[i];dimA[i]+=(want-dimA[i])*Math.min(1,gd*8)}
     if(N<2){drawChart(charts[0],1,0,1,0);return}
     var b=Math.round(pos);for(var j=b-1;j<=b+1;j++){var d=j-pos,id=sidOf(j);drawChart(charts[id],alphaOf(d)*dimA[id],d*H*0.16,1-0.1*Math.min(1,Math.abs(d)),id)}
@@ -90,7 +90,7 @@ function KlineCarousel(opt){
     index:function(){return sidOf(target)},
     pause:function(){if(paused||destroyed)return;paused=true;cancelAnimationFrame(raf);raf=0},
     resume:function(){if(!destroyed&&!document.hidden){if(settled)settleT=performance.now();lastTouch=performance.now();start()}},
-    setAutoPaused:function(value){autoPaused=!!value;lastTouch=performance.now()},
+    setAutoPaused:function(value){var next=!!value;if(autoPaused===next)return;autoPaused=next;lastTouch=performance.now();if(!autoPaused&&settled)settleT=lastTouch},
     destroy:function(){destroyed=true;cancelAnimationFrame(raf);clearTimeout(wt);cv.removeEventListener('pointerdown',down);cv.removeEventListener('pointermove',move);cv.removeEventListener('pointerup',up);cv.removeEventListener('pointercancel',up);cv.removeEventListener('wheel',wheel);document.removeEventListener('visibilitychange',onVis);if(ro)ro.disconnect();else window.removeEventListener('resize',resize)}
   };
 }
