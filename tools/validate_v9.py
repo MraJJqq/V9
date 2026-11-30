@@ -187,6 +187,10 @@ KLINE_SYNC_VERSION = "v9-local-kline-20261123-1"
 APP_UPDATE_VERSION = json.loads((ROOT / "version.json").read_text(encoding="utf-8"))["version"]
 static_versions = set()
 for page in html_files:
+    # Logo iframe assets keep their independent release token and are not part
+    # of the app-shell/timeframe release contract.
+    if page == ROOT / "modules/logo/logo.html":
+        continue
     source = page.read_text(encoding="utf-8")
     for match in re.finditer(r"""(?:href|src)=["']([^"']+\.(?:css|js))\?v=([^"']+)["']""", source):
         static_versions.add(match.group(2))
