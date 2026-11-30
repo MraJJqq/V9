@@ -222,6 +222,7 @@ test("timeframe wheel preserves its supplied interaction and uses the V9 K-line 
   assert.match(runtime, /controller\.select\(item\.symbol,GATE_CONTRACTS\[item\.symbol\],timeframe\)/);
   assert.match(runtime, /},7000\)/);
   assert.match(runtime, /},1500\)/);
-  assert.match(full, /#timeframe-frame\{position:fixed!important;left:2\.5vw!important;bottom:5vh!important/);\n  assert.match(full, /#timeframe-frame\{[^}]*background:transparent!important/);
+  assert.match(full, /#timeframe-frame\{position:fixed!important;left:2\.5vw!important;bottom:5vh!important/);
+  assert.match(full, /#timeframe-frame\{[^}]*background:transparent!important/);
   assert.match(full, /z-index:2000!important/);
 });
