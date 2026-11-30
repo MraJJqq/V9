@@ -182,8 +182,10 @@ if "discardedLegacyArray" not in controller:
 
 
 # All static CSS/JS entry resources use one cache-busting release token.
-STATIC_ASSET_VERSION = "v9-static-20261123-1"
+STATIC_ASSET_VERSION = "v9-static-20261130-16"
 KLINE_SYNC_VERSION = "v9-local-kline-20261123-1"
+GATE_CONTROLLER_VERSION = "v9-carousel-20261130-4"
+KLINE_ADAPTER_VERSION = "v9-carousel-20261130-4"
 APP_UPDATE_VERSION = json.loads((ROOT / "version.json").read_text(encoding="utf-8"))["version"]
 static_versions = set()
 for page in html_files:
@@ -205,8 +207,10 @@ if f'modules/v9-runtime.js?v={APP_UPDATE_VERSION}' not in (ROOT / "index.html").
 runtime_source = (ROOT / "modules/v9-runtime.js").read_text(encoding="utf-8")
 if f'v9-kline-view.js?v={KLINE_SYNC_VERSION}' not in runtime_source:
     fail("V9 K-line view import cache version is not refreshed")
-if f'gate-kline-controller.js?v={KLINE_SYNC_VERSION}' not in runtime_source:
+if f'gate-kline-controller.js?v={GATE_CONTROLLER_VERSION}' not in runtime_source:
     fail("Gate K-line controller import cache version is not refreshed")
+if f'v9-kline-carousel-adapter.js?v={KLINE_ADAPTER_VERSION}' not in runtime_source:
+    fail("V9 K-line carousel adapter import cache version is not refreshed")
 if f'kline-rotation-pause.js?v={KLINE_SYNC_VERSION}' not in runtime_source:
     fail("independent K-line rotation pause controller is not imported")
 pause_controller = (ROOT / "modules/kline-rotation-pause.js").read_text(encoding="utf-8")
