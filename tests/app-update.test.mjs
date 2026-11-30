@@ -40,7 +40,7 @@ test("release marker matches deployed client version", async () => {
   const marker = JSON.parse(await read("../version.json"));
   const updater = await read("../app-update.js");
   const worker = await read("../service-worker.js");
-  assert.match(marker.version, /^v9-\\d{8}-\\d+$/);
+  assert.match(marker.version, /^v9-[0-9]{8}-[0-9]+$/);
   assert.match(updater, new RegExp(marker.version));
   assert.match(worker, new RegExp(marker.version));
 });
