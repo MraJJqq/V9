@@ -194,7 +194,7 @@ for page in html_files:
     source = page.read_text(encoding="utf-8")
     for match in re.finditer(r"""(?:href|src)=["']([^"']+\.(?:css|js))\?v=([^"']+)["']""", source):
         static_versions.add(match.group(2))
-if static_versions != {STATIC_ASSET_VERSION, KLINE_SYNC_VERSION, APP_UPDATE_VERSION}:
+if static_versions != {APP_UPDATE_VERSION}:
     fail(f"static CSS/JS cache versions are not unified: {sorted(static_versions)}")
 if f'app-update.js?v={APP_UPDATE_VERSION}' not in (ROOT / "index.html").read_text(encoding="utf-8"):
     fail("home-screen update coordinator entry version is missing")
