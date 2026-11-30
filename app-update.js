@@ -6,7 +6,17 @@
 const BUILD_RELEASE = "v9-20261130-9";
 const BASE_URL = new URL("./", import.meta.url);
 const RELOAD_KEY = "vegas-v9-update-reload:";
+const HAD_CONTROLLER = "serviceWorker" in navigator && Boolean(navigator.serviceWorker.controller);
 let checking = false;
+let reloadingForController = false;
+
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (!HAD_CONTROLLER || reloadingForController) return;
+    reloadingForController = true;
+    location.reload();
+  });
+}
 
 async function checkRelease() {
   try {
