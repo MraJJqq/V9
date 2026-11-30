@@ -235,7 +235,7 @@ test("timeframe wheel preserves its supplied interaction and uses the V9 K-line 
   assert.match(runtime, /TIMEFRAME_STORAGE/);
   assert.match(runtime, /VALID_TIMEFRAMES/);
   assert.match(runtime, /VEGAS_TIMEFRAME_CHANGE/);
-  assert.match(runtime, /controller\.select\(item\.symbol,GATE_CONTRACTS\[item\.symbol\],timeframe\)/);
+  assert.match(runtime, /controller\.select\(item\.symbol,GATE_CONTRACTS\[item\.symbol\],timeframe,patrol\)/);
   assert.match(runtime, /controller\.loadCarouselCharts\(requestedTimeframe\)/);
   assert.match(runtime, /view\.setCarouselCharts/);
   assert.match(runtime, /onSettle:onCarouselSettle/);
