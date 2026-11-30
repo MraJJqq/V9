@@ -20,7 +20,7 @@ export function createV9KlineView({host,onInteractionChange=()=>{},onSettle=()=>
   for(const def of EMA_DEFS){
    const raw=values?.[String(def.period)]??values?.[def.period],source=raw&&raw.length===rows.length?raw:calculated?.get(def.period);
    const out=new Float64Array(Math.min(120,rows.length));out.fill(NaN);
-   for(let i=0;i<out.length;i++){const value=source[start+i];if(Number.isFinite(value)&&value>0)out[i]=value}
+   for(let i=0;i<out.length;i++){const value=source?.[start+i];if(Number.isFinite(value)&&value>0)out[i]=value}
    result.set(def.period,out);
   }
   return result;
