@@ -104,8 +104,8 @@ if "universe-v9.js" not in runtime or "page-lifecycle-v9.js" not in runtime:
     fail("runtime is not wired exclusively to the V9 shared infrastructure")
 if "createV9KlineView" not in runtime:
     fail("runtime is not wired to the V9 K-line view")
-if "selectSymbol(sessionQueue[logoIndex].symbol,true)" not in runtime:
-    fail("every V9 page open must force a complete K-line gap patrol")
+if "firstCarouselSettle=true" not in runtime or "const patrol=firstCarouselSettle" not in runtime or "initializeCarousel" not in runtime:
+    fail("the first settled carousel symbol must force a complete K-line gap patrol")
 controller = (ROOT / "kline/gate-kline-controller.js").read_text(encoding="utf-8")
 if "buildPatrolPlan" not in controller or "ordered.flatMap(item=>periods.map(tf=>" not in controller:
     fail("full-universe K-line patrol planning is missing")
@@ -126,10 +126,10 @@ if not re.search(r"#app\s*\{[^}]*position\s*:\s*relative", full_screen_source):
 if not re.search(r"#kline-host\s*\{[^}]*position\s*:\s*absolute[^}]*inset\s*:\s*0", full_screen_source):
     fail("K-line host must fill the complete #app viewport")
 kline_view_source = (ROOT / "kline/v9-kline-view.js").read_text(encoding="utf-8")
-if "host.appendChild(canvas)" not in kline_view_source or "host.appendChild(overlayCanvas)" not in kline_view_source:
-    fail("K-line and EMA canvases must share the full-screen K-line host")
-if "observer.observe(host)" not in kline_view_source or "overlay.setView(viewport())" not in kline_view_source:
-    fail("K-line and EMA overlays must share host sizing and viewport coordinates")
+if "host.appendChild(canvas)" not in kline_view_source or "new KlineCarousel(" not in kline_view_source:
+    fail("the K-line host must mount the carousel rendering engine")
+if "onDrawOverlay:drawOverlay" not in kline_view_source or "onGetRange:getRange" not in kline_view_source:
+    fail("EMA overlay rendering and price-range integration must be connected to the carousel engine")
 if not re.search(r"#timeframe-frame\s*\{[^}]*\bheight\s*:", full_screen_source):
     fail("global full-screen stylesheet must own timeframe iframe height")
 if not re.search(r"#logo-frame\s*\{[^}]*position\s*:\s*fixed", full_screen_source):
