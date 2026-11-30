@@ -15,19 +15,19 @@ export function createV9KlineView({host,onInteractionChange=()=>{},onSettle=()=>
   if(active)activeSources.add(source);else activeSources.delete(source);
   if(was!==active)onInteractionChange(source,active);
  }
- function normalizeEma(values,rows){
-  const result=new Map(),calculated=calculateVegasEma(rows),start=Math.max(0,rows.length-120);
+ function normalizeEma(values,rows,calculateMissing=false){
+  const result=new Map(),calculated=calculateMissing?calculateVegasEma(rows):null,start=Math.max(0,rows.length-120);
   for(const def of EMA_DEFS){
-   const raw=values?.[String(def.period)]??values?.[def.period],source=raw&&raw.length===rows.length?raw:calculated.get(def.period);
+   const raw=values?.[String(def.period)]??values?.[def.period],source=raw&&raw.length===rows.length?raw:calculated?.get(def.period);
    const out=new Float64Array(Math.min(120,rows.length));out.fill(NaN);
    for(let i=0;i<out.length;i++){const value=source[start+i];if(Number.isFinite(value)&&value>0)out[i]=value}
    result.set(def.period,out);
   }
   return result;
  }
- function setEmaAt(index,rows,values=null){
+ function setEmaAt(index,rows,values=null,calculateMissing=false){
   if(index<0||index>=symbols.length)return;
-  emaByIndex[index]=normalizeEma(values,rows);
+  emaByIndex[index]=normalizeEma(values,rows,calculateMissing);
  }
  function drawOverlay(ctx,rows,g,id){
   const values=emaByIndex[id];if(!values||!rows.length||!Number.isFinite(g.lo)||!Number.isFinite(g.hi))return;
@@ -81,7 +81,7 @@ export function createV9KlineView({host,onInteractionChange=()=>{},onSettle=()=>
   const index=symbolIndex.get(activeSymbol);if(index==null)return;
   const source=Array.isArray(rows)&&rows.length?rows:candlesByIndex[index]||[];
   if(values)setEmaAt(index,source,values);
-  else setEmaAt(index,source);
+  else setEmaAt(index,source,null,true);
  }
  function setVegasEmaValues(values){setVegasEmaCandles(candlesByIndex[symbolIndex.get(activeSymbol)]||[],values)}
  function setHistoryStatus(symbol,count,complete,state,error,timeframe="4H"){
