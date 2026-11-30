@@ -3,7 +3,7 @@
  * Release metadata is always fetched from the network. App data and UI state
  * are not touched by this updater.
  */
-const BUILD_RELEASE = "v9-20261130-16";
+const BUILD_RELEASE = "v9-20261130-17";
 const BASE_URL = new URL("./", import.meta.url);
 const RELOAD_KEY = "vegas-v9-update-reload:";
 const HAD_CONTROLLER = "serviceWorker" in navigator && Boolean(navigator.serviceWorker.controller);
