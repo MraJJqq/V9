@@ -46,15 +46,6 @@ self.addEventListener("fetch", event => {
       const cached = await current.match(request);
       if (cached) return cached;
 
-      const names = (await caches.keys())
-        .filter(name => name.startsWith(CACHE_PREFIX) && name !== CACHE_NAME)
-        .sort()
-        .reverse();
-      for (const name of names) {
-        const previous = await caches.open(name);
-        const fallback = await previous.match(request);
-        if (fallback) return fallback;
-      }
       throw error;
     }
   })());
