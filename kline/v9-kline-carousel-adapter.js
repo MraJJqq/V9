@@ -8,9 +8,9 @@ export function mountV9KlineCarousel({host,onSettle=()=>{}}={}){
  host.appendChild(canvas);
  const legacy=[...host.querySelectorAll("canvas")].filter(node=>node!==canvas);
  for(const node of legacy)node.style.opacity="0";
- let records=[],destroyed=false;
+ let records=[],destroyed=false,legacyVisible=false;
  const emaColors=new Map(EMA_DEFS.map(def=>[def.period,def]));
- const engine=new window.KlineCarousel({canvas,autoMs:10000,maxCandles:120,onSettle:index=>{if(!destroyed)onSettle(index)},onDrawOverlay:(ctx,bars,g,id)=>{
+ const engine=new window.KlineCarousel({canvas,autoMs:10000,maxCandles:120,onSettle:index=>{if(!destroyed)onSettle(index)},onTransition:()=>setLegacyView(false),onDrawOverlay:(ctx,bars,g,id)=>{
   const record=records[id];if(!record?.emaValues)return;
   const f=g.log?Math.log:((v)=>v),ll=f(g.lo),span=(f(g.hi)-ll)||1;
   const y=v=>g.bot-(f(v)-ll)/span*(g.bot-g.top);
@@ -31,6 +31,7 @@ export function mountV9KlineCarousel({host,onSettle=()=>{}}={}){
  function move(e){const p=pointers.get(e.pointerId);if(!p||!startPoint)return;const dx=e.clientX-startPoint.x,dy=e.clientY-startPoint.y;if(!axis&&Math.max(Math.abs(dx),Math.abs(dy))>8)axis=Math.abs(dy)>Math.abs(dx)*1.15?"y":"x"}
  function up(e){if(!pointers.has(e.pointerId))return;const p=pointers.get(e.pointerId);pointers.delete(e.pointerId);if(pointers.size)return;if(axis==="y"&&startPoint){const dy=e.clientY-startPoint.y;if(Math.abs(dy)>28){if(dy<0)engine.next();else engine.prev()}}axis=null;startPoint=null}
  host.addEventListener("pointerdown",down,true);host.addEventListener("pointermove",move,true);host.addEventListener("pointerup",up,true);host.addEventListener("pointercancel",up,true);
+ function setLegacyView(active){legacyVisible=!!active;for(const node of legacy)node.style.opacity=legacyVisible?"1":"0";canvas.style.opacity=legacyVisible?"0":"1"}
  function setCharts(list){records=Array.isArray(list)?list:[];engine.setCharts(records.map(item=>item?.candles||[]))}
  function updateSeries(item){const i=records.findIndex(x=>x.symbol===item.symbol);if(i<0)return false;records[i]=item;engine.setChart(i,item.candles||[]);return true}
  function goTo(i){engine.goTo(i)}
@@ -38,5 +39,5 @@ export function mountV9KlineCarousel({host,onSettle=()=>{}}={}){
  function resume(){engine.resume()}
  function index(){return engine.index()}
  function destroy(){if(destroyed)return;destroyed=true;host.removeEventListener("pointerdown",down,true);host.removeEventListener("pointermove",move,true);host.removeEventListener("pointerup",up,true);host.removeEventListener("pointercancel",up,true);engine.destroy();canvas.remove();for(const node of legacy)node.style.opacity=""}
- return Object.freeze({setCharts,updateSeries,goTo,pause,resume,index,destroy,get charts(){return records.length}})
+ return Object.freeze({setCharts,updateSeries,goTo,pause,resume,index,setLegacyView,destroy,get charts(){return records.length}})
 }
