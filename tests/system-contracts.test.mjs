@@ -121,7 +121,7 @@ test("drawing hit areas resync after stable orientation and page resume", async 
   assert.match(runtime, /drawingLayoutRefreshSecond=lifecycle\.animationFrame/);
   assert.match(runtime, /screen\?\.orientation/);
   assert.match(runtime, /function resumeRuntime\(\)[\s\S]*?refreshDrawingLayout\(\)/);
-  assert.match(full, /#v9-drawing-tools button[^}]*min-height:44px/);
+  assert.match(full, /\.pd-btn\{--b:clamp\(44px,/);
 });
 
 test("responsive layout contracts retain dynamic viewport and safe-area handling", async () => {
@@ -222,6 +222,6 @@ test("timeframe wheel preserves its supplied interaction and uses the V9 K-line 
   assert.match(runtime, /controller\.select\(item\.symbol,GATE_CONTRACTS\[item\.symbol\],timeframe\)/);
   assert.match(runtime, /},7000\)/);
   assert.match(runtime, /},1500\)/);
-  assert.match(full, /#timeframe-frame\{position:fixed!important;inset:0!important/);
+  assert.match(full, /#timeframe-frame\{position:fixed!important;left:2\.5vw!important;bottom:5vh!important/);\n  assert.match(full, /#timeframe-frame\{[^}]*background:transparent!important/);
   assert.match(full, /z-index:2000!important/);
 });
