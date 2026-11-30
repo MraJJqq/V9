@@ -211,6 +211,7 @@ test("EMA renders from available local history while backfill continues", async 
   assert.match(view, /calculateEmaFrom\(rows,def\.period,previous\?\.get\(def\.period\)\|\|null,prefix\)/);
   assert.match(view, /engine\.setChart\(index,next\)/);
   assert.match(controller, /async function loadCarouselCharts\(tf=timeframe\)/);
+  assert.match(controller, /if\(!fullEma\)\{const computed=calculateEmaRows\(rows\)/);
   assert.match(controller, /rows\.slice\(-120\)/);
   assert.match(controller, /w\.setCandles\?\.\(rows,symbol,tf\)/);
   assert.match(overlay, /function setCandles\(next,precomputed=null\)/);
