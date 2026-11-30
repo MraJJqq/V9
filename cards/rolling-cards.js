@@ -135,18 +135,6 @@ function fling(now){                                       // 取最近 100ms �
   return t>16?(sp[nk]-sp[ok])/(t/1000):0;
 }
 function setDir(){if(vel>.05)dir=1;else if(vel<-.05)dir=-1}
-/* V9_KLINE_ARROW_NAV：方向键逐张切换卡片；不改触摸/滚轮逻辑。 */
-window.addEventListener("keydown",function(e){
-  if(e.key!=="ArrowLeft"&&e.key!=="ArrowRight")return;
-  var t=e.target;
-  if(t&&(t.isContentEditable||/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)))return;
-  if(drag||pid!==-1)return;
-  e.preventDefault();
-  paused=true;
-  vel=0;
-  pos+=e.key==="ArrowLeft"?step:-step;
-  render(true);
-});
 /* Block iOS Safari double-tap page zoom; pointerup keeps the existing card behavior. */
 ring.addEventListener("touchend",function(e){if(e.changedTouches.length!==1||e.touches.length!==0)return;var now=performance.now();if(lastTouchEnd&&now-lastTouchEnd<=320){e.preventDefault();lastTouchEnd=0}else lastTouchEnd=now},{passive:false});
 ring.addEventListener("touchcancel",function(){lastTouchEnd=0},{passive:true});
