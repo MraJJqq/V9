@@ -71,14 +71,19 @@ function KlineCarousel(opt){
     if(N<2){drawChart(charts[0],1,0,1,0);return}
     var b=Math.round(pos);for(var j=b-1;j<=b+1;j++){var d=j-pos,id=sidOf(j);drawChart(charts[id],alphaOf(d)*dimA[id],d*H*0.16,1-0.1*Math.min(1,Math.abs(d)),id)}
   }
-  function onVis(){if(document.hidden)cancelAnimationFrame(raf);else if(!paused){if(settled)settleT=performance.now();start()}}
+  function onVis(){if(document.hidden){cancelAnimationFrame(raf);resetGesture()}else if(!paused){if(settled)settleT=performance.now();start()}}
   var ps=new Map(),ly=0,lx=0,lt=0,drag=false,axis="";
   function down(e){if(N<2)return;if(ps.size){axis="multi";drag=false;dragging=false;return}cv.setPointerCapture(e.pointerId);ps.set(e.pointerId,1);ly=e.clientY;lx=e.clientX;lt=e.timeStamp;vel=0;dragging=false;drag=false;axis="";lastTouch=performance.now()}
   function move(e){if(!ps.has(e.pointerId))return;var dx=e.clientX-lx,dy=e.clientY-ly;if(!axis){if(Math.max(Math.abs(dx),Math.abs(dy))<7)return;axis=Math.abs(dy)>Math.abs(dx)?"vertical":"horizontal";if(axis==="vertical"){dragging=true;drag=true}}if(axis!=="vertical")return;var dts=Math.max(0.001,(e.timeStamp-lt)/1000);ly=e.clientY;lx=e.clientX;lt=e.timeStamp;lastTouch=performance.now();var dp=-dy/(H*0.4);pos+=dp;vel=vel*0.6+(dp/dts)*0.4}
   function up(e){if(!ps.has(e.pointerId))return;ps.delete(e.pointerId);lastTouch=performance.now();if(axis!=="vertical"){drag=false;dragging=false;return}drag=false;var v=Math.max(-4,Math.min(4,vel));snapTo(Math.round(pos+v*0.12));axis=""}
+  function resetGesture(){
+    var ids=Array.from(ps.keys());ps.clear();drag=false;dragging=false;axis="";vel=0;lastTouch=performance.now();
+    if(N>1){pos=target;settled=false}
+    for(var i=0;i<ids.length;i++){try{if(cv.hasPointerCapture&&cv.hasPointerCapture(ids[i]))cv.releasePointerCapture(ids[i])}catch(_){}}
+  }
   var wt=0,wStart=0,wOn=false;
   function wheel(e){if(Math.abs(e.deltaY)<=Math.abs(e.deltaX))return;e.preventDefault();if(N<2)return;lastTouch=performance.now();if(!wOn){wOn=true;wStart=pos}dragging=true;vel=0;pos+=e.deltaY/(H*0.64);clearTimeout(wt);wt=setTimeout(function(){var m=pos-wStart,t=Math.round(pos);if(t===Math.round(wStart)&&Math.abs(m)>0.02)t+=m>0?1:-1;wOn=false;snapTo(t)},120)}
-  cv.addEventListener('pointerdown',down);cv.addEventListener('pointermove',move);cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);cv.addEventListener('wheel',wheel,{passive:false});document.addEventListener('visibilitychange',onVis);
+  cv.addEventListener('pointerdown',down);cv.addEventListener('pointermove',move);cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);cv.addEventListener('lostpointercapture',up);cv.addEventListener('wheel',wheel,{passive:false});document.addEventListener('visibilitychange',onVis);window.addEventListener('orientationchange',resetGesture);window.addEventListener('resize',resetGesture);
   var ro=null;if(window.ResizeObserver){ro=new ResizeObserver(resize);ro.observe(cv)}else window.addEventListener('resize',resize);
   resize();start();
   return {
@@ -91,7 +96,7 @@ function KlineCarousel(opt){
     pause:function(){if(paused||destroyed)return;paused=true;cancelAnimationFrame(raf);raf=0},
     resume:function(){if(!destroyed&&!document.hidden){if(settled)settleT=performance.now();lastTouch=performance.now();start()}},
     setAutoPaused:function(value){var next=!!value;if(autoPaused===next)return;autoPaused=next;lastTouch=performance.now();if(!autoPaused&&settled)settleT=lastTouch},
-    destroy:function(){destroyed=true;cancelAnimationFrame(raf);clearTimeout(wt);cv.removeEventListener('pointerdown',down);cv.removeEventListener('pointermove',move);cv.removeEventListener('pointerup',up);cv.removeEventListener('pointercancel',up);cv.removeEventListener('wheel',wheel);document.removeEventListener('visibilitychange',onVis);if(ro)ro.disconnect();else window.removeEventListener('resize',resize)}
+    destroy:function(){destroyed=true;cancelAnimationFrame(raf);clearTimeout(wt);cv.removeEventListener('pointerdown',down);cv.removeEventListener('pointermove',move);cv.removeEventListener('pointerup',up);cv.removeEventListener('pointercancel',up);cv.removeEventListener('lostpointercapture',up);cv.removeEventListener('wheel',wheel);document.removeEventListener('visibilitychange',onVis);window.removeEventListener('orientationchange',resetGesture);window.removeEventListener('resize',resetGesture);if(ro)ro.disconnect();else window.removeEventListener('resize',resize)}
   };
 }
 root.KlineCarousel=KlineCarousel;
