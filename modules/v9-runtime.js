@@ -140,7 +140,7 @@ async function initializeCarousel(){
  const requestedTimeframe=timeframe,cached=await controller.loadCarouselCharts(requestedTimeframe);
  if(destroyed||isRuntimeHidden()||timeframe!==requestedTimeframe)return;
  const bySymbol=new Map(cached.map(entry=>[entry.symbol,entry]));
- view.setCarouselCharts(sessionQueue.map(entry=>bySymbol.get(entry.symbol)||{symbol:entry.symbol,candles:[],ema:null}));
+ view.setCarouselCharts(sessionQueue.map(entry=>bySymbol.get(entry.symbol)||{symbol:entry.symbol,candles:[],ema:null}),requestedTimeframe);
  carouselInitialized=true;
 }
 async function refreshCardQuotes(){
