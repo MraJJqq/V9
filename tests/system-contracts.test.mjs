@@ -55,16 +55,19 @@ test("logo consumes catalog-owned identity", async () => {
   assert.match(logo, /ROOT\+entry\[1\]/);
 });
 
-test("K-line host fills the viewport and both canvases share its geometry and viewport", async () => {
+test("K-line host mounts the carousel canvas and preserves full-screen geometry", async () => {
   const full = await source("assets/css/full-screen-dynamic.css");
   const view = await source("kline/v9-kline-view.js");
+  const engine = await source("kline/kline-carousel.js");
   assert.match(full, /#app\{[^}]*position:relative/);
   assert.match(full, /#kline-host\{[^}]*position:absolute;inset:0;width:100%;height:100%/);
   assert.match(view, /host\.appendChild\(canvas\)/);
-  assert.match(view, /host\.appendChild\(overlayCanvas\)/);
-  assert.match(view, /observer\.observe\(host\)/);
-  assert.match(view, /overlay\.setView\(viewport\(\)\)/);
-  assert.match(view, /if\(!n\)\{ctx\.setTransform\(dpr,0,0,dpr,0,0\);ctx.clearRect\(0,0,W,H\);return;\}/);
+  assert.match(view, /new KlineCarousel\(/);
+  assert.match(view, /onDrawOverlay:drawOverlay/);
+  assert.match(view, /onGetRange:getRange/);
+  assert.match(view, /engine\.setCharts\(candlesByIndex\)/);
+  assert.match(engine, /var UP=opt\.upColor\|\|'#26a69a',DN=opt\.downColor\|\|'#ef5350'/);
+  assert.match(engine, /var LOG=opt\.log!==false/);
 });
 
 test("lifecycle scope disposes owned resources once, including child scopes", async () => {
@@ -134,14 +137,16 @@ test("responsive layout contracts retain dynamic viewport and safe-area handling
 });
 
 
-test("K-line touch gestures retain pan, pinch zoom and host interaction locking", async () => {
+test("K-line carousel separates vertical navigation from horizontal gestures and locks auto-rotation", async () => {
   const view = await source("kline/v9-kline-view.js");
+  const engine = await source("kline/kline-carousel.js");
   assert.match(view, /pointerdown/);
-  assert.match(view, /pointermove/);
-  assert.match(view, /startPinch/);
-  assert.match(view, /updatePinch/);
+  assert.match(view, /pointerup/);
   assert.match(view, /interaction\("kline-pointer",true\)/);
   assert.match(view, /interaction\("kline-pointer",false\)/);
+  assert.match(engine, /axis=Math\.abs\(dy\)>Math\.abs\(dx\)\?"vertical":"horizontal"/);
+  assert.match(engine, /setAutoPaused:function\(value\)/);
+  assert.match(engine, /Math\.abs\(e\.deltaY\)<=Math\.abs\(e\.deltaX\)/);
 });
 
 test("all 22 catalog logos resolve to real local SVG assets", async () => {
@@ -194,10 +199,12 @@ test("EMA renders from available local history while backfill continues", async 
   assert.match(overlay, /from "\.\/ema-engine\.js\?v=/);
   assert.doesNotMatch(overlay, /function calculateEmaFrom\(/);
   assert.match(view, /host\.dataset\.emaAvailablePeriods=/);
-  assert.match(view, /overlay\.setCandles\(a,values\)/);
+  assert.match(view, /setEmaAt\(index,source,values\)/);
+  assert.match(view, /calculateVegasEma\(rows\)/);
+  assert.match(view, /engine\.setChart\(index,next\)/);
+  assert.match(controller, /async function loadCarouselCharts\(tf=timeframe\)/);
+  assert.match(controller, /w\.setCandles\?\.\(rows,symbol\)/);
   assert.match(overlay, /function setCandles\(next,precomputed=null\)/);
-  assert.match(view, /viewportSaveTimer/);
-  assert.match(view, /persistViewport\(\)/);
   assert.doesNotMatch(controller, /getContracts|assertContract|contractsPromise/);
   const activeSelect = controller.slice(controller.indexOf("async function select("), controller.indexOf("async function refresh("));
   assert.ok(activeSelect.indexOf("await updateLatest(c,tf,token,forceLatest)") < activeSelect.indexOf("startHistoryQueue(forceLatest)"), "active latest data must load before background full-history queue");
@@ -220,8 +227,11 @@ test("timeframe wheel preserves its supplied interaction and uses the V9 K-line 
   assert.match(runtime, /VALID_TIMEFRAMES/);
   assert.match(runtime, /VEGAS_TIMEFRAME_CHANGE/);
   assert.match(runtime, /controller\.select\(item\.symbol,GATE_CONTRACTS\[item\.symbol\],timeframe\)/);
-  assert.match(runtime, /},7000\)/);
-  assert.match(runtime, /},1500\)/);
+  assert.match(runtime, /controller\.loadCarouselCharts\(timeframe\)/);
+  assert.match(runtime, /view\.setCarouselCharts/);
+  assert.match(runtime, /onSettle:onCarouselSettle/);
+  assert.doesNotMatch(runtime, /},7000\)/);
+  assert.doesNotMatch(runtime, /},1500\)/);
   assert.match(full, /#timeframe-frame\{position:fixed!important;left:2\.5vw!important;bottom:5vh!important/);
   assert.match(full, /#timeframe-frame\{[^}]*background:transparent!important/);
   assert.match(full, /z-index:2000!important/);
