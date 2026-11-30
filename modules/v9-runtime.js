@@ -17,7 +17,7 @@ const TIMEFRAME_STORAGE="vegas-v9-selected-timeframe",VALID_TIMEFRAMES=new Set([
 function loadTimeframe(){try{const saved=localStorage.getItem(TIMEFRAME_STORAGE);if(VALID_TIMEFRAMES.has(saved))return saved;}catch(_){}return "4H";}
 let timeframe=loadTimeframe();
 let destroyed=false,logoIndex=0,interactionResumeTimer=null,userRotationPaused=false;
-let firstCarouselSettle=true,carouselInitialized=false,controller=null,drawingTools=null;
+let firstCarouselSettle=true,carouselInitialized=false,transitionLogoIndex=null,controller=null,drawingTools=null;
 let quoteBusy=false,foregroundInterval=null,quoteAbort=null;
 const interactionLocks=new Set();
 let sessionQueue=[...createSessionQueue()],previous="";
@@ -50,13 +50,14 @@ function setInteractionLock(source,active){
 function onCarouselTransition(index){
  if(destroyed||!sessionQueue.length)return;
  const normalized=((index%sessionQueue.length)+sessionQueue.length)%sessionQueue.length;
+ transitionLogoIndex=normalized===logoIndex?null:normalized;
  sendLogoSymbol(normalized);
 }
 function onCarouselSettle(index){
  if(destroyed||!sessionQueue.length)return;
  const normalized=((index%sessionQueue.length)+sessionQueue.length)%sessionQueue.length,item=sessionQueue[normalized];
  if(!item)return;
- logoIndex=normalized;
+ logoIndex=normalized;transitionLogoIndex=null;
  sendLogoState(normalized,timeframe);
  drawingTools?.setSymbol(item.symbol);
  if(controller){
@@ -132,7 +133,7 @@ function syncTimeframeWheel(){
 }
 function startSymbolRotation(){
  if(destroyed||isRuntimeHidden())return;
- sendLogoState();syncTimeframeWheel();
+ sendLogoState(transitionLogoIndex??logoIndex,timeframe);syncTimeframeWheel();
  if(!interactionLocks.size&&!userRotationPaused){view.setAutoPaused(false);view.resumeCarousel();}
 }
 function stopSymbolRotation(){view.pauseCarousel();}
@@ -174,7 +175,7 @@ function teardown(){if(destroyed)return;destroyed=true;drawingTools.destroy();if
 pageLifecycle=createPageLifecycle({documentRef:document,windowRef:window,onSuspend:suspendRuntime,onResume:resumeRuntime,onPageHideFinal:teardown});
 document.documentElement.classList.toggle("vegas-page-hidden",isRuntimeHidden());
 lifecycle.listen(window,"beforeunload",teardown,{once:true});
-lifecycle.listen(logoFrame,"load",()=>{if(!isRuntimeHidden())sendLogoState();});
+lifecycle.listen(logoFrame,"load",()=>{if(!isRuntimeHidden())sendLogoState(transitionLogoIndex??logoIndex,timeframe);});
 lifecycle.listen(timeframeFrame,"load",syncTimeframeWheel);
 lifecycle.listen(window,"message",event=>{
  if(event.origin!==location.origin)return;
