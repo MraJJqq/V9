@@ -605,6 +605,21 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    void select(resumeSymbol,resumeContract,resumeTimeframe,true);
   }else startHistoryQueue(true);
  }
+ async function loadCarouselSeries(nextSymbol,nextContract,tf=timeframe){
+  if(!TIMEFRAMES.includes(tf))throw new Error("Unsupported timeframe: "+tf);
+  const item=bySymbol.get(nextSymbol),c=nextContract||item?.gateContract||item?.contract;
+  if(!c)throw new Error("A Gate USDT perpetual contract is required");
+  const key=keyOf(c,tf),cached=await read(key),rows=merge(cached.candles);
+  if(!rows.length)return {symbol:nextSymbol,timeframe:tf,candles:[],emaValues:null,historyComplete:cached.historyComplete===true};
+  const db=await getDB();
+  let emaValues=await readEmaSeries(key,rows,db);
+  if(!emaValues){
+   const computed=calculateVegasEma(rows);
+   emaValues=Object.fromEntries([...computed].map(([period,values])=>[String(period),Array.from(values,value=>Number.isFinite(value)?value:null)]));
+   try{await ensureEmaSeries(key,rows,db)}catch(error){onState({status:"carousel-ema-cache-failed",symbol:nextSymbol,timeframe:tf,error:String(error?.message||error)})}
+  }
+  return {symbol:nextSymbol,timeframe:tf,candles:rows,emaValues,historyComplete:cached.historyComplete===true};
+ }
  function destroy(){if(stopped)return;stopped=true;paused=true;if(historyRetryTimer){clearTimeout(historyRetryTimer);historyRetryTimer=0}if(cacheRetryTimer){clearTimeout(cacheRetryTimer);cacheRetryTimer=0}selection++;for(const controller of requestControllers)controller.abort("controller-destroyed");closeWS();void flushPendingWrites()}
- return Object.freeze({select,refresh,resume,suspend,destroy,get state(){const key=keyOf(contract,timeframe);return Object.freeze({symbol,contract,timeframe,count:candles.length,oldestTimestamp:candles[0]?.t??null,newestTimestamp:candles.at(-1)?.t??null,dataReady:loadedKey===key,historyComplete:complete,historyQueue:Object.freeze({running:queueRunning,completed:completed.size,total:instruments.length*TIMEFRAMES.length,failed:Object.fromEntries(failed)})})}});
+ return Object.freeze({select,loadCarouselSeries,refresh,resume,suspend,destroy,get state(){const key=keyOf(contract,timeframe);return Object.freeze({symbol,contract,timeframe,count:candles.length,oldestTimestamp:candles[0]?.t??null,newestTimestamp:candles.at(-1)?.t??null,dataReady:loadedKey===key,historyComplete:complete,historyQueue:Object.freeze({running:queueRunning,completed:completed.size,total:instruments.length*TIMEFRAMES.length,failed:Object.fromEntries(failed)})})}});
 }
