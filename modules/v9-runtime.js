@@ -120,10 +120,11 @@ async function transitionToTimeframe(value){
  timeframe=value;
  try{localStorage.setItem(TIMEFRAME_STORAGE,timeframe)}catch(_){}
  sendLogoTimeframe(timeframe);
- const cached=await controller.loadCarouselCharts(timeframe);
- if(destroyed||isRuntimeHidden())return;
+ const requestedTimeframe=timeframe,cached=await controller.loadCarouselCharts(requestedTimeframe);
+ if(destroyed||isRuntimeHidden()||timeframe!==requestedTimeframe)return;
  const bySymbol=new Map(cached.map(entry=>[entry.symbol,entry]));
  view.setCarouselCharts(sessionQueue.map(entry=>bySymbol.get(entry.symbol)||{symbol:entry.symbol,candles:[],ema:null}));
+ carouselInitialized=true;
  onCarouselSettle(view.index());
 }
 function syncTimeframeWheel(){
@@ -136,8 +137,8 @@ function startSymbolRotation(){
 }
 function stopSymbolRotation(){view.pauseCarousel();}
 async function initializeCarousel(){
- const cached=await controller.loadCarouselCharts(timeframe);
- if(destroyed||isRuntimeHidden())return;
+ const requestedTimeframe=timeframe,cached=await controller.loadCarouselCharts(requestedTimeframe);
+ if(destroyed||isRuntimeHidden()||timeframe!==requestedTimeframe)return;
  const bySymbol=new Map(cached.map(entry=>[entry.symbol,entry]));
  view.setCarouselCharts(sessionQueue.map(entry=>bySymbol.get(entry.symbol)||{symbol:entry.symbol,candles:[],ema:null}));
  carouselInitialized=true;
