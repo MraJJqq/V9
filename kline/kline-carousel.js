@@ -4,7 +4,8 @@ function KlineCarousel(opt){
   opt=opt||{};
   var cv=opt.canvas,ctx=cv.getContext('2d');
   var AUTO=opt.autoMs||10000,MAXC=opt.maxCandles||120;
-  var UP=opt.upColor||'#2de0a7',DN=opt.downColor||'#ff4d6d';
+  var UP=opt.upColor||'#26a69a',DN=opt.downColor||'#ef5350';
+  var LOG=opt.log!==false;
   var TOP=opt.top==null?0.14:opt.top,BOT=opt.bottom==null?0.86:opt.bottom;
   var SIDE=opt.side==null?0.05:opt.side,DIM=opt.dwellDim==null?0.4:opt.dwellDim;
   var onSettle=opt.onSettle,onDrawOverlay=opt.onDrawOverlay,onTransition=opt.onTransition,onGetRange=opt.onGetRange;
@@ -19,7 +20,7 @@ function KlineCarousel(opt){
     }
     d=d.slice(-MAXC);
     for(var j=0;j<d.length;j++){if(d[j][2]<lo)lo=d[j][2];if(d[j][1]>hi)hi=d[j][1]}
-    return {d:d,lo:lo,hi:hi,log:lo>0};
+    return {d:d,lo:lo,hi:hi,log:LOG&&lo>0};
   }
   var pos=0,vel=0,target=0,dragging=false,settled=false,soft=false;
   var settleT=0,lastTouch=0,lastNow=0,lastDraw=0,lastSid=0,raf=0,dimA=[],paused=false,destroyed=false;
