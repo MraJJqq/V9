@@ -39,10 +39,12 @@ function KlineCarousel(opt){
     ctx.globalAlpha=a;ctx.lineWidth=Math.max(1,Math.min(2,px*0.12));
     var bw=Math.max(1.5,px*0.58);
     for(var i=0;i<n;i++){
-      var k=c.d[i],x=off+i*px+px/2;ctx.strokeStyle=k[3]>=k[0]?UP:DN;
+      var k=c.d[i],x=off+i*px+px/2,up=k[3]>=k[0],col=up?UP:DN;
+      ctx.strokeStyle=col;ctx.fillStyle=col;
       ctx.beginPath();ctx.moveTo(x,Y(k[1]));ctx.lineTo(x,Y(k[2]));ctx.stroke();
-      var y1=Y(Math.max(k[0],k[3])),y2=Y(Math.min(k[0],k[3]));
-      ctx.strokeRect(x-bw/2,y1,bw,Math.max(1,y2-y1));
+      var y1=Y(Math.max(k[0],k[3])),y2=Y(Math.min(k[0],k[3])),bh=Math.max(1,y2-y1);
+      if(!up)ctx.fillRect(x-bw/2,y1,bw,bh);
+      ctx.strokeRect(x-bw/2,y1,bw,bh);
     }
     if(typeof onDrawOverlay==='function')onDrawOverlay(ctx,c.d,{W:W,H:H,top:top,bot:bot,off:off,px:px,lo:c.lo,hi:c.hi,log:c.log},id);
     ctx.restore();
