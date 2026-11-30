@@ -253,7 +253,7 @@ export function mountV9DrawingTools({app,onModeChange=()=>{}}){
  window.addEventListener("orientationchange",cancelToolbarPointer);
  window.addEventListener("resize",cancelToolbarPointer);
  canvas.addEventListener("pointerdown",down);canvas.addEventListener("pointermove",move);
- canvas.addEventListener("pointerup",up);canvas.addEventListener("pointercancel",up);
+ canvas.addEventListener("pointerup",up);canvas.addEventListener("pointercancel",up);canvas.addEventListener("lostpointercapture",up);
  canvas.addEventListener("contextmenu",e=>e.preventDefault());
  const preventGesture=e=>e.preventDefault();document.addEventListener("gesturestart",preventGesture);document.addEventListener("gesturechange",preventGesture);
  setInk(false);
@@ -270,7 +270,7 @@ export function mountV9DrawingTools({app,onModeChange=()=>{}}){
   if(destroyed)return;destroyed=true;cancelToolbarPointer();clearHold();if(active?.points?.length){strokes.push(active);save();}
   active=null;activeId=null;observer.disconnect();document.removeEventListener("gesturestart",preventGesture);document.removeEventListener("gesturechange",preventGesture);
   window.removeEventListener("orientationchange",cancelToolbarPointer);window.removeEventListener("resize",cancelToolbarPointer);
-  canvas.removeEventListener("pointerdown",down);canvas.removeEventListener("pointermove",move);canvas.removeEventListener("pointerup",up);canvas.removeEventListener("pointercancel",up);
+  canvas.removeEventListener("pointerdown",down);canvas.removeEventListener("pointermove",move);canvas.removeEventListener("pointerup",up);canvas.removeEventListener("pointercancel",up);canvas.removeEventListener("lostpointercapture",up);
   canvas.remove();bar.remove();onModeChange(false);
  }
  return Object.freeze({setSymbol:load,refreshLayout,destroy,get enabled(){return enabled;}});
