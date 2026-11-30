@@ -9,6 +9,10 @@ const CACHE_PREFIX = "vegas-v9-static-";
 const CACHE_NAME = CACHE_PREFIX + RELEASE;
 const STATIC_DESTINATIONS = new Set(["script", "style", "image", "font"]);
 
+self.addEventListener("install", event => {
+  event.waitUntil(self.skipWaiting());
+});
+
 self.addEventListener("activate", event => {
   event.waitUntil((async () => {
     const names = (await caches.keys())
