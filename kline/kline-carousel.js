@@ -78,6 +78,7 @@ function KlineCarousel(opt){
   function up(e){if(!ps.has(e.pointerId))return;ps.delete(e.pointerId);lastTouch=performance.now();if(axis!=="vertical"){drag=false;dragging=false;return}drag=false;var v=Math.max(-4,Math.min(4,vel));snapTo(Math.round(pos+v*0.12));axis=""}
   function resetGesture(){
     var ids=Array.from(ps.keys());ps.clear();drag=false;dragging=false;axis="";vel=0;lastTouch=performance.now();
+    if(wt){clearTimeout(wt);wt=0}wOn=false;
     if(N>1){pos=target;settled=false}
     for(var i=0;i<ids.length;i++){try{if(cv.hasPointerCapture&&cv.hasPointerCapture(ids[i]))cv.releasePointerCapture(ids[i])}catch(_){}}
   }
