@@ -10,7 +10,7 @@ export function createV9KlineView({host,onInteractionChange=()=>{},onTransition=
  const symbols=[],symbolIndex=new Map(),candlesByIndex=[],emaByIndex=[],emaSourceRowsByIndex=[],fullEmaByIndex=[];
  let activeCalculatedIndex=-1;
  let activeSymbol="",destroyed=false,wheelTimer=null;
- const activeSources=new Set(),activePointers=new Set();
+ const activeSources=new Set(),activePointers=new Set(),pendingCandlesBySymbol=new Map(),pendingEmaBySymbol=new Map();
  function interaction(source,active){
   const was=activeSources.has(source);
   if(active)activeSources.add(source);else activeSources.delete(source);
@@ -101,17 +101,27 @@ export function createV9KlineView({host,onInteractionChange=()=>{},onTransition=
    setEmaAt(i,full,item.ema||null);
   }
   engine.setCharts(candlesByIndex);
+  for(const [symbol,full] of pendingCandlesBySymbol){
+   const index=symbolIndex.get(symbol);if(index==null)continue;
+   const next=full.slice(-120);activeSymbol=symbol;candlesByIndex[index]=next;setEmaAt(index,full);engine.setChart(index,next);pendingCandlesBySymbol.delete(symbol);
+  }
+  for(const [symbol,pending] of pendingEmaBySymbol){
+   if(symbolIndex.has(symbol)){activeSymbol=symbol;setVegasEmaCandles(pending.rows,pending.values);pendingEmaBySymbol.delete(symbol)}
+  }
  }
  function setCandles(rows,symbol=activeSymbol){
-  const index=symbolIndex.get(symbol);
-  if(index==null)return;
-  const full=Array.isArray(rows)?rows:[],next=full.slice(-120);
-  activeSymbol=symbol;candlesByIndex[index]=next;setEmaAt(index,full);
+  if(!symbol)return;
+  const full=Array.isArray(rows)?rows:[],index=symbolIndex.get(symbol);
+  activeSymbol=symbol;
+  if(index==null){pendingCandlesBySymbol.set(symbol,full);return}
+  const next=full.slice(-120);
+  candlesByIndex[index]=next;setEmaAt(index,full);
   engine.setChart(index,next);
  }
  function setVegasEmaCandles(rows,values=null){
-  const index=symbolIndex.get(activeSymbol);if(index==null)return;
-  const source=Array.isArray(rows)&&rows.length?rows:candlesByIndex[index]||[];
+  const index=symbolIndex.get(activeSymbol),incoming=Array.isArray(rows)?rows:[];
+  if(index==null){pendingEmaBySymbol.set(activeSymbol,{rows:incoming,values});return}
+  const source=incoming.length?incoming:candlesByIndex[index]||[];
   if(values)setEmaAt(index,source,values);
   else setEmaAt(index,source,null,true);
   engine.setChart(index,candlesByIndex[index]||[]);
@@ -140,7 +150,7 @@ export function createV9KlineView({host,onInteractionChange=()=>{},onTransition=
  function destroy(){
   if(destroyed)return;destroyed=true;if(wheelTimer!==null)clearTimeout(wheelTimer);
   for(const source of activeSources)onInteractionChange(source,false);
-  activeSources.clear();activePointers.clear();engine.destroy();canvas.remove();symbols.length=0;symbolIndex.clear();candlesByIndex.length=0;emaByIndex.length=0;
+  activeSources.clear();activePointers.clear();pendingCandlesBySymbol.clear();pendingEmaBySymbol.clear();engine.destroy();canvas.remove();symbols.length=0;symbolIndex.clear();candlesByIndex.length=0;emaByIndex.length=0;
  }
  return Object.freeze({setCandles,setVegasEmaCandles,setVegasEmaValues,setHistoryStatus,migrateLegacyViewportKey,setCarouselCharts,pauseCarousel,resumeCarousel,setAutoPaused,goTo,index,destroy});
 }
