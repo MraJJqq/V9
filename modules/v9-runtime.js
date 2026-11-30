@@ -127,6 +127,7 @@ async function transitionToTimeframe(value){
  const bySymbol=new Map(cached.map(entry=>[entry.symbol,entry]));
  view.setCarouselCharts(sessionQueue.map(entry=>bySymbol.get(entry.symbol)||{symbol:entry.symbol,candles:[],ema:null}));
  onCarouselSettle(view.index());
+ if(item)void controller.select(item.symbol,GATE_CONTRACTS[item.symbol],timeframe,false);
 }
 function syncTimeframeWheel(){
  if(timeframeFrame?.contentWindow)timeframeFrame.contentWindow.postMessage({type:"VEGAS_TIMEFRAME_SET",timeframe},location.origin);
@@ -143,6 +144,8 @@ async function initializeCarousel(){
  const bySymbol=new Map(cached.map(entry=>[entry.symbol,entry]));
  view.setCarouselCharts(sessionQueue.map(entry=>bySymbol.get(entry.symbol)||{symbol:entry.symbol,candles:[],ema:null}));
  carouselInitialized=true;
+ const active=sessionQueue[view.index()];
+ if(active)void controller.select(active.symbol,GATE_CONTRACTS[active.symbol],timeframe,false);
 }
 async function refreshCardQuotes(){
  if(destroyed||isRuntimeHidden()||quoteBusy||typeof window.updateQuotes!=="function")return;
@@ -195,6 +198,6 @@ function initializeCards(){
  return ready;
 }
 if(!initializeCards()&&document.readyState!=="complete")lifecycle.listen(window,"load",initializeCards,{once:true});
-syncTimeframeWheel();startSymbolRotation();void initializeCarousel();refreshCardQuotes();startForegroundTimers();
+syncTimeframeWheel();startSymbolRotation();void controller.select(sessionQueue[logoIndex].symbol,GATE_CONTRACTS[sessionQueue[logoIndex].symbol],timeframe,true);firstCarouselSettle=false;void initializeCarousel();refreshCardQuotes();startForegroundTimers();
 window.V9Kline=Object.freeze({select:selectSymbol,refresh:()=>controller.refresh(),get state(){return controller.state;}});
 console.info("[VEGAS V9] mounted",INSTRUMENTS.length,"Gate K-line + local cards");
