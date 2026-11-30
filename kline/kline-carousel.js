@@ -29,7 +29,7 @@ function KlineCarousel(opt){
   function resize(){W=cv.clientWidth;H=cv.clientHeight;cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr);ctx.setTransform(dpr,0,0,dpr,0,0);lastDraw=0}
   function sidOf(j){return N?((j%N)+N)%N:0}
   function alphaOf(d){return Math.pow(Math.max(0,1-Math.abs(d)*1.7),2.4)}
-  function snapTo(t,s){target=t;dragging=false;soft=!!s;if(onTransition)onTransition()}
+  function snapTo(t,s){target=t;dragging=false;soft=!!s;if(onTransition)onTransition(sidOf(target))}
   function drawChart(c,a,dy,sc,id){
     var n=c.d.length;if(a<0.004||!n)return;
     var px=W*(1-2*SIDE)/n,off=W*SIDE,top=H*TOP,bot=H*BOT;
