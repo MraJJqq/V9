@@ -4,7 +4,7 @@
  * current when online. Cached assets are fallback-only when the network fails.
  * Market data, IndexedDB and user settings are never cached or cleared here.
  */
-const RELEASE = "v9-20261130-6";
+const RELEASE = "v9-20261130-9";
 const CACHE_PREFIX = "vegas-v9-static-";
 const CACHE_NAME = CACHE_PREFIX + RELEASE;
 const STATIC_DESTINATIONS = new Set(["script", "style", "image", "font"]);
@@ -15,7 +15,7 @@ self.addEventListener("activate", event => {
       .filter(name => name.startsWith(CACHE_PREFIX))
       .sort()
       .reverse();
-    await Promise.all(names.slice(2).map(name => caches.delete(name)));
+    await Promise.all(names.filter(name => name !== CACHE_NAME).map(name => caches.delete(name)));
     await self.clients.claim();
   })());
 });
