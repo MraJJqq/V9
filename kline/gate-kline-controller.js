@@ -451,7 +451,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   if(rows.length!==before)done=false;
   await write(key,[],done,fresh.length?"latest-verified":"history-backfill");if(dbRetryAt>Date.now())return;
   if(isActive(c,tf)){candles=rows;loadedKey=keyOf(c,tf);complete=done;render(rows,selection,tf)}
-  if(done){const emaValues=await updateEmaCache(key,rows,true);if(isActive(c,tf))render(rows,selection,tf,emaValues||undefined);completed.add(key);failed.delete(key);return}
+  if(done){const emaValues=await updateEmaCache(key,rows,true);if(isActive(c,tf))render(rows,selection,tf,emaValues||undefined);else{const owner=instruments.find(entry=>(entry.gateContract||entry.contract)===c)?.symbol;if(owner)onState({symbol:owner,contract:c,timeframe:tf,count:rows.length,historyComplete:true,status:"history-boundary-reached"})}completed.add(key);failed.delete(key);return}
   while(canWork()&&rows.length){
    let page=await older(c,tf,rows[0].t);
    if(!canWork()){await write(key,rows,false,"paused");return}
@@ -471,7 +471,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   }
   const emaValues=await updateEmaCache(key,rows,true);
   if(done){completed.add(key);failed.delete(key)}
-  if(isActive(c,tf)){candles=rows;loadedKey=keyOf(c,tf);complete=done;render(rows,selection,tf,emaValues);onState({symbol,contract:c,timeframe:tf,count:rows.length,historyComplete:done,status:done?"history-boundary-reached":"paused"})}
+  if(isActive(c,tf)){candles=rows;loadedKey=keyOf(c,tf);complete=done;render(rows,selection,tf,emaValues);onState({symbol,contract:c,timeframe:tf,count:rows.length,historyComplete:done,status:done?"history-boundary-reached":"paused"})}else if(done){const owner=instruments.find(entry=>(entry.gateContract||entry.contract)===c)?.symbol;if(owner)onState({symbol:owner,contract:c,timeframe:tf,count:rows.length,historyComplete:true,status:"history-boundary-reached"})}
  }
  async function backfillPeriod(c,tf){const key=keyOf(c,tf);if(backfillJobs.has(key))return;backfillJobs.add(key);try{return await runBackfillPeriod(c,tf)}finally{backfillJobs.delete(key)}}
  async function runHistoryQueue(){
@@ -614,9 +614,8 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   const db=await getDB();
   let emaValues=await readEmaSeries(key,rows,db);
   if(!emaValues){
-   const computed=calculateVegasEma(rows);
-   emaValues=Object.fromEntries([...computed].map(([period,values])=>[String(period),Array.from(values,value=>Number.isFinite(value)?value:null)]));
-   try{await ensureEmaSeries(key,rows,db)}catch(error){onState({status:"carousel-ema-cache-failed",symbol:nextSymbol,timeframe:tf,error:String(error?.message||error)})}
+   try{emaValues=await ensureEmaSeries(key,rows,db)}catch(error){onState({status:"carousel-ema-cache-failed",symbol:nextSymbol,timeframe:tf,error:String(error?.message||error)})}
+   if(!emaValues){const computed=calculateVegasEma(rows);emaValues=Object.fromEntries([...computed].map(([period,values])=>[String(period),Array.from(values,value=>Number.isFinite(value)?value:null)]))}
   }
   return {symbol:nextSymbol,timeframe:tf,candles:rows,emaValues,historyComplete:cached.historyComplete===true};
  }
