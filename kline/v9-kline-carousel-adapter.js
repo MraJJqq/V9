@@ -9,14 +9,18 @@ export function mountV9KlineCarousel({host,onSettle=()=>{}}={}){
  const legacy=[...host.querySelectorAll("canvas")].filter(node=>node!==canvas);
  for(const node of legacy)node.style.opacity="0";
  let records=[],destroyed=false,legacyVisible=false;
- const emaColors=new Map(EMA_DEFS.map(def=>[def.period,def]));
- const engine=new window.KlineCarousel({canvas,autoMs:10000,maxCandles:120,onSettle:index=>{if(!destroyed)onSettle(index)},onTransition:()=>setLegacyView(false),onDrawOverlay:(ctx,bars,g,id)=>{
+
+ const engine=new window.KlineCarousel({canvas,autoMs:10000,maxCandles:120,onSettle:index=>{if(!destroyed)onSettle(index)},onTransition:()=>setLegacyView(false),onGetRange:id=>{
+  const values=records[id]?.emaValues;if(!values)return null;let min=Infinity,max=-Infinity;
+  for(const def of EMA_DEFS){const line=values[String(def.period)]??values[def.period];if(!Array.isArray(line))continue;for(let i=Math.max(0,line.length-120);i<line.length;i++){const value=line[i];if(Number.isFinite(value)&&value>0){min=Math.min(min,value);max=Math.max(max,value)}}}
+  return min===Infinity?null:{min,max};
+ },onDrawOverlay:(ctx,bars,g,id)=>{
   const record=records[id];if(!record?.emaValues)return;
   const f=g.log?Math.log:((v)=>v),ll=f(g.lo),span=(f(g.hi)-ll)||1;
   const y=v=>g.bot-(f(v)-ll)/span*(g.bot-g.top);
   for(const def of EMA_DEFS){
    const values=record.emaValues[String(def.period)]??record.emaValues[def.period];if(!Array.isArray(values))continue;
-   const start=Math.max(0,values.length-bars.length),offset=values.length-bars.length;
+   const offset=values.length-bars.length;
    ctx.beginPath();let started=false;
    for(let i=0;i<bars.length;i++){
     const value=values[offset+i];if(!Number.isFinite(value)||value<=0){started=false;continue}
