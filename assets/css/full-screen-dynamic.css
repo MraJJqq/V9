@@ -20,7 +20,7 @@ body{position:fixed;inset:0;overscroll-behavior:none}
 
 /* Drawing overlay and toolbar: preserve the existing canvas; replace only the two controls. */
 #v9-drawing-layer{position:absolute;inset:0;z-index:6;display:block;background:transparent;pointer-events:none;touch-action:auto;-webkit-user-select:none;user-select:none}
-#v9-drawing-tools{position:static!important;display:contents;width:0!important;height:0!important;margin:0;padding:0;border:0;background:transparent;pointer-events:none}
+#v9-drawing-tools{position:fixed!important;top:0!important;left:0!important;width:1px!important;height:1px!important;z-index:9999!important;margin:0;padding:0;border:0;background:transparent;overflow:visible;pointer-events:none}
 .pd-btn{--b:clamp(44px,7vmin,72px);position:fixed;left:2.5vw;z-index:9999;width:var(--b);height:var(--b);border-radius:50%;border:1px solid rgba(255,255,255,.14);
 background:rgba(20,22,27,.55);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);
 display:grid;place-items:center;font-size:calc(var(--b)*.5);line-height:1;padding:0;margin:0;cursor:pointer;color:inherit;
