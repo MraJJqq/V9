@@ -9,7 +9,7 @@ export function createV9KlineView({host,onInteractionChange=()=>{},onTransition=
  host.appendChild(canvas);
  const symbols=[],symbolIndex=new Map(),candlesByIndex=[],emaByIndex=[],emaSourceRowsByIndex=[],fullEmaByIndex=[];
  let activeCalculatedIndex=-1;
- let activeSymbol="",activeTimeframe="",destroyed=false,wheelTimer=null;
+ let activeSymbol="",activeTimeframe="",destroyed=false,wheelTimer=null,pendingIndex=null;
  const activeSources=new Set(),activePointers=new Set(),pendingCandlesBySymbol=new Map(),pendingEmaBySymbol=new Map();
  function interaction(source,active){
   const was=activeSources.has(source);
@@ -115,6 +115,7 @@ export function createV9KlineView({host,onInteractionChange=()=>{},onTransition=
    const symbol=key.slice(activeTimeframe.length+1);
    if(symbolIndex.has(symbol)){activeSymbol=symbol;setVegasEmaCandles(pending.rows,pending.values,activeTimeframe);pendingEmaBySymbol.delete(key)}
   }
+  if(pendingIndex!==null){const index=pendingIndex;pendingIndex=null;engine.goTo(index)}
  }
  function setCandles(rows,symbol=activeSymbol,timeframe=activeTimeframe){
   if(!symbol)return;
@@ -145,8 +146,9 @@ export function createV9KlineView({host,onInteractionChange=()=>{},onTransition=
  function pauseCarousel(){engine.pause()}
  function resumeCarousel(){engine.resume()}
  function setAutoPaused(value){engine.setAutoPaused(value)}
- function goTo(index){engine.goTo(index)}
+ function goTo(index){if(symbols.length<2){pendingIndex=index;return}engine.goTo(index)}
  function index(){return engine.index()}
+ function ready(){return symbols.length>1}
  canvas.addEventListener("pointerdown",event=>{activePointers.add(event.pointerId);interaction("kline-pointer",true)});
  for(const type of ["pointerup","pointercancel","lostpointercapture"])canvas.addEventListener(type,event=>{activePointers.delete(event.pointerId);if(!activePointers.size)interaction("kline-pointer",false)});
  canvas.addEventListener("wheel",()=>{
@@ -159,5 +161,5 @@ export function createV9KlineView({host,onInteractionChange=()=>{},onTransition=
   for(const source of activeSources)onInteractionChange(source,false);
   activeSources.clear();activePointers.clear();pendingCandlesBySymbol.clear();pendingEmaBySymbol.clear();engine.destroy();canvas.remove();symbols.length=0;symbolIndex.clear();candlesByIndex.length=0;emaByIndex.length=0;
  }
- return Object.freeze({setCandles,setVegasEmaCandles,setVegasEmaValues,setHistoryStatus,migrateLegacyViewportKey,setCarouselCharts,pauseCarousel,resumeCarousel,setAutoPaused,goTo,index,destroy});
+ return Object.freeze({setCandles,setVegasEmaCandles,setVegasEmaValues,setHistoryStatus,migrateLegacyViewportKey,setCarouselCharts,pauseCarousel,resumeCarousel,setAutoPaused,goTo,index,ready,destroy});
 }
