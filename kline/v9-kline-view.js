@@ -39,8 +39,10 @@ export function createV9KlineView({host,onInteractionChange=()=>{},onSettle=()=>
      full.set(def.period,out);hasFull=true;
     }
    }
-   if(hasFull){fullEmaByIndex[index]=full;emaSourceRowsByIndex[index]=rows.slice();activeCalculatedIndex=index}
-   else{fullEmaByIndex[index]=null;emaSourceRowsByIndex[index]=null}
+   if(hasFull){
+    if(activeCalculatedIndex>=0&&activeCalculatedIndex!==index){fullEmaByIndex[activeCalculatedIndex]=null;emaSourceRowsByIndex[activeCalculatedIndex]=null}
+    fullEmaByIndex[index]=full;emaSourceRowsByIndex[index]=rows.slice();activeCalculatedIndex=index;
+   }else if(activeCalculatedIndex===index){fullEmaByIndex[index]=null;emaSourceRowsByIndex[index]=null;activeCalculatedIndex=-1}
    return;
   }
   if(!calculateMissing){emaByIndex[index]=normalizeEma(null,rows);return}
@@ -89,7 +91,7 @@ export function createV9KlineView({host,onInteractionChange=()=>{},onSettle=()=>
  });
  function setCarouselCharts(list){
   const rows=Array.isArray(list)?list:[];
-  symbols.length=0;symbolIndex.clear();candlesByIndex.length=0;emaByIndex.length=0;emaSourceRowsByIndex.length=0;fullEmaByIndex.length=0;activeCalculatedIndex=-1;emaSourceRowsByIndex.length=0;fullEmaByIndex.length=0;activeCalculatedIndex=-1;
+  symbols.length=0;symbolIndex.clear();candlesByIndex.length=0;emaByIndex.length=0;emaSourceRowsByIndex.length=0;fullEmaByIndex.length=0;activeCalculatedIndex=-1;
   for(let i=0;i<rows.length;i++){
    const item=rows[i]||{},symbol=String(item.symbol||"");
    symbols.push(symbol);if(symbol)symbolIndex.set(symbol,i);
