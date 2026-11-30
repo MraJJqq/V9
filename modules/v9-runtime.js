@@ -34,7 +34,7 @@ function sendLogoTimeframe(value=timeframe){if(logoFrame?.contentWindow)logoFram
 function sendLogoState(index=logoIndex,value=timeframe){sendLogoSymbol(index);sendLogoTimeframe(value);}
 function setInteractionLock(source,active){
  if(destroyed)return;
- if(active){interactionLocks.add(source);if(interactionResumeTimer!==null){clearTimeout(interactionResumeTimer);interactionResumeTimer=null;}carousel?.pause();return;}
+ if(active){interactionLocks.add(source);if(source==="kline-pointer"||source==="kline-wheel")carousel?.setLegacyView(true);if(interactionResumeTimer!==null){clearTimeout(interactionResumeTimer);interactionResumeTimer=null;}carousel?.pause();return;}
  interactionLocks.delete(source);
  if(interactionLocks.size||interactionResumeTimer!==null)return;
  interactionResumeTimer=setTimeout(()=>{interactionResumeTimer=null;if(!destroyed&&!isRuntimeHidden()&&!interactionLocks.size&&!userRotationPaused)carousel?.resume();},0);
