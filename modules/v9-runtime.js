@@ -17,7 +17,7 @@ const TIMEFRAME_STORAGE="vegas-v9-selected-timeframe",VALID_TIMEFRAMES=new Set([
 function loadTimeframe(){try{const saved=localStorage.getItem(TIMEFRAME_STORAGE);if(VALID_TIMEFRAMES.has(saved))return saved;}catch(_){}return "4H";}
 let timeframe=loadTimeframe();
 let destroyed=false,logoIndex=0,interactionResumeTimer=null,userRotationPaused=false;
-let firstCarouselSettle=true,controller=null,drawingTools=null;
+let firstCarouselSettle=true,carouselInitialized=false,controller=null,drawingTools=null;
 let quoteBusy=false,foregroundInterval=null,quoteAbort=null;
 const interactionLocks=new Set();
 let sessionQueue=[...createSessionQueue()],previous="";
@@ -137,6 +137,7 @@ async function initializeCarousel(){
  if(destroyed||isRuntimeHidden())return;
  const bySymbol=new Map(cached.map(entry=>[entry.symbol,entry]));
  view.setCarouselCharts(sessionQueue.map(entry=>bySymbol.get(entry.symbol)||{symbol:entry.symbol,candles:[],ema:null}));
+ carouselInitialized=true;
 }
 async function refreshCardQuotes(){
  if(destroyed||isRuntimeHidden()||quoteBusy||typeof window.updateQuotes!=="function")return;
@@ -164,7 +165,7 @@ async function refreshCardQuotes(){
 function startForegroundTimers(){if(destroyed||isRuntimeHidden())return;if(!foregroundInterval)foregroundInterval=lifecycle.interval(()=>{refreshCardQuotes();void controller.refresh();},300000);}
 function stopForegroundTimers(){foregroundInterval?.();foregroundInterval=null;quoteAbort?.abort();quoteAbort=null;}
 function suspendRuntime(){if(destroyed)return;interactionLocks.clear();if(interactionResumeTimer!==null){clearTimeout(interactionResumeTimer);interactionResumeTimer=null;}document.documentElement.classList.add("vegas-page-hidden");stopForegroundTimers();stopSymbolRotation();controller.suspend();}
-function resumeRuntime(){if(destroyed||isRuntimeHidden())return;document.documentElement.classList.remove("vegas-page-hidden");controller.resume();refreshDrawingLayout();startForegroundTimers();startSymbolRotation();refreshCardQuotes();}
+function resumeRuntime(){if(destroyed||isRuntimeHidden())return;document.documentElement.classList.remove("vegas-page-hidden");controller.resume();if(!carouselInitialized)void initializeCarousel();refreshDrawingLayout();startForegroundTimers();startSymbolRotation();refreshCardQuotes();}
 function teardown(){if(destroyed)return;destroyed=true;drawingTools.destroy();if(interactionResumeTimer!==null)clearTimeout(interactionResumeTimer);interactionLocks.clear();pageLifecycle?.destroy();stopForegroundTimers();stopSymbolRotation();controller.destroy();rotationPause.destroy();view.destroy();lifecycle.destroy();}
 pageLifecycle=createPageLifecycle({documentRef:document,windowRef:window,onSuspend:suspendRuntime,onResume:resumeRuntime,onPageHideFinal:teardown});
 document.documentElement.classList.toggle("vegas-page-hidden",isRuntimeHidden());
