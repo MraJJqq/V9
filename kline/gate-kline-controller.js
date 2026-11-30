@@ -596,7 +596,11 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    if(!c){result.push({symbol:item.symbol,candles:[],ema:null});continue}
    try{
     const key=keyOf(c,tf),snapshot=await read(key),rows=merge(snapshot.candles||[]);
-    const fullEma=rows.length?await readEmaSeries(key,rows,db):null;
+    let fullEma=rows.length?await readEmaSeries(key,rows,db):null;
+    if(rows.length&&!fullEma){
+     try{fullEma=await ensureEmaSeries(key,rows,db)}catch(error){onState({status:"carousel-ema-cache-failed",symbol:item.symbol,timeframe:tf,error:String(error?.message||error)})}
+     if(!fullEma){const computed=calculateEmaRows(rows);fullEma=Object.fromEntries([...computed].map(([period,values])=>[String(period),Array.from(values,value=>Number.isFinite(value)?value:null)]))}
+    }
     const ema=fullEma?Object.fromEntries(Object.entries(fullEma).map(([period,values])=>[period,values.slice(-120)])):null;
     result.push({symbol:item.symbol,candles:rows.slice(-120),ema});
    }catch(error){
