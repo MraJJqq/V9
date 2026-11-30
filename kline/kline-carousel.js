@@ -70,12 +70,12 @@ function KlineCarousel(opt){
     var b=Math.round(pos);for(var j=b-1;j<=b+1;j++){var d=j-pos,id=sidOf(j);drawChart(charts[id],alphaOf(d)*dimA[id],d*H*0.16,1-0.1*Math.min(1,Math.abs(d)),id)}
   }
   function onVis(){if(document.hidden)cancelAnimationFrame(raf);else if(!paused){if(settled)settleT=performance.now();start()}}
-  var ps=new Map(),ly=0,lt=0,drag=false;
-  function down(e){if(N<2||ps.size)return;cv.setPointerCapture(e.pointerId);ps.set(e.pointerId,1);ly=e.clientY;lt=e.timeStamp;vel=0;dragging=true;drag=true;lastTouch=performance.now()}
-  function move(e){if(!drag||!ps.has(e.pointerId))return;var dy=e.clientY-ly,dts=Math.max(0.001,(e.timeStamp-lt)/1000);ly=e.clientY;lt=e.timeStamp;lastTouch=performance.now();var dp=-dy/(H*0.4);pos+=dp;vel=vel*0.6+(dp/dts)*0.4}
-  function up(e){if(!ps.has(e.pointerId))return;ps.delete(e.pointerId);drag=false;lastTouch=performance.now();var v=Math.max(-4,Math.min(4,vel));snapTo(Math.round(pos+v*0.12))}
+  var ps=new Map(),ly=0,lx=0,lt=0,drag=false,axis="";
+  function down(e){if(N<2||ps.size)return;cv.setPointerCapture(e.pointerId);ps.set(e.pointerId,1);ly=e.clientY;lx=e.clientX;lt=e.timeStamp;vel=0;dragging=false;drag=false;axis="";lastTouch=performance.now()}
+  function move(e){if(!ps.has(e.pointerId))return;var dx=e.clientX-lx,dy=e.clientY-ly;if(!axis){if(Math.max(Math.abs(dx),Math.abs(dy))<7)return;axis=Math.abs(dy)>Math.abs(dx)?"vertical":"horizontal";if(axis==="vertical"){dragging=true;drag=true}}if(axis!=="vertical")return;var dts=Math.max(0.001,(e.timeStamp-lt)/1000);ly=e.clientY;lx=e.clientX;lt=e.timeStamp;lastTouch=performance.now();var dp=-dy/(H*0.4);pos+=dp;vel=vel*0.6+(dp/dts)*0.4}
+  function up(e){if(!ps.has(e.pointerId))return;ps.delete(e.pointerId);lastTouch=performance.now();if(axis!=="vertical"){drag=false;dragging=false;return}drag=false;var v=Math.max(-4,Math.min(4,vel));snapTo(Math.round(pos+v*0.12));axis=""}
   var wt=0,wStart=0,wOn=false;
-  function wheel(e){e.preventDefault();if(N<2)return;lastTouch=performance.now();if(!wOn){wOn=true;wStart=pos}dragging=true;vel=0;pos+=e.deltaY/(H*0.64);clearTimeout(wt);wt=setTimeout(function(){var m=pos-wStart,t=Math.round(pos);if(t===Math.round(wStart)&&Math.abs(m)>0.02)t+=m>0?1:-1;wOn=false;snapTo(t)},120)}
+  function wheel(e){if(Math.abs(e.deltaY)<=Math.abs(e.deltaX))return;e.preventDefault();if(N<2)return;lastTouch=performance.now();if(!wOn){wOn=true;wStart=pos}dragging=true;vel=0;pos+=e.deltaY/(H*0.64);clearTimeout(wt);wt=setTimeout(function(){var m=pos-wStart,t=Math.round(pos);if(t===Math.round(wStart)&&Math.abs(m)>0.02)t+=m>0?1:-1;wOn=false;snapTo(t)},120)}
   cv.addEventListener('pointerdown',down);cv.addEventListener('pointermove',move);cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);cv.addEventListener('wheel',wheel,{passive:false});document.addEventListener('visibilitychange',onVis);
   var ro=null;if(window.ResizeObserver){ro=new ResizeObserver(resize);ro.observe(cv)}else window.addEventListener('resize',resize);
   resize();start();
