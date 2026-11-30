@@ -1,7 +1,7 @@
 import { KlineCarousel } from "./kline-carousel.js?v=v9-local-kline-20261130-1";
 import { EMA_DEFS, calculateEmaFrom } from "./v9-vegas-ema.js?v=v9-local-kline-20261123-1";
 
-export function createV9KlineView({host,onInteractionChange=()=>{},onSettle=()=>{}}){
+export function createV9KlineView({host,onInteractionChange=()=>{},onTransition=()=>{},onSettle=()=>{}}){
  if(!host)throw new TypeError("K-line host element is required");
  const canvas=document.createElement("canvas");
  canvas.setAttribute("aria-label","K线品种轮播");
@@ -85,6 +85,7 @@ export function createV9KlineView({host,onInteractionChange=()=>{},onSettle=()=>
  const engine=new KlineCarousel({
   canvas,autoMs:10000,maxCandles:120,log:true,
   upColor:"#26a69a",downColor:"#ef5350",
+  onTransition:index=>{if(!destroyed)onTransition(index)},
   onSettle:index=>{if(!destroyed)onSettle(index)},
   onDrawOverlay:drawOverlay,
   onGetRange:getRange
