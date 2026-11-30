@@ -16,14 +16,14 @@ export function createV9KlineView({host,onInteractionChange=()=>{},onSettle=()=>
   if(was!==active)onInteractionChange(source,active);
  }
  function normalizeEma(values,rows){
-  const result=new Map();
+  const result=new Map(),calculated=calculateVegasEma(rows);
   for(const def of EMA_DEFS){
    const raw=values?.[String(def.period)]??values?.[def.period];
    if(raw&&raw.length===rows.length){
     const out=new Float64Array(raw.length);out.fill(NaN);
     for(let i=0;i<raw.length;i++)if(Number.isFinite(raw[i])&&raw[i]>0)out[i]=raw[i];
     result.set(def.period,out);
-   }else result.set(def.period,calculateVegasEma(rows).get(def.period));
+   }else result.set(def.period,calculated.get(def.period));
   }
   return result;
  }
