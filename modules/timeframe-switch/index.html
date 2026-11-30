@@ -69,6 +69,12 @@ wheel.addEventListener('wheel',function(e){
   e.preventDefault();target=null;pos+=e.deltaY*0.0025;vel=0;
   clearTimeout(idle);idle=setTimeout(function(){target=Math.round(pos)},90);
 },{passive:false});
+addEventListener('keydown',function(e){
+  var k=e.key;if(k!=='ArrowUp'&&k!=='ArrowDown')return;
+  e.preventDefault();if(drag)return;
+  var base=target!==null?target:Math.round(pos);
+  target=base+(k==='ArrowDown'?1:-1);vel=0;
+});
 wheel.addEventListener('periodchange',function(e){pendingPeriod=e.detail});
 window.addEventListener('message',function(e){
   if(e.origin!==location.origin||e.source!==parent)return;
