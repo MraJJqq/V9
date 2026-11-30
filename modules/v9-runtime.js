@@ -4,7 +4,7 @@ import { createPageLifecycle } from "./shared/page-lifecycle-v9.js";
 import { INSTRUMENTS, GATE_CONTRACTS, createSessionQueue } from "./shared/universe-v9.js";
 import { createV9KlineView } from "../kline/v9-kline-view.js?v=v9-local-kline-20261130-1";
 import { createGateKlineController } from "../kline/gate-kline-controller.js?v=v9-local-kline-20261130-1";
-import { createKlineRotationPause } from "./kline-rotation-pause.js?v=v9-local-kline-20261123-1";
+import { createKlineRotationPause } from "./kline-rotation-pause.js?v=v9-local-kline-20261130-1";
 
 const lifecycle=createLifecycleScope();
 try{localStorage.removeItem("vegas-v9-signal-lifecycle-v1")}catch(_){}
