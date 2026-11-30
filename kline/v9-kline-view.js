@@ -16,10 +16,11 @@ export function createV9KlineView({host,onInteractionChange=()=>{},onSettle=()=>
   if(was!==active)onInteractionChange(source,active);
  }
  function normalizeEma(values,rows,calculateMissing=false){
-  const result=new Map(),calculated=calculateMissing?calculateVegasEma(rows):null,start=Math.max(0,rows.length-120);
+  const result=new Map(),calculated=calculateMissing?calculateVegasEma(rows):null;
   for(const def of EMA_DEFS){
-   const raw=values?.[String(def.period)]??values?.[def.period],source=raw&&raw.length===rows.length?raw:calculated?.get(def.period);
+   const raw=values?.[String(def.period)]??values?.[def.period],source=raw&&raw.length>=rows.length?raw:calculated?.get(def.period);
    const out=new Float64Array(Math.min(120,rows.length));out.fill(NaN);
+   const start=source?Math.max(0,source.length-out.length):0;
    for(let i=0;i<out.length;i++){const value=source?.[start+i];if(Number.isFinite(value)&&value>0)out[i]=value}
    result.set(def.period,out);
   }
