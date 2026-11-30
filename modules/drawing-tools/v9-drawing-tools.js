@@ -210,6 +210,15 @@ export function mountV9DrawingTools({app,onModeChange=()=>{}}){
   try{if(canvas.hasPointerCapture(e.pointerId))canvas.releasePointerCapture(e.pointerId);}catch(_){}
   finishActive();
  }
+ function cancelDrawingPointer(){
+  const id=activeId;
+  if(id===null)return;
+  // Clear the id before releasing capture so the resulting lostpointercapture
+  // event cannot finish the same stroke a second time.
+  activeId=null;
+  try{if(canvas.hasPointerCapture(id))canvas.releasePointerCapture(id);}catch(_){}
+  finishActive();
+ }
  function runToolbarAction(b){
   if(!b||!bar.contains(b))return;
   if(b.dataset.action==="pen")setEnabled(!enabled);
@@ -226,6 +235,10 @@ export function mountV9DrawingTools({app,onModeChange=()=>{}}){
   if(!toolbarPointer)return;
   const id=toolbarPointer.pointerId;toolbarPointer=null;
   try{if(bar.hasPointerCapture(id))bar.releasePointerCapture(id);}catch(_){}
+ }
+ function cancelInteractionPointers(){
+  cancelToolbarPointer();
+  cancelDrawingPointer();
  }
  bar.addEventListener("pointerdown",e=>{
   if(e.button!==0||!e.isPrimary)return;
@@ -250,8 +263,8 @@ export function mountV9DrawingTools({app,onModeChange=()=>{}}){
   if(e.detail!==0)return;
   runToolbarAction(e.target.closest("button"));
  });
- window.addEventListener("orientationchange",cancelToolbarPointer);
- window.addEventListener("resize",cancelToolbarPointer);
+ window.addEventListener("orientationchange",cancelInteractionPointers);
+ window.addEventListener("resize",cancelInteractionPointers);
  canvas.addEventListener("pointerdown",down);canvas.addEventListener("pointermove",move);
  canvas.addEventListener("pointerup",up);canvas.addEventListener("pointercancel",up);canvas.addEventListener("lostpointercapture",up);
  canvas.addEventListener("contextmenu",e=>e.preventDefault());
@@ -260,16 +273,16 @@ export function mountV9DrawingTools({app,onModeChange=()=>{}}){
  const observer=new ResizeObserver(resize);observer.observe(app);resize();
  function refreshLayout(){
   if(destroyed)return;
-  cancelToolbarPointer();
+  cancelInteractionPointers();
   resize();
   // Force a fresh layout read for the toolbar and both hit targets after iOS rotation.
   bar.getBoundingClientRect();
   for(const button of bar.querySelectorAll("button"))button.getBoundingClientRect();
  }
  function destroy(){
-  if(destroyed)return;destroyed=true;cancelToolbarPointer();clearHold();if(active?.points?.length){strokes.push(active);save();}
+  if(destroyed)return;cancelInteractionPointers();destroyed=true;clearHold();if(active?.points?.length){strokes.push(active);save();}
   active=null;activeId=null;observer.disconnect();document.removeEventListener("gesturestart",preventGesture);document.removeEventListener("gesturechange",preventGesture);
-  window.removeEventListener("orientationchange",cancelToolbarPointer);window.removeEventListener("resize",cancelToolbarPointer);
+  window.removeEventListener("orientationchange",cancelInteractionPointers);window.removeEventListener("resize",cancelInteractionPointers);
   canvas.removeEventListener("pointerdown",down);canvas.removeEventListener("pointermove",move);canvas.removeEventListener("pointerup",up);canvas.removeEventListener("pointercancel",up);canvas.removeEventListener("lostpointercapture",up);
   canvas.remove();bar.remove();onModeChange(false);
  }
