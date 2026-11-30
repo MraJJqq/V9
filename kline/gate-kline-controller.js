@@ -590,19 +590,21 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
  }
  async function loadCarouselCharts(tf=timeframe){
   if(!TIMEFRAMES.includes(tf))throw new Error("Unsupported timeframe: "+tf);
-  const db=await getDB();
-  return Promise.all(instruments.map(async item=>{
+  const db=await getDB(),result=[];
+  for(const item of instruments){
    const c=item.gateContract||item.contract;
-   if(!c)return {symbol:item.symbol,candles:[],ema:null};
+   if(!c){result.push({symbol:item.symbol,candles:[],ema:null});continue}
    try{
     const key=keyOf(c,tf),snapshot=await read(key),rows=merge(snapshot.candles||[]);
-    const ema=rows.length?await readEmaSeries(key,rows,db):null;
-    return {symbol:item.symbol,candles:rows,ema};
+    const fullEma=rows.length?await readEmaSeries(key,rows,db):null;
+    const ema=fullEma?Object.fromEntries(Object.entries(fullEma).map(([period,values])=>[period,values.slice(-120)])):null;
+    result.push({symbol:item.symbol,candles:rows.slice(-120),ema});
    }catch(error){
     onState({status:"carousel-cache-read-failed",symbol:item.symbol,timeframe:tf,error:String(error?.message||error)});
-    return {symbol:item.symbol,candles:[],ema:null};
+    result.push({symbol:item.symbol,candles:[],ema:null});
    }
-  }));
+  }
+  return result;
  }
  async function refresh(){if(stopped||!contract||!canWork())return false;const key=keyOf(contract,timeframe);if(backfillJobs.has(key)||(queueRunning&&!completed.has(key)))return true;return updateLatest(contract,timeframe,selection,true)}
  function suspend(){paused=true;if(historyRetryTimer){clearTimeout(historyRetryTimer);historyRetryTimer=0}if(cacheRetryTimer){clearTimeout(cacheRetryTimer);cacheRetryTimer=0}for(const controller of requestControllers)controller.abort("page-hidden");closeWS();void flushPendingWrites()}
