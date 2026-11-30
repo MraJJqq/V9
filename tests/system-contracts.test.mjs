@@ -64,6 +64,7 @@ test("K-line host mounts the carousel canvas and preserves full-screen geometry"
   assert.match(view, /host\.appendChild\(canvas\)/);
   assert.match(view, /new KlineCarousel\(/);
   assert.match(view, /onDrawOverlay:drawOverlay/);
+  assert.match(view, /canvas,autoMs:7000,maxCandles:120,log:true/);
   assert.match(view, /onGetRange:getRange/);
   assert.match(view, /engine\.setCharts\(candlesByIndex\)/);
   assert.match(engine, /var UP=opt\.upColor\|\|'#26a69a',DN=opt\.downColor\|\|'#ef5350'/);
