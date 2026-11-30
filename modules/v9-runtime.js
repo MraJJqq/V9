@@ -5,7 +5,7 @@ import { INSTRUMENTS, GATE_CONTRACTS, createSessionQueue } from "./shared/univer
 import { createV9KlineView } from "../kline/v9-kline-view.js?v=v9-local-kline-20261123-1";
 import { createGateKlineController } from "../kline/gate-kline-controller.js?v=v9-carousel-20261130-4";
 import { createKlineRotationPause } from "./kline-rotation-pause.js?v=v9-local-kline-20261123-1";
-import { mountV9KlineCarousel } from "../kline/v9-kline-carousel-adapter.js?v=v9-carousel-20261130-3";
+import { mountV9KlineCarousel } from "../kline/v9-kline-carousel-adapter.js?v=v9-carousel-20261130-4";
 
 const lifecycle=createLifecycleScope();
 try{localStorage.removeItem("vegas-v9-signal-lifecycle-v1")}catch(_){}
