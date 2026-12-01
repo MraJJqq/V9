@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import "fake-indexeddb/auto";
 
-const { aggregate2H, buildPatrolPlan, createGateKlineController, expectedLatestCandleTimestamp, findCandleGaps, findMissingRangeTimestamps, isValidCandle, GATE_REQUEST_TIMEOUT_MS, hasLatestCoverage, historyRetryDelay, twoHourRangeWindows, mergePendingWriteRows } = await import("../kline/gate-kline-controller.js");
+const { aggregate2H, buildPatrolPlan, createGateKlineController, expectedLatestCandleTimestamp, findCandleGaps, findMissingRangeTimestamps, isValidCandle, GATE_REQUEST_TIMEOUT_MS, hasLatestCoverage, historyRetryDelay, twoHourRangeWindows, mergePendingWriteRows, isHistoryCacheConsistent } = await import("../kline/gate-kline-controller.js");
 const hour = 3600;
 const candle = (t, close = 100) => ({ t, o: close, h: close + 2, l: close - 2, c: close + 1 });
 const utc = value => Math.floor(Date.parse(value) / 1000);
@@ -90,7 +90,7 @@ test("debounced websocket writes merge distinct candle timestamps", () => {
   assert.deepEqual(merged.rows.map(row => row.t), [100, 200]);
   assert.equal(merged.done, true);
 });
-test("detects isolated and consecutive historical gaps", () => {
+test("invalidates a completed-history marker when persisted candle count or boundaries disagree", () => {\n  const rows = [candle(hour), candle(2 * hour)];\n  const meta = { historyBoundaryReached: true, candleCount: 3, oldestTimestamp: hour, newestTimestamp: 3 * hour };\n  assert.equal(isHistoryCacheConsistent(meta, rows, "1H"), false);\n  assert.equal(isHistoryCacheConsistent({ ...meta, candleCount: 2, newestTimestamp: 2 * hour }, rows, "1H"), true);\n  assert.equal(isHistoryCacheConsistent({ ...meta, historyBoundaryReached: false }, rows, "1H"), true);\n});\n\ntest("detects isolated and consecutive historical gaps", () => {
   const rows = [candle(0), candle(2 * hour), candle(6 * hour)];
   assert.deepEqual(findCandleGaps(rows, "1H"), [
     { from: hour, to: hour, missingCount: 1, misaligned: false },
