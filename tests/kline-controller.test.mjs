@@ -90,7 +90,15 @@ test("debounced websocket writes merge distinct candle timestamps", () => {
   assert.deepEqual(merged.rows.map(row => row.t), [100, 200]);
   assert.equal(merged.done, true);
 });
-test("invalidates a completed-history marker when persisted candle count or boundaries disagree", () => {\n  const rows = [candle(hour), candle(2 * hour)];\n  const meta = { historyBoundaryReached: true, candleCount: 3, oldestTimestamp: hour, newestTimestamp: 3 * hour };\n  assert.equal(isHistoryCacheConsistent(meta, rows, "1H"), false);\n  assert.equal(isHistoryCacheConsistent({ ...meta, candleCount: 2, newestTimestamp: 2 * hour }, rows, "1H"), true);\n  assert.equal(isHistoryCacheConsistent({ ...meta, historyBoundaryReached: false }, rows, "1H"), true);\n});\n\ntest("detects isolated and consecutive historical gaps", () => {
+test("invalidates a completed-history marker when persisted candle count or boundaries disagree", () => {
+  const rows = [candle(hour), candle(2 * hour)];
+  const meta = { historyBoundaryReached: true, candleCount: 3, oldestTimestamp: hour, newestTimestamp: 3 * hour };
+  assert.equal(isHistoryCacheConsistent(meta, rows, "1H"), false);
+  assert.equal(isHistoryCacheConsistent({ ...meta, candleCount: 2, newestTimestamp: 2 * hour }, rows, "1H"), true);
+  assert.equal(isHistoryCacheConsistent({ ...meta, historyBoundaryReached: false }, rows, "1H"), true);
+});
+
+test("detects isolated and consecutive historical gaps", () => {
   const rows = [candle(0), candle(2 * hour), candle(6 * hour)];
   assert.deepEqual(findCandleGaps(rows, "1H"), [
     { from: hour, to: hour, missingCount: 1, misaligned: false },
