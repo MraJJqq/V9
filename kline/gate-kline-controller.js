@@ -83,6 +83,12 @@ const normalize=(rows,tf="1H")=>{
  return [...unique.values()].sort((a,b)=>a.t-b.t);
 };
 const merge=(...groups)=>{const m=new Map();for(const g of groups)for(const c of g||[])m.set(c.t,c);return [...m.values()].sort((a,b)=>a.t-b.t)};
+export function isHistorySnapshotVerified(meta,rows,tf,now=Date.now()){
+ const valid=normalize(rows,tf);
+ return meta?.cacheMode==="indexeddb"&&meta.historyBoundaryReached===true&&meta.historyComplete===true&&meta.latestGapStatus==="clear"&&
+  meta.candleCount===valid.length&&meta.oldestTimestamp===(valid[0]?.t??null)&&meta.newestTimestamp===(valid.at(-1)?.t??null)&&
+  valid.length>0&&findCandleGaps(valid,tf).length===0&&hasLatestCoverage(valid,tf,now);
+}
 export function mergePendingWriteRows(previous,next){return {rows:merge(previous?.rows,next.rows),done:previous?previous.done===true&&next.done===true:next.done===true,status:next.status||previous?.status||"ok",error:next.error??previous?.error??null}};
 export function aggregate2H(rows,now=Date.now()){
  const groups=new Map();
@@ -307,7 +313,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     let pending=rows.length,metadataStarted=false;
     const finishRows=()=>{if(pending||metadataStarted||failed)return;metadataStarted=true;
      const idx=rowsStore.index("series"),cr=idx.count(key),fr=idx.openCursor(IDBKeyRange.only(key),"next"),rr=idx.openCursor(IDBKeyRange.only(key),"prev");let count,first,last,cd=false,fd=false,rd=false;
-     const save=()=>{if(!cd||!fd||!rd)return;const boundary=done===true||previous.historyBoundaryReached===true,gap=status==="latest-verified"?"clear":(["latest-data-updated","history-gap-pending","failed","paused"].includes(status)?"pending":(previous.latestGapStatus||"pending"));metaStore.put({id:key,source:"Gate USDT perpetual",updatedAt:Date.now(),schemaVersion:3,historyComplete:boundary&&gap==="clear",historyBoundaryReached:boundary,historyBoundaryStatus:boundary?"gate-api-empty-page-confirmed":"not-yet-confirmed",latestGapStatus:gap,requestStatus:status,lastError:error??(status==="failed"?previous.lastError:null),candleCount:count,oldestTimestamp:first?.value?.t??null,newestTimestamp:last?.value?.t??null,cacheMode:"indexeddb"})};
+     const save=()=>{if(!cd||!fd||!rd)return;const invalidateHistory=status==="history-verification-failed"||status==="cache-integrity-mismatch",boundary=!invalidateHistory&&(done===true||previous.historyBoundaryReached===true),gap=status==="latest-verified"?"clear":(["latest-data-updated","history-gap-pending","failed","paused"].includes(status)?"pending":(previous.latestGapStatus||"pending"));metaStore.put({id:key,source:"Gate USDT perpetual",updatedAt:Date.now(),schemaVersion:3,historyComplete:boundary&&gap==="clear",historyBoundaryReached:boundary,historyBoundaryStatus:boundary?"gate-api-empty-page-confirmed":"not-yet-confirmed",latestGapStatus:gap,requestStatus:status,lastError:error??(status==="failed"?previous.lastError:null),candleCount:count,oldestTimestamp:first?.value?.t??null,newestTimestamp:last?.value?.t??null,cacheMode:"indexeddb"})};
      cr.onsuccess=()=>{count=cr.result;cd=true;save()};fr.onsuccess=()=>{first=fr.result;fd=true;save()};rr.onsuccess=()=>{last=rr.result;rd=true;save()};cr.onerror=fr.onerror=rr.onerror=()=>fail(new Error("IndexedDB cache index update failed"));
     };
     if(!pending)finishRows();
@@ -422,6 +428,21 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   if(!hasLatestCoverage(rows,tf))throw new Error("Gate latest candle coverage is stale or incomplete");
   return rows
  }
+ async function verifyPersistedHistory(key,tf,expectedRows){
+  const db=await getDB();
+  if(!db)throw new Error("IndexedDB unavailable during history verification");
+  const snapshot=await read(key),rows=normalize(snapshot.candles,tf),expected=normalize(expectedRows,tf);
+  if(!isHistorySnapshotVerified(snapshot,rows,tf))throw new Error("Persisted K-line history verification failed");
+  if(expected.length&&(rows.length!==expected.length||rows[0]?.t!==expected[0]?.t||rows.at(-1)?.t!==expected.at(-1)?.t))throw new Error("Persisted K-line range differs from completed backfill");
+  const ema=await readEmaSeries(key,rows,db);
+  if(!ema)throw new Error("Persisted EMA cache verification failed");
+  for(const period of EMA_PERIODS){
+   const values=ema[String(period)];
+   if(!Array.isArray(values)||values.length!==rows.length)throw new Error("EMA"+period+" cache length mismatch");
+   for(let i=period-1;i<values.length;i++)if(!(Number.isFinite(values[i])&&values[i]>0))throw new Error("EMA"+period+" cache contains invalid values");
+  }
+  return snapshot;
+ }
  function sendSubscription(event,sub){if(!ws||ws.readyState!==WebSocket.OPEN||!sub)return;ws.send(JSON.stringify({time:Math.floor(Date.now()/1000),channel:"futures.candlesticks",event,payload:[INTERVALS[sub.timeframe],sub.contract]}))}
  function setSubscription(){if(!canWork()||!contract||!ws||ws.readyState!==WebSocket.OPEN)return;const next={contract,timeframe};if(wsSubscription&&wsSubscription.contract===next.contract&&wsSubscription.timeframe===next.timeframe)return;if(wsSubscription)sendSubscription("unsubscribe",wsSubscription);wsSubscription=null;if(timeframe==="2H"||timeframe==="D")return;sendSubscription("subscribe",next);wsSubscription=next}
  function closeWS(){if(retryTimer)clearTimeout(retryTimer);if(pingTimer)clearInterval(pingTimer);if(wsWatchdogTimer)clearInterval(wsWatchdogTimer);retryTimer=pingTimer=wsWatchdogTimer=0;const old=ws;if(old){sendSubscription("unsubscribe",wsSubscription);old.onclose=null;try{old.close()}catch(_){}}ws=null;wsSubscription=null}
@@ -440,6 +461,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   if(!hasLatestCoverage(verified,tf))throw new Error("Latest Gate candle coverage is stale or incomplete");
   await write(key,[],true,"latest-verified");
   const emaValues=await updateEmaCache(key,verified,true);
+  try{await verifyPersistedHistory(key,tf,verified)}catch(error){await write(key,[],false,"history-verification-failed",String(error?.message||error));throw error}
   if(isActive(c,tf)){candles=verified;loadedKey=keyOf(c,tf);complete=true;render(verified,selection,tf,emaValues)}
   completed.add(key);failed.delete(key);return;
  }
@@ -475,7 +497,11 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    // A short page is not proof of the oldest history boundary. Probe the next earlier window; only an empty successful page confirms the boundary.
   }
   const emaValues=await updateEmaCache(key,rows,true);
-  if(done){completed.add(key);failed.delete(key)}
+  if(done){
+   try{await verifyPersistedHistory(key,tf,rows)}
+   catch(error){await write(key,[],false,"history-verification-failed",String(error?.message||error));throw error}
+   completed.add(key);failed.delete(key);
+  }
   if(isActive(c,tf)){candles=rows;loadedKey=keyOf(c,tf);complete=done;render(rows,selection,tf,emaValues);onState({symbol,contract:c,timeframe:tf,count:rows.length,historyComplete:done,status:done?"history-boundary-reached":"paused"})}
  }
  async function backfillPeriod(c,tf){const key=keyOf(c,tf);if(backfillJobs.has(key))return;backfillJobs.add(key);try{return await runBackfillPeriod(c,tf)}finally{backfillJobs.delete(key)}}
