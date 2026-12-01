@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import "fake-indexeddb/auto";
 
-const { aggregate2H, buildPatrolPlan, createGateKlineController, expectedLatestCandleTimestamp, findCandleGaps, findMissingRangeTimestamps, isValidCandle, GATE_REQUEST_TIMEOUT_MS, hasLatestCoverage, historyRetryDelay, twoHourRangeWindows, mergePendingWriteRows, isHistoryCacheConsistent, isHistorySnapshotVerified } = await import("../kline/gate-kline-controller.js");
+const { aggregate2H, buildPatrolPlan, createGateKlineController, expectedLatestCandleTimestamp, findCandleGaps, findMissingRangeTimestamps, isValidCandle, GATE_REQUEST_TIMEOUT_MS, hasLatestCoverage, historyRetryDelay, twoHourRangeWindows, mergePendingWriteRows, isHistoryCacheConsistent, areCandleSeriesEqual, isHistorySnapshotVerified } = await import("../kline/gate-kline-controller.js");
 const hour = 3600;
 const candle = (t, close = 100) => ({ t, o: close, h: close + 2, l: close - 2, c: close + 1 });
 const utc = value => Math.floor(Date.parse(value) / 1000);
@@ -96,6 +96,15 @@ test("invalidates a completed-history marker when persisted candle count or boun
   assert.equal(isHistoryCacheConsistent(meta, rows, "1H"), false);
   assert.equal(isHistoryCacheConsistent({ ...meta, candleCount: 2, newestTimestamp: 2 * hour }, rows, "1H"), true);
   assert.equal(isHistoryCacheConsistent({ ...meta, historyBoundaryReached: false }, rows, "1H"), true);
+});
+
+test("persisted history verification compares every candle OHLC value", () => {
+  const rows = [candle(hour, 100), candle(2 * hour, 110), candle(3 * hour, 120)];
+  assert.equal(areCandleSeriesEqual(rows, rows.map(row => ({ ...row })), "1H"), true);
+  const corrupted = rows.map(row => ({ ...row }));
+  corrupted[1].c += 0.5;
+  assert.equal(areCandleSeriesEqual(corrupted, rows, "1H"), false);
+  assert.equal(areCandleSeriesEqual(rows.slice(1), rows, "1H"), false);
 });
 
 test("detects isolated and consecutive historical gaps", () => {
