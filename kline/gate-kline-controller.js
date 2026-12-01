@@ -60,6 +60,13 @@ export function isHistoryCacheConsistent(meta,rows,tf){
  const valid=normalize(rows,tf);
  return meta.candleCount===valid.length&&meta.oldestTimestamp===(valid[0]?.t??null)&&meta.newestTimestamp===(valid.at(-1)?.t??null);
 }
+export function areCandleSeriesEqual(actualRows,expectedRows,tf){
+ const actual=normalize(actualRows,tf),expected=normalize(expectedRows,tf);
+ return actual.length===expected.length&&actual.every((row,index)=>{
+  const target=expected[index];
+  return target&&row.t===target.t&&row.o===target.o&&row.h===target.h&&row.l===target.l&&row.c===target.c;
+ });
+}
 export function historyRetryDelay(attempt){return Math.min(300000,30000*2**Math.min(Math.max(0,Number(attempt)||0),4));}
 const keyOf=(contract,tf)=>"gate-usdt:"+contract+":"+tf;
 export function buildPatrolPlan(instruments=[],activeSymbol="",activeTimeframe="4H"){
@@ -433,7 +440,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   if(!db)throw new Error("IndexedDB unavailable during history verification");
   const snapshot=await read(key),rows=normalize(snapshot.candles,tf),expected=normalize(expectedRows,tf);
   if(!isHistorySnapshotVerified(snapshot,rows,tf))throw new Error("Persisted K-line history verification failed");
-  if(expected.length&&(rows.length!==expected.length||rows[0]?.t!==expected[0]?.t||rows.at(-1)?.t!==expected.at(-1)?.t))throw new Error("Persisted K-line range differs from completed backfill");
+  if(!areCandleSeriesEqual(rows,expected,tf))throw new Error("Persisted K-line OHLC data differs from completed backfill");
   const ema=await readEmaSeries(key,rows,db);
   if(!ema)throw new Error("Persisted EMA cache verification failed");
   for(const period of EMA_PERIODS){
