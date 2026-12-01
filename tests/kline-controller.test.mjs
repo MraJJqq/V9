@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import "fake-indexeddb/auto";
 
-const { aggregate2H, buildPatrolPlan, createGateKlineController, expectedLatestCandleTimestamp, findCandleGaps, findMissingRangeTimestamps, isValidCandle, GATE_REQUEST_TIMEOUT_MS, hasLatestCoverage, historyRetryDelay, twoHourRangeWindows, mergePendingWriteRows, isHistoryCacheConsistent } = await import("../kline/gate-kline-controller.js");
+const { aggregate2H, buildPatrolPlan, createGateKlineController, expectedLatestCandleTimestamp, findCandleGaps, findMissingRangeTimestamps, isValidCandle, GATE_REQUEST_TIMEOUT_MS, hasLatestCoverage, historyRetryDelay, twoHourRangeWindows, mergePendingWriteRows, isHistoryCacheConsistent, isHistorySnapshotVerified } = await import("../kline/gate-kline-controller.js");
 const hour = 3600;
 const candle = (t, close = 100) => ({ t, o: close, h: close + 2, l: close - 2, c: close + 1 });
 const utc = value => Math.floor(Date.parse(value) / 1000);
@@ -689,4 +689,21 @@ test("reuses a valid full-history EMA cache after controller restart", async () 
   } finally {
     Store.prototype.put = originalPut;first.destroy();second.destroy();globalThis.fetch = oldFetch;
   }
+});
+
+
+test("history completion requires persisted IndexedDB range, continuity and latest coverage", () => {
+  const now = Date.now();
+  const current = Math.floor(now / 3600000) * 3600;
+  const rows = [candle(current - 2 * hour), candle(current - hour), candle(current)];
+  const meta = {
+    cacheMode: "indexeddb", historyBoundaryReached: true, historyComplete: true,
+    latestGapStatus: "clear", candleCount: rows.length,
+    oldestTimestamp: rows[0].t, newestTimestamp: rows.at(-1).t
+  };
+  assert.equal(isHistorySnapshotVerified(meta, rows, "1H", now), true);
+  assert.equal(isHistorySnapshotVerified({...meta, cacheMode: "memory"}, rows, "1H", now), false);
+  assert.equal(isHistorySnapshotVerified({...meta, candleCount: rows.length - 1}, rows, "1H", now), false);
+  assert.equal(isHistorySnapshotVerified({...meta, historyComplete: false}, rows, "1H", now), false);
+  assert.equal(isHistorySnapshotVerified(meta, [rows[0], rows[2]], "1H", now), false);
 });
