@@ -5,7 +5,7 @@ import "fake-indexeddb/auto";
 
 const { aggregate2H, buildPatrolPlan, createGateKlineController, expectedLatestCandleTimestamp, findCandleGaps, findMissingRangeTimestamps, isValidCandle, GATE_REQUEST_TIMEOUT_MS, hasLatestCoverage, historyRetryDelay, twoHourRangeWindows, mergePendingWriteRows, isHistoryCacheConsistent, areCandleSeriesEqual, isHistorySnapshotVerified } = await import("../kline/gate-kline-controller.js");
 const hour = 3600;
-const candle = (t, close = 100) => ({ t, o: close, h: close + 2, l: close - 2, c: close + 1 });
+const candle = (t, close = 100) => ({ t, o: close, h: close + 2, l: close - 2, c: close + 1, v: 1 });
 const utc = value => Math.floor(Date.parse(value) / 1000);
 globalThis.window = { indexedDB: globalThis.indexedDB };
 Object.defineProperty(globalThis, "navigator", { configurable: true, value: { storage: { estimate: async () => ({ usage: 1, quota: 100 }) } } });
@@ -98,7 +98,7 @@ test("invalidates a completed-history marker when persisted candle count or boun
   assert.equal(isHistoryCacheConsistent({ ...meta, historyBoundaryReached: false }, rows, "1H"), true);
 });
 
-test("persisted history verification compares every candle OHLC value", () => {
+test("persisted history verification compares every candle OHLCV value", () => {
   const rows = [candle(hour, 100), candle(2 * hour, 110), candle(3 * hour, 120)];
   assert.equal(areCandleSeriesEqual(rows, rows.map(row => ({ ...row })), "1H"), true);
   const corrupted = rows.map(row => ({ ...row }));
@@ -178,8 +178,8 @@ test("2H aggregation preserves OHLC and partial active bucket across UTC boundar
     candle(utc("2026-11-21T23:00:00Z"), 110),
     candle(utc("2026-11-22T00:00:00Z"), 120)
   ], now);
-  assert.deepEqual(rows.find(row => row.t === utc("2026-11-21T22:00:00Z")), { t: utc("2026-11-21T22:00:00Z"), o: 100, h: 112, l: 98, c: 111 });
-  assert.deepEqual(rows.find(row => row.t === utc("2026-11-22T00:00:00Z")), { t: utc("2026-11-22T00:00:00Z"), o: 120, h: 122, l: 118, c: 121 });
+  assert.deepEqual(rows.find(row => row.t === utc("2026-11-21T22:00:00Z")), { t: utc("2026-11-21T22:00:00Z"), o: 100, h: 112, l: 98, c: 111, v: 2 });
+  assert.deepEqual(rows.find(row => row.t === utc("2026-11-22T00:00:00Z")), { t: utc("2026-11-22T00:00:00Z"), o: 120, h: 122, l: 118, c: 121, v: 1 });
 });
 
 test("retry backoff grows exponentially and caps at five minutes", () => {
@@ -212,7 +212,7 @@ test("controller repairs a real latest-end gap and persists verified candles", a
   }
 });
 
-test("controller retries transient Gate 429 and 5xx responses before accepting fresh candles", async () => {
+test("controller retries transient Gate 408, 429 and 5xx responses before accepting fresh candles", async () => {
   const contract = "SIM_RETRY_USDT";
   const current = Math.floor(Date.now() / 3600000) * 3600;
   const rows = [candle(current - 2 * hour), candle(current - hour), candle(current)];
@@ -220,8 +220,9 @@ test("controller retries transient Gate 429 and 5xx responses before accepting f
   let calls = 0;
   globalThis.fetch = async () => {
     calls++;
-    if (calls === 1) return { ok: false, status: 429, json: async () => [] };
-    if (calls === 2) return { ok: false, status: 503, json: async () => [] };
+    if (calls === 1) return { ok: false, status: 408, json: async () => [] };
+    if (calls === 2) return { ok: false, status: 429, json: async () => [] };
+    if (calls === 3) return { ok: false, status: 503, json: async () => [] };
     return response(rows);
   };
   let resolveRepaired;
@@ -232,7 +233,7 @@ test("controller retries transient Gate 429 and 5xx responses before accepting f
   try {
     await controller.select("SIM_RETRY", contract, "1H");
     await wait(repairedPromise, 20000);
-    assert.equal(calls, 3);
+    assert.equal(calls, 4);
   } finally {
     controller.destroy();
     globalThis.fetch = oldFetch;
@@ -715,4 +716,14 @@ test("history completion requires persisted IndexedDB range, continuity and late
   assert.equal(isHistorySnapshotVerified({...meta, candleCount: rows.length - 1}, rows, "1H", now), false);
   assert.equal(isHistorySnapshotVerified({...meta, historyComplete: false}, rows, "1H", now), false);
   assert.equal(isHistorySnapshotVerified(meta, [rows[0], rows[2]], "1H", now), false);
+});
+
+test("requires Gate candle volume and verifies 2H volume aggregation", () => {
+  const now = Date.parse("2026-11-22T00:30:00Z");
+  const first = candle(utc("2026-11-21T22:00:00Z"));
+  const second = { ...candle(utc("2026-11-21T23:00:00Z"), 110), v: 3 };
+  const [combined] = aggregate2H([first, second], now);
+  assert.equal(combined.v, 4);
+  assert.equal(isValidCandle({ ...first, v: undefined }, "1H"), false);
+  assert.equal(areCandleSeriesEqual([first], [{ ...first, v: 2 }], "1H"), false);
 });
