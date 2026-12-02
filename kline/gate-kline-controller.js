@@ -518,37 +518,47 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   queueRunning=true;
   try{
    const persistentDB=await getDB();
-   if(!persistentDB){if(!cacheRetryTimer)cacheRetryTimer=setTimeout(()=>{cacheRetryTimer=0;startHistoryQueue(true)},15000);onState({status:"history-backfill-paused",reason:"indexeddb-unavailable"});return;}
-   const plan=buildPatrolPlan(instruments,symbol,timeframe),total=plan.length;
-   let checked=0;
-   onState({status:"gap-patrol-started",total,symbol,timeframe});
-   for(const task of plan){
-    if(!canWork())break;
-    const {symbol:taskSymbol,contract:c,timeframe:tf,key}=task;
-    if(completed.has(key)&&!forceLatestSweep)continue;
-    if(failed.has(key)&&(retryDueAt.get(key)||0)>Date.now()&&!forceLatestSweep)continue;
-    try{
-     await backfillPeriod(c,tf);
-     if(dbRetryAt>Date.now())break;
-     if(completed.has(key)){
-      failed.delete(key);retryAttempts.delete(key);retryDueAt.delete(key);
-      try{await clearRepairTask(key)}catch(error){onState({status:"repair-task-cleanup-failed",key,error:String(error?.message||error)})}
-     }
-    }catch(error){
-     if(!canWork())break;
-     const message=String(error?.message||error),attempt=(retryAttempts.get(key)||0)+1;
-     retryAttempts.set(key,attempt);failed.set(key,message);retryDueAt.set(key,Date.now()+historyRetryDelay(attempt));
-     try{
-      await write(key,[],false,"failed",message);
-      await persistRepairTask(key,message,attempt);
-     }catch(persistError){onState({status:"repair-task-persist-failed",key,error:String(persistError?.message||persistError)})}
-     if(isActive(c,tf))onState({symbol:taskSymbol,contract:c,timeframe:tf,status:"request-failed",error:message});
-    }
-    checked++;
-    if(canWork())await new Promise(resolve=>setTimeout(resolve,60));
-    if(!canWork()||dbRetryAt>Date.now())break;
+   if(!persistentDB){
+    if(!cacheRetryTimer)cacheRetryTimer=setTimeout(()=>{cacheRetryTimer=0;startHistoryQueue(true)},15000);
+    onState({status:"history-backfill-paused",reason:"indexeddb-unavailable"});
+    return;
    }
-   onState({status:"gap-patrol-completed",checked,total,completed:completed.size,failed:failed.size,interrupted:!canWork()||dbRetryAt>Date.now()});
+   const plan=buildPatrolPlan(instruments,symbol,timeframe),total=plan.length;
+   let checked=0,cursor=0,interrupted=false;
+   const concurrency=Math.min(2,total);
+   onState({status:"gap-patrol-started",total,concurrency,symbol,timeframe});
+   async function worker(){
+    while(true){
+     if(!canWork()||dbRetryAt>Date.now()){interrupted=true;return;}
+     const index=cursor++;
+     if(index>=total)return;
+     const task=plan[index],{symbol:taskSymbol,contract:c,timeframe:tf,key}=task;
+     if(completed.has(key)&&!forceLatestSweep){checked++;continue;}
+     if(failed.has(key)&&(retryDueAt.get(key)||0)>Date.now()&&!forceLatestSweep){checked++;continue;}
+     try{
+      await backfillPeriod(c,tf);
+      if(dbRetryAt>Date.now()){interrupted=true;return;}
+      if(completed.has(key)){
+       failed.delete(key);retryAttempts.delete(key);retryDueAt.delete(key);
+       try{await clearRepairTask(key)}catch(error){onState({status:"repair-task-cleanup-failed",key,error:String(error?.message||error)})}
+      }
+     }catch(error){
+      if(!canWork()){interrupted=true;return;}
+      const message=String(error?.message||error),attempt=(retryAttempts.get(key)||0)+1;
+      retryAttempts.set(key,attempt);failed.set(key,message);retryDueAt.set(key,Date.now()+historyRetryDelay(attempt));
+      try{
+       await write(key,[],false,"failed",message);
+       await persistRepairTask(key,message,attempt);
+      }catch(persistError){onState({status:"repair-task-persist-failed",key,error:String(persistError?.message||persistError)})}
+      if(isActive(c,tf))onState({symbol:taskSymbol,contract:c,timeframe:tf,status:"request-failed",error:message});
+     }
+     checked++;
+     if(canWork()&&dbRetryAt<=Date.now())await new Promise(resolve=>setTimeout(resolve,100));
+     else{interrupted=true;return;}
+    }
+   }
+   await Promise.all(Array.from({length:concurrency},()=>worker()));
+   onState({status:"gap-patrol-completed",checked,total,concurrency,completed:completed.size,failed:failed.size,interrupted:interrupted||!canWork()||dbRetryAt>Date.now()});
   }finally{
    queueRunning=false;
    if(queueRestartRequested&&canWork()){queueRestartRequested=false;void runHistoryQueue()}
