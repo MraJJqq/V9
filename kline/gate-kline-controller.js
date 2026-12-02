@@ -536,6 +536,9 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
      if(completed.has(key)&&!forceLatestSweep){checked++;continue;}
      if(failed.has(key)&&(retryDueAt.get(key)||0)>Date.now()&&!forceLatestSweep){checked++;continue;}
      try{
+      const foregroundJob=latestJobs.get(key);
+      if(foregroundJob)await foregroundJob;
+      if(!canWork()||dbRetryAt>Date.now()){interrupted=true;return;}
       await backfillPeriod(c,tf);
       if(dbRetryAt>Date.now()){interrupted=true;return;}
       if(completed.has(key)){
