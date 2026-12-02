@@ -168,6 +168,8 @@ async function readEmaSeries(key,rows,db){
      values[String(period)].push(shouldExist?value:null);
     }
    }
+   const independentlyCalculated=calculateEmaRows(rows);
+   for(const period of periods){const expected=independentlyCalculated.get(period),actual=values[String(period)];for(let i=0;i<rows.length;i++){const target=expected?.[i],value=actual[i];if(target===null?value!==null:(!Number.isFinite(value)||Math.abs(value-target)>Math.max(1e-10,Math.abs(target)*1e-10))){resolve(null);return}}}
    resolve(values);
   };
   try{tx=db.transaction([EMA_STORE,META_STORE],"readonly")}catch(_){resolve(null);return}
@@ -353,7 +355,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     if(!canWork()||(controller.signal.aborted&&!timedOut))throw error;
     const retryable=timedOut||error?.retryable===true||error instanceof TypeError;
     if(!retryable||attempt===4)break;
-    const retryAfter=Number(lastError?.retryAfter);const retryDelay=Number.isFinite(retryAfter)&&retryAfter>0?Math.min(30000,retryAfter*1000):Math.min(8000,1000*2**attempt);await new Promise(r=>setTimeout(r,retryDelay));
+    const retryAfter=Number(lastError?.retryAfter),retryDate=Date.parse(lastError?.retryAfter||"");const retryDelay=Number.isFinite(retryAfter)&&retryAfter>0?Math.min(30000,retryAfter*1000):(Number.isFinite(retryDate)?Math.max(0,Math.min(30000,retryDate-Date.now())):Math.min(8000,1000*2**attempt));await new Promise(r=>setTimeout(r,retryDelay));
    }finally{
     clearTimeout(timeout);
     requestControllers.delete(controller);
@@ -749,15 +751,16 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     req.onerror=()=>reject(req.error||tx.error||new Error("2H diagnostic read failed"));
     tx.onerror=tx.onabort=()=>reject(tx.error||new Error("2H diagnostic transaction failed"));
    });
-   const expected=aggregate2H(hourly),expectedByTime=new Map(expected.map(row=>[row.t,row]));
+   const expected=aggregate2H(hourly),expectedByTime=new Map(expected.map(row=>[row.t,row])),actualByTime=new Map(actualRowsResult.map(row=>[row.t,row]));
    let missingPairs=0,mismatches=0,checked=0;
-   for(const row of actualRowsResult){
-    const pair=expectedByTime.get(row.t);
-    if(!pair){missingPairs++;continue}
+   for(const pair of expected){
+    const row=actualByTime.get(pair.t);
+    if(!row){missingPairs++;continue}
     checked++;
     if(row.o!==pair.o||row.h!==pair.h||row.l!==pair.l||row.c!==pair.c||row.v!==pair.v)mismatches++;
    }
-   actual.twoHourSourceCheck={hourlySourceRows:hourly.length,checkedRows:checked,missingHourlyPairs:missingPairs,ohlcvMismatches:mismatches,volumeVerification:missingPairs===0&&mismatches===0?"verified":"failed"};
+   for(const row of actualRowsResult)if(!expectedByTime.has(row.t))missingPairs++;
+   actual.twoHourSourceCheck={hourlySourceRows:hourly.length,checkedRows:checked,missingOrExtraPairs:missingPairs,ohlcvMismatches:mismatches,volumeVerification:missingPairs===0&&mismatches===0?"verified":"failed"};
   }
   const complete=series.filter(item=>item.fullyVerified).length;
   return {
