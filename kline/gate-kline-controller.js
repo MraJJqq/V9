@@ -644,5 +644,99 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   }else startHistoryQueue(true);
  }
  function destroy(){if(stopped)return;stopped=true;paused=true;if(historyRetryTimer){clearTimeout(historyRetryTimer);historyRetryTimer=0}if(cacheRetryTimer){clearTimeout(cacheRetryTimer);cacheRetryTimer=0}selection++;for(const controller of requestControllers)controller.abort("controller-destroyed");closeWS();void flushPendingWrites()}
- return Object.freeze({select,refresh,resume,suspend,destroy,get state(){const key=keyOf(contract,timeframe);return Object.freeze({symbol,contract,timeframe,count:candles.length,oldestTimestamp:candles[0]?.t??null,newestTimestamp:candles.at(-1)?.t??null,dataReady:loadedKey===key,historyComplete:complete,historyQueue:Object.freeze({running:queueRunning,completed:completed.size,total:instruments.length*TIMEFRAMES.length,failed:Object.fromEntries(failed)})})}});
+
+ async function exportDiagnostics(){
+  const db=await getDB();
+  if(!db)throw new Error("IndexedDB unavailable; local cache diagnostics cannot be read");
+  const plan=buildPatrolPlan(instruments,symbol,timeframe),series=[];
+  const hourlyByContract=new Map();
+  for(const task of plan){
+   const result=await new Promise((resolve,reject)=>{
+    let tx;
+    try{tx=db.transaction([STORE,META_STORE,EMA_STORE,LEGACY_STORE],"readonly")}catch(error){reject(error);return}
+    const rowsReq=tx.objectStore(STORE).index("series").getAll(task.key);
+    const metaReq=tx.objectStore(META_STORE).get(task.key);
+    const emaReq=tx.objectStore(EMA_STORE).index("series").getAll(task.key);
+    const emaMetaReq=tx.objectStore(META_STORE).get("ema|"+task.key);
+    const legacyReq=tx.objectStore(LEGACY_STORE).get(task.key);
+    const values={rows:null,meta:null,emaRows:null,emaMeta:null,legacy:null};
+    let ready=0,settled=false;
+    const done=(name,request)=>{request.onsuccess=()=>{values[name]=request.result??null;if(++ready===5&&!settled){settled=true;resolve(values)}};request.onerror=()=>{if(!settled){settled=true;reject(request.error||tx.error||new Error("Diagnostic IndexedDB read failed"))}}};
+    done("rows",rowsReq);done("meta",metaReq);done("emaRows",emaReq);done("emaMeta",emaMetaReq);done("legacy",legacyReq);
+    tx.onerror=tx.onabort=()=>{if(!settled){settled=true;reject(tx.error||new Error("Diagnostic IndexedDB transaction failed"))}};
+   });
+   const raw=result.rows||[],legacyRows=normalize(result.legacy?.candles||[],task.timeframe);
+   const rawValid=raw.filter(row=>isValidCandle(row,task.timeframe));
+   const rows=merge(normalize(raw.map(({id,series,...row})=>row),task.timeframe),legacyRows);
+   const uniqueTimes=new Set(rawValid.map(row=>row.t));
+   const gaps=findCandleGaps(rows,task.timeframe);
+   const meta=result.meta||null,emaMeta=result.emaMeta||null,emaRows=result.emaRows||[];
+   const emaByTime=new Map(emaRows.map(row=>[row.t,row]));
+   const emaErrors={};
+   for(const period of EMA_PERIODS){
+    let invalid=0;
+    for(let i=0;i<rows.length;i++){
+     const record=emaByTime.get(rows[i].t),value=record?.["e"+period],shouldExist=i>=period-1;
+     if(!record||record.sourceClose!==rows[i].c||(shouldExist?!(Number.isFinite(value)&&value>0):value!==null))invalid++;
+    }
+    emaErrors[String(period)]=invalid;
+   }
+   const emaSignatureMatches=!!emaMeta&&emaMeta.version===EMA_VERSION&&emaMeta.candleCount===rows.length&&
+    emaMeta.oldestTimestamp===(rows[0]?.t??null)&&emaMeta.newestTimestamp===(rows.at(-1)?.t??null)&&
+    emaMeta.newestClose===(rows.at(-1)?.c??null)&&emaMeta.sourceSignature===emaSourceSignature(rows);
+   const emaVerified=emaSignatureMatches&&emaRows.length===rows.length&&Object.values(emaErrors).every(count=>count===0);
+   const metaCountMatches=!!meta&&meta.candleCount===rows.length;
+   const metaBoundsMatch=!!meta&&meta.oldestTimestamp===(rows[0]?.t??null)&&meta.newestTimestamp===(rows.at(-1)?.t??null);
+   const latestExpected=expectedLatestCandleTimestamp(task.timeframe);
+   const latestLagPeriods=rows.length?Math.max(0,Math.floor((latestExpected-rows.at(-1).t)/(MS[task.timeframe]/1000))):null;
+   const historyVerified=isHistorySnapshotVerified(meta,rows,task.timeframe);
+   const entry={
+    symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,key:task.key,
+    rawIndexedRows:raw.length,legacyRows:legacyRows.length,validRows:rows.length,
+    invalidIndexedRows:raw.length-rawValid.length,duplicateIndexedTimestamps:Math.max(0,rawValid.length-uniqueTimes.size),
+    oldestTimestamp:rows[0]?.t??null,newestTimestamp:rows.at(-1)?.t??null,
+    internalGapCount:gaps.length,missingCandleCount:gaps.reduce((sum,gap)=>sum+gap.missingCount,0),
+    gapSamples:gaps.slice(0,20),latestExpectedTimestamp:latestExpected,latestLagPeriods,
+    latestCoverage:hasLatestCoverage(rows,task.timeframe),volumeMissingRows:rows.filter(row=>!Number.isFinite(row.v)).length,
+    historyBoundaryReached:meta?.historyBoundaryReached===true,historyComplete:meta?.historyComplete===true,
+    latestGapStatus:meta?.latestGapStatus??"missing-meta",requestStatus:meta?.requestStatus??"missing-meta",
+    lastError:meta?.lastError??null,cachedCandleCount:meta?.candleCount??null,
+    metaCountMatches,metaBoundsMatch,historyVerified,
+    emaIndexedRows:emaRows.length,emaMetaCount:emaMeta?.candleCount??null,
+    emaSignatureMatches,emaInvalidRowsByPeriod:emaErrors,emaVerified,
+    fullyVerified:historyVerified&&metaCountMatches&&metaBoundsMatch&&emaVerified,
+    cacheMode:meta?.cacheMode??"missing"
+   };
+   series.push(entry);
+   if(task.timeframe==="1H")hourlyByContract.set(task.contract,rows);
+  }
+  const byKey=new Map(series.map(item=>[item.key,item]));
+  for(const task of plan.filter(item=>item.timeframe==="2H")){
+   const actual=byKey.get(task.key),hourly=hourlyByContract.get(task.contract)||[];
+   const actualRowsResult=await new Promise((resolve,reject)=>{
+    let tx;try{tx=db.transaction([STORE],"readonly")}catch(error){reject(error);return}
+    const req=tx.objectStore(STORE).index("series").getAll(task.key);
+    req.onsuccess=()=>resolve(normalize((req.result||[]).map(({id,series,...row})=>row),"2H"));
+    req.onerror=()=>reject(req.error||tx.error||new Error("2H diagnostic read failed"));
+    tx.onerror=tx.onabort=()=>reject(tx.error||new Error("2H diagnostic transaction failed"));
+   });
+   const expected=aggregate2H(hourly),expectedByTime=new Map(expected.map(row=>[row.t,row]));
+   let missingPairs=0,mismatches=0,checked=0;
+   for(const row of actualRowsResult){
+    const pair=expectedByTime.get(row.t);
+    if(!pair){missingPairs++;continue}
+    checked++;
+    if(row.o!==pair.o||row.h!==pair.h||row.l!==pair.l||row.c!==pair.c)mismatches++;
+   }
+   actual.twoHourSourceCheck={hourlySourceRows:hourly.length,checkedRows:checked,missingHourlyPairs:missingPairs,ohlcMismatches:mismatches,volumeVerification:"not-available-in-current-cache-records"};
+  }
+  const complete=series.filter(item=>item.fullyVerified).length;
+  return {
+   generatedAt:new Date().toISOString(),readOnly:true,database:DB_NAME,databaseVersion:DB_VERSION,
+   expectedSeries:plan.length,verifiedSeries:complete,unverifiedSeries:plan.length-complete,
+   symbols:instruments.map(item=>item.symbol),timeframes:TIMEFRAMES,
+   series
+  };
+ }
+ return Object.freeze({select,refresh,resume,suspend,destroy,exportDiagnostics,get state(){const key=keyOf(contract,timeframe);return Object.freeze({symbol,contract,timeframe,count:candles.length,oldestTimestamp:candles[0]?.t??null,newestTimestamp:candles.at(-1)?.t??null,dataReady:loadedKey===key,historyComplete:complete,historyQueue:Object.freeze({running:queueRunning,completed:completed.size,total:instruments.length*TIMEFRAMES.length,failed:Object.fromEntries(failed)})})}});
 }
