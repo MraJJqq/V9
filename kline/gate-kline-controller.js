@@ -262,6 +262,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    const legacyStore=tx.objectStore(LEGACY_STORE),rowsStore=tx.objectStore(STORE),metaStore=tx.objectStore(META_STORE),legacyReq=legacyStore.get(key),rowsReq=rowsStore.index("series").getAll(key),metaReq=metaStore.get(key);
    let legacy=null,rows=[],meta=null,ready=0,result=null;
    const finish=()=>{if(++ready!==3)return;const tf=key.slice(key.lastIndexOf(":")+1),oldRows=normalize(legacy?.candles||[],tf);if(legacy){for(const c of oldRows)rowsStore.put({id:key+"|"+c.t,series:key,...c});legacyStore.delete(key);const {candles:discardedLegacyArray,...legacyMeta}=legacy;metaStore.put({...legacyMeta,id:key,schemaVersion:3,candleCount:oldRows.length,oldestTimestamp:oldRows[0]?.t??null,newestTimestamp:oldRows.at(-1)?.t??null,cacheMode:"indexeddb"})}
+    for(const row of rows){const {id,series,...c}=row;if(!isValidCandle(c,tf))rowsStore.delete(id)}
     const normalized=normalize(rows.map(({id,series,...c})=>c),tf),cleanLegacy=oldRows,volatile=memoryCache.get(key),persistedRows=merge(normalized,cleanLegacy);let savedMeta=meta||legacy||{historyBoundaryReached:false,latestGapStatus:"pending"};if(savedMeta.historyBoundaryReached===true&&!isHistoryCacheConsistent(savedMeta,persistedRows,tf)){savedMeta={...savedMeta,id:key,historyComplete:false,historyBoundaryReached:false,historyBoundaryStatus:"cache-integrity-mismatch",latestGapStatus:"pending",requestStatus:"cache-integrity-mismatch"};metaStore.put(savedMeta);meta=savedMeta;memoryCache.delete(key);memoryCacheIncomplete.add(key)}result={...savedMeta,candles:merge(persistedRows,normalize(volatile?.candles||[],tf)),historyBoundaryReached:savedMeta.historyBoundaryReached===true,latestGapStatus:savedMeta.latestGapStatus||"pending",cacheMode:"indexeddb"};if(legacy){memoryCache.delete(key);memoryCacheIncomplete.delete(key)}};
    legacyReq.onsuccess=()=>{legacy=legacyReq.result||null;finish()};rowsReq.onsuccess=()=>{rows=rowsReq.result||[];finish()};metaReq.onsuccess=()=>{meta=metaReq.result||null;finish()};
    legacyReq.onerror=rowsReq.onerror=metaReq.onerror=()=>{try{tx.abort()}catch(_){}};tx.oncomplete=()=>resolve(result||{candles:[],historyBoundaryReached:false,latestGapStatus:"pending"});tx.onerror=tx.onabort=()=>reject(tx.error||new Error("IndexedDB cache read/migration failed"))
@@ -478,7 +479,9 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   completed.add(key);failed.delete(key);return;
  }
   let rows=merge(cached.candles),done=cached.historyBoundaryReached===true;
-  const fresh=await latest(c,rows.length?3:PAGE,tf);
+  const latestDue=!hasLatestCoverage(rows,tf)||Date.now()-(latestCheckedAt.get(key)||0)>=60000;
+  const fresh=latestDue?await latest(c,rows.length?3:PAGE,tf):[];
+  if(latestDue&&fresh.length)latestCheckedAt.set(key,Date.now());
   if(!canWork())return;
   rows=merge(rows,fresh);
   if(!rows.length)throw new Error("Gate returned no historical candles for "+c+" "+tf);
