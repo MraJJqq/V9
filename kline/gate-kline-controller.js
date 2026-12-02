@@ -493,9 +493,9 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   if(!canWork()){await write(key,[],false,"paused");return}
   if(!hasLatestCoverage(rows,tf))throw new Error("Latest Gate candle coverage is stale or incomplete");
   if(rows.length!==before)done=false;
-  await write(key,[],done,fresh.length?"latest-verified":"history-backfill");if(dbRetryAt>Date.now())return;
+  await write(key,[],done,done||fresh.length?"latest-verified":"history-backfill");if(dbRetryAt>Date.now())return;
   if(isActive(c,tf)){candles=rows;loadedKey=keyOf(c,tf);complete=done;render(rows,selection,tf)}
-  if(done){const emaValues=await updateEmaCache(key,rows,true);if(isActive(c,tf))render(rows,selection,tf,emaValues||undefined);completed.add(key);failed.delete(key);return}
+  if(done){const emaValues=await updateEmaCache(key,rows,true);try{await verifyPersistedHistory(key,tf,rows)}catch(error){await write(key,[],false,"history-verification-failed",String(error?.message||error));throw error}if(isActive(c,tf))render(rows,selection,tf,emaValues||undefined);completed.add(key);failed.delete(key);return}
   if(!done&&rows.length){
    let page=await older(c,tf,rows[0].t);
    if(!canWork()){await write(key,rows,false,"paused");return}
@@ -514,6 +514,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     if(isActive(c,tf)){candles=rows;loadedKey=keyOf(c,tf);complete=false;render(rows,selection,tf)}
    }
   }
+  if(done)await write(key,[],true,"latest-verified");
   const emaValues=done?await updateEmaCache(key,rows,true):null;
   if(done){
    try{await verifyPersistedHistory(key,tf,rows)}
