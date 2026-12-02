@@ -729,7 +729,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     oldestTimestamp:rows[0]?.t??null,newestTimestamp:rows.at(-1)?.t??null,
     internalGapCount:gaps.length,missingCandleCount:gaps.reduce((sum,gap)=>sum+gap.missingCount,0),
     gapSamples:gaps.slice(0,20),latestExpectedTimestamp:latestExpected,latestLagPeriods,
-    latestCoverage:hasLatestCoverage(rows,task.timeframe),volumeMissingRows:raw.filter(row=>!Number.isFinite(Number(row.v))).length+legacyRows.filter(row=>!Number.isFinite(row.v)).length,
+    latestCoverage:hasLatestCoverage(rows,task.timeframe),volumeMissingRows:raw.filter(row=>!Number.isFinite(Number(row.v))).length+(result.legacy?.candles||[]).filter(row=>!Number.isFinite(Number(row.v))).length,
     historyBoundaryReached:meta?.historyBoundaryReached===true,historyComplete:meta?.historyComplete===true,
     latestGapStatus:meta?.latestGapStatus??"missing-meta",requestStatus:meta?.requestStatus??"missing-meta",
     lastError:meta?.lastError??null,cachedCandleCount:meta?.candleCount??null,
