@@ -188,15 +188,17 @@ if "discardedLegacyArray" not in controller:
 
 # All static CSS/JS entry resources use one cache-busting release token.
 STATIC_ASSET_VERSION = "v9-static-20261130-18"
-KLINE_SYNC_VERSION = "v9-local-kline-20261202-1"
-APP_UPDATE_VERSION = "v9-20261202-1"
+KLINE_SYNC_VERSION = "v9-local-kline-20261202-2"
+APP_UPDATE_VERSION = "v9-20261202-2"
 static_versions = set()
+static_version_sources = {}
 for page in html_files:
     source = page.read_text(encoding="utf-8")
     for match in re.finditer(r"""(?:href|src)=["']([^"']+\.(?:css|js))\?v=([^"']+)["']""", source):
         static_versions.add(match.group(2))
+        static_version_sources.setdefault(match.group(2), []).append(str(page.relative_to(ROOT)))
 if static_versions != {STATIC_ASSET_VERSION, KLINE_SYNC_VERSION, APP_UPDATE_VERSION}:
-    fail(f"static CSS/JS cache versions are not unified: {sorted(static_versions)}")
+    fail(f"static CSS/JS cache versions are not unified: { {version: sorted(paths) for version, paths in static_version_sources.items()} }")
 if f'app-update.js?v={APP_UPDATE_VERSION}' not in (ROOT / "index.html").read_text(encoding="utf-8"):
     fail("home-screen update coordinator entry version is missing")
 if not (ROOT / "service-worker.js").is_file() or not (ROOT / "version.json").is_file():
@@ -227,8 +229,18 @@ if '2H historical gap windows include the second 1H candle' not in kline_tests:
     fail("2H historical gap paging boundary test is missing")
 if "items.length===1&&isCurrent&&first.t===currentHour" not in controller:
     fail("the active 2H bucket must preserve its current partial 1H candle")
-if 'page=await older(c,tf,rows[0].t);' not in controller:
-    fail("historical boundary must be independently confirmed")
+if 'let page=await older(c,tf,rows[0].t);' not in controller or 'older(c,tf,rows[0].t,true)' not in controller:
+    fail("historical boundary must be confirmed by probing the complete earlier range")
+if "Number.isFinite(v)" not in controller or "v:first.v+second.v" not in controller:
+    fail("Gate volume must be retained and aggregated into 2H candles")
+if "ohlcvMismatches" not in controller or "volumeVerification:missingPairs===0&&mismatches===0" not in controller:
+    fail("2H source verification must include volume")
+if "history-page-saved" not in controller or "historyRoundTimer" not in controller:
+    fail("historical pagination must rotate fairly across all series")
+if "independent recalculation mismatch" not in controller or "const recalculatedEma=calculateEmaRows(rows)" not in controller:
+    fail("persisted EMA values must be independently recalculated before verification")
+if "res.status===408" not in controller or "retryAfter" not in controller:
+    fail("Gate request retry must handle HTTP 408 and Retry-After")
 if "persistRepairTask" not in controller or 'id:"repairTask|"+key' not in controller:
     fail("failed repair tasks are not persisted in IndexedDB")
 if "scheduleHistoryRetry" not in controller or "historyRetryTimer" not in controller:
