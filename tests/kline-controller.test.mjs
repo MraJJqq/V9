@@ -212,7 +212,7 @@ test("controller repairs a real latest-end gap and persists verified candles", a
   }
 });
 
-test("controller retries transient Gate 429 and 5xx responses before accepting fresh candles", async () => {
+test("controller retries transient Gate 408, 429 and 5xx responses before accepting fresh candles", async () => {
   const contract = "SIM_RETRY_USDT";
   const current = Math.floor(Date.now() / 3600000) * 3600;
   const rows = [candle(current - 2 * hour), candle(current - hour), candle(current)];
@@ -220,8 +220,9 @@ test("controller retries transient Gate 429 and 5xx responses before accepting f
   let calls = 0;
   globalThis.fetch = async () => {
     calls++;
-    if (calls === 1) return { ok: false, status: 429, json: async () => [] };
-    if (calls === 2) return { ok: false, status: 503, json: async () => [] };
+    if (calls === 1) return { ok: false, status: 408, json: async () => [] };
+    if (calls === 2) return { ok: false, status: 429, json: async () => [] };
+    if (calls === 3) return { ok: false, status: 503, json: async () => [] };
     return response(rows);
   };
   let resolveRepaired;
@@ -232,7 +233,7 @@ test("controller retries transient Gate 429 and 5xx responses before accepting f
   try {
     await controller.select("SIM_RETRY", contract, "1H");
     await wait(repairedPromise, 20000);
-    assert.equal(calls, 3);
+    assert.equal(calls, 4);
   } finally {
     controller.destroy();
     globalThis.fetch = oldFetch;
