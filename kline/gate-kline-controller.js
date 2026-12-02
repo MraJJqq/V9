@@ -23,8 +23,8 @@ const timeframeOffsetSeconds=tf=>tf==="D"?16*3600:0;
 export function isValidCandle(row,tf){
  const step=MS[tf]/1000,offset=timeframeOffsetSeconds(tf);
  if(!step||!row||!Number.isSafeInteger(row.t)||row.t<=0||(row.t-offset)%step!==0)return false;
- const {o,h,l,c}=row;
- return [o,h,l,c].every(value=>Number.isFinite(value)&&value>0)&&h>=Math.max(o,c)&&l<=Math.min(o,c)&&h>=l;
+ const {o,h,l,c,v}=row;
+ return [o,h,l,c].every(value=>Number.isFinite(value)&&value>0)&&Number.isFinite(v)&&v>=0&&h>=Math.max(o,c)&&l<=Math.min(o,c)&&h>=l;
 }
 export function findMissingRangeTimestamps(rows,tf,from,to,sampleLimit=10){
  const step=MS[tf]/1000,offset=timeframeOffsetSeconds(tf);
@@ -64,7 +64,7 @@ export function areCandleSeriesEqual(actualRows,expectedRows,tf){
  const actual=normalize(actualRows,tf),expected=normalize(expectedRows,tf);
  return actual.length===expected.length&&actual.every((row,index)=>{
   const target=expected[index];
-  return target&&row.t===target.t&&row.o===target.o&&row.h===target.h&&row.l===target.l&&row.c===target.c;
+  return target&&row.t===target.t&&row.o===target.o&&row.h===target.h&&row.l===target.l&&row.c===target.c&&row.v===target.v;
  });
 }
 export function historyRetryDelay(attempt){return Math.min(300000,30000*2**Math.min(Math.max(0,Number(attempt)||0),4));}
@@ -82,9 +82,9 @@ const normalize=(rows,tf="1H")=>{
  const unique=new Map();
  for(const r of Array.isArray(rows)?rows:[]){
   if(!r)continue;
-  const x={t:Number(r.t??r[0]),o:Number(r.o??r[5]??r[1]),h:Number(r.h??r[3]??r[2]),l:Number(r.l??r[4]??r[3]),c:Number(r.c??r[2]??r[4])};
   const rawVolume=r.v??(Array.isArray(r)?r[1]:undefined);
-  if(rawVolume!==undefined&&(!Number.isFinite(Number(rawVolume))||Number(rawVolume)<0))continue;
+  if(rawVolume===undefined||!Number.isFinite(Number(rawVolume))||Number(rawVolume)<0)continue;
+  const x={t:Number(r.t??r[0]),o:Number(r.o??r[5]??r[1]),h:Number(r.h??r[3]??r[2]),l:Number(r.l??r[4]??r[3]),c:Number(r.c??r[2]??r[4]),v:Number(rawVolume)};
   if(isValidCandle(x,tf))unique.set(x.t,x);
  }
  return [...unique.values()].sort((a,b)=>a.t-b.t);
@@ -110,9 +110,9 @@ export function aggregate2H(rows,now=Date.now()){
   const first=items[0],second=items[1],isCurrent=start===currentBucket;
   // Historical buckets require both closed 1H candles; the active bucket may use only its current Gate 1H candle.
   if(items.length===2&&first.t===start&&second.t===start+3600&&(start+7200<=currentHour||(isCurrent&&second.t===currentHour))){
-   out.push({t:start,o:first.o,h:Math.max(first.h,second.h),l:Math.min(first.l,second.l),c:second.c});
+   out.push({t:start,o:first.o,h:Math.max(first.h,second.h),l:Math.min(first.l,second.l),c:second.c,v:first.v+second.v});
   }else if(items.length===1&&isCurrent&&first.t===currentHour){
-   out.push({t:start,o:first.o,h:first.h,l:first.l,c:first.c});
+   out.push({t:start,o:first.o,h:first.h,l:first.l,c:first.c,v:first.v});
   }
  }
  return out;
@@ -243,7 +243,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
  }
  let symbol="",contract="",timeframe="4H",candles=[],complete=false,ws=null,retryTimer=0,pingTimer=0,stopped=false,selection=0,wsSubscription=null,writeTimer=0,loadedKey="";
  const pendingWrites=new Map(),requestControllers=new Set(),latestJobs=new Map(),latestCheckedAt=new Map(),backfillJobs=new Set();
- let queueRunning=false,queueRestartRequested=false,paused=false,historyRetryTimer=0;
+ let queueRunning=false,queueRestartRequested=false,paused=false,historyRetryTimer=0,historyRoundTimer=0;
  const completed=new Set(),failed=new Map(),retryAttempts=new Map(),retryDueAt=new Map();
  let repairTasksLoaded=false,repairTasksLoading=null;
  let forceLatestSweep=false;
@@ -324,7 +324,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
      cr.onsuccess=()=>{count=cr.result;cd=true;save()};fr.onsuccess=()=>{first=fr.result;fd=true;save()};rr.onsuccess=()=>{last=rr.result;rd=true;save()};cr.onerror=fr.onerror=rr.onerror=()=>fail(new Error("IndexedDB cache index update failed"));
     };
     if(!pending)finishRows();
-    for(const row of rows){const id=key+"|"+row.t,req=rowsStore.get(id);req.onsuccess=()=>{const old=req.result;if(!old||old.o!==row.o||old.h!==row.h||old.l!==row.l||old.c!==row.c)rowsStore.put({id,series:key,...row});pending--;finishRows()};req.onerror=()=>fail(req.error||tx.error)}
+    for(const row of rows){const id=key+"|"+row.t,req=rowsStore.get(id);req.onsuccess=()=>{const old=req.result;if(!old||old.o!==row.o||old.h!==row.h||old.l!==row.l||old.c!==row.c||old.v!==row.v)rowsStore.put({id,series:key,...row});pending--;finishRows()};req.onerror=()=>fail(req.error||tx.error)}
    };
    legacyReq.onsuccess=()=>{lr=true;apply()};metaReq.onsuccess=()=>{mr=true;apply()};legacyReq.onerror=metaReq.onerror=()=>fail(tx.error);tx.oncomplete=()=>{memoryCache.delete(key);memoryCacheIncomplete.delete(key);resolve()};tx.onerror=tx.onabort=()=>fail(tx.error||new Error("IndexedDB write transaction failed"))
   })}catch(error){putMemory(key,memoryCache.get(key)||{},rows,done,status,String(error?.message||error));markDBUnavailable(error);onState({status:"cache-write-failed",key,mode:"memory-fallback",error:String(error?.message||error)});return}
@@ -341,7 +341,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    const timeout=setTimeout(()=>controller.abort("gate-request-timeout"),Math.max(1,Number(requestTimeoutMs)||GATE_REQUEST_TIMEOUT_MS));
    try{
     const res=await fetch(url,{headers:{Accept:"application/json"},cache:"no-store",signal:controller.signal});
-    if(res.status===429||res.status>=500){const error=new Error("Gate HTTP "+res.status);error.retryable=true;throw error}
+    if(res.status===408||res.status===429||res.status>=500){const error=new Error("Gate HTTP "+res.status);error.retryable=true;error.retryAfter=res.headers?.get?.("Retry-After")||null;throw error}
     if(!res.ok)throw new Error("Gate HTTP "+res.status);
     const body=await res.json();
     if(!Array.isArray(body))throw new Error("Gate returned non-array candlesticks");
@@ -352,7 +352,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     if(!canWork()||(controller.signal.aborted&&!timedOut))throw error;
     const retryable=timedOut||error?.retryable===true||error instanceof TypeError;
     if(!retryable||attempt===4)break;
-    await new Promise(r=>setTimeout(r,Math.min(8000,1000*2**attempt)));
+    const retryAfter=Number(lastError?.retryAfter);const retryDelay=Number.isFinite(retryAfter)&&retryAfter>0?Math.min(30000,retryAfter*1000):Math.min(8000,1000*2**attempt);await new Promise(r=>setTimeout(r,retryDelay));
    }finally{
     clearTimeout(timeout);
     requestControllers.delete(controller);
@@ -361,7 +361,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   throw lastError||new Error("Gate history request failed");
  }
  async function latest(c,n,tf){if(tf==="2H"){const count=Math.min(2000,Math.max(4,n*2+2)),u=API+"/candlesticks?contract="+encodeURIComponent(c)+"&interval=1h&limit="+count;return aggregate2H(await request(u,"1H"))}const timezone=tf==="D"?"&timezone=utc8":"";const u=API+"/candlesticks?contract="+encodeURIComponent(c)+"&interval="+INTERVALS[tf]+"&limit="+n+timezone;return merge(await request(u,tf))}
- async function older(c,tf,oldest){if(tf==="2H"){const step=3600,from=Math.max(0,oldest-PAGE*step),to=Math.max(0,oldest-1);if(to<=from)return [];const u=API+"/candlesticks?contract="+encodeURIComponent(c)+"&interval=1h&from="+from+"&to="+to,hourly=await request(u,"1H"),aggregated=aggregate2H(hourly);if(hourly.length&&!aggregated.length)throw new Error("Gate returned incomplete hourly pairs for 2H history");return aggregated}const step=MS[tf]/1000,from=Math.max(0,oldest-PAGE*step),to=Math.max(0,oldest-1),timezone=tf==="D"?"&timezone=utc8":"";if(to<=from)return [];const u=API+"/candlesticks?contract="+encodeURIComponent(c)+"&interval="+INTERVALS[tf]+"&from="+from+"&to="+to+timezone;return merge(await request(u,tf))}
+ async function older(c,tf,oldest,confirmBoundary=false){if(tf==="2H"){const step=3600,from=confirmBoundary?0:Math.max(0,oldest-PAGE*step),to=Math.max(0,oldest-1);if(to<=from)return [];const u=API+"/candlesticks?contract="+encodeURIComponent(c)+"&interval=1h&from="+from+"&to="+to,hourly=await request(u,"1H"),aggregated=aggregate2H(hourly);if(hourly.length&&!aggregated.length)throw new Error("Gate returned incomplete hourly pairs for 2H history");return aggregated}const step=MS[tf]/1000,from=confirmBoundary?0:Math.max(0,oldest-PAGE*step),to=Math.max(0,oldest-1),timezone=tf==="D"?"&timezone=utc8":"";if(to<=from)return [];const u=API+"/candlesticks?contract="+encodeURIComponent(c)+"&interval="+INTERVALS[tf]+"&from="+from+"&to="+to+timezone;return merge(await request(u,tf))
  async function range(c,tf,from,to){
   let rows=[];
   if(tf==="2H"){
@@ -443,10 +443,15 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   if(!areCandleSeriesEqual(rows,expected,tf))throw new Error("Persisted K-line OHLC data differs from completed backfill");
   const ema=await readEmaSeries(key,rows,db);
   if(!ema)throw new Error("Persisted EMA cache verification failed");
+  const independentlyCalculated=calculateEmaRows(rows);
   for(const period of EMA_PERIODS){
-   const values=ema[String(period)];
-   if(!Array.isArray(values)||values.length!==rows.length)throw new Error("EMA"+period+" cache length mismatch");
-   for(let i=period-1;i<values.length;i++)if(!(Number.isFinite(values[i])&&values[i]>0))throw new Error("EMA"+period+" cache contains invalid values");
+   const values=ema[String(period)],expected=independentlyCalculated.get(period);
+   if(!Array.isArray(values)||values.length!==rows.length||!Array.isArray(expected)||expected.length!==rows.length)throw new Error("EMA"+period+" cache length mismatch");
+   for(let i=0;i<values.length;i++){
+    const target=expected[i],actual=values[i];
+    if(target===null){if(actual!==null)throw new Error("EMA"+period+" unexpected seed value at "+i)}
+    else if(!Number.isFinite(actual)||Math.abs(actual-target)>Math.max(1e-10,Math.abs(target)*1e-10))throw new Error("EMA"+period+" independent recalculation mismatch at "+i);
+   }
   }
   return snapshot;
  }
@@ -486,34 +491,36 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   await write(key,[],done,fresh.length?"latest-verified":"history-backfill");if(dbRetryAt>Date.now())return;
   if(isActive(c,tf)){candles=rows;loadedKey=keyOf(c,tf);complete=done;render(rows,selection,tf)}
   if(done){const emaValues=await updateEmaCache(key,rows,true);if(isActive(c,tf))render(rows,selection,tf,emaValues||undefined);completed.add(key);failed.delete(key);return}
-  while(canWork()&&rows.length){
+  if(!done&&rows.length){
    let page=await older(c,tf,rows[0].t);
    if(!canWork()){await write(key,rows,false,"paused");return}
    if(!page.length){
-    // Confirm an empty historical page independently before declaring the exchange history boundary.
-    page=await older(c,tf,rows[0].t);
+    // Probe the full earlier range; only a successful empty response confirms the true exchange boundary.
+    page=await older(c,tf,rows[0].t,true);
     if(!canWork()){await write(key,rows,false,"paused");return}
-    if(!page.length){done=true;await write(key,[],true,"history-boundary-reached");if(dbRetryAt>Date.now())return;break}
+    if(!page.length){done=true;await write(key,[],true,"history-boundary-reached");if(dbRetryAt>Date.now())return}
    }
-   const old=rows[0].t,next=page[0].t;
-   if(next>=old)throw new Error("Gate history pagination did not move backward");
-   rows=merge(rows,page);await write(key,page,false);if(dbRetryAt>Date.now())return;
-   rows=await repairGaps(c,tf,rows);
-   if(!canWork()){await write(key,rows,false,"paused");return}
-   if(isActive(c,tf)){candles=rows;loadedKey=keyOf(c,tf);complete=false;render(rows,selection,tf)}
-   // A short page is not proof of the oldest history boundary. Probe the next earlier window; only an empty successful page confirms the boundary.
+   if(page.length){
+    const old=rows[0].t,next=page[0].t;
+    if(next>=old)throw new Error("Gate history pagination did not move backward");
+    rows=merge(rows,page);await write(key,page,false);if(dbRetryAt>Date.now())return;
+    rows=await repairGaps(c,tf,rows);
+    if(!canWork()){await write(key,rows,false,"paused");return}
+    if(isActive(c,tf)){candles=rows;loadedKey=keyOf(c,tf);complete=false;render(rows,selection,tf)}
+   }
   }
-  const emaValues=await updateEmaCache(key,rows,true);
+  const emaValues=done?await updateEmaCache(key,rows,true):null;
   if(done){
    try{await verifyPersistedHistory(key,tf,rows)}
    catch(error){await write(key,[],false,"history-verification-failed",String(error?.message||error));throw error}
    completed.add(key);failed.delete(key);
   }
-  if(isActive(c,tf)){candles=rows;loadedKey=keyOf(c,tf);complete=done;render(rows,selection,tf,emaValues);onState({symbol,contract:c,timeframe:tf,count:rows.length,historyComplete:done,status:done?"history-boundary-reached":"paused"})}
+  if(isActive(c,tf)){candles=rows;loadedKey=keyOf(c,tf);complete=done;render(rows,selection,tf,emaValues);onState({symbol,contract:c,timeframe:tf,count:rows.length,historyComplete:done,status:done?"history-boundary-reached":"history-page-saved"})}
  }
  async function backfillPeriod(c,tf){const key=keyOf(c,tf);if(backfillJobs.has(key))return;backfillJobs.add(key);try{return await runBackfillPeriod(c,tf)}finally{backfillJobs.delete(key)}}
  async function runHistoryQueue(){
   if(!canWork())return;
+  let pendingHistory=false;
   if(queueRunning){if(forceLatestSweep)queueRestartRequested=true;return;}
   queueRunning=true;
   try{
@@ -561,13 +568,15 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     }
    }
    await Promise.all(Array.from({length:concurrency},()=>worker()));
+   pendingHistory=plan.some(task=>!completed.has(task.key)&&!failed.has(task.key));
    onState({status:"gap-patrol-completed",checked,total,concurrency,completed:completed.size,failed:failed.size,interrupted:interrupted||!canWork()||dbRetryAt>Date.now()});
   }finally{
    queueRunning=false;
    if(queueRestartRequested&&canWork()){queueRestartRequested=false;void runHistoryQueue()}
    else if(canWork()){
     forceLatestSweep=false;
-    if(failed.size)scheduleHistoryRetry();
+    if(pendingHistory){if(historyRoundTimer)clearTimeout(historyRoundTimer);historyRoundTimer=setTimeout(()=>{historyRoundTimer=0;startHistoryQueue(false)},250)}
+    else if(failed.size)scheduleHistoryRetry();
     else if(historyRetryTimer){clearTimeout(historyRetryTimer);historyRetryTimer=0}
    }
   }
@@ -642,7 +651,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   }catch(e){if(current(token))onState({symbol,contract,timeframe,count:candles.length,historyComplete:complete,status:"cache-read-failed",error:String(e?.message||e)});return false}
  }
  async function refresh(){if(stopped||!contract||!canWork())return false;const key=keyOf(contract,timeframe);if(backfillJobs.has(key)||(queueRunning&&!completed.has(key)))return true;return updateLatest(contract,timeframe,selection,true)}
- function suspend(){paused=true;if(historyRetryTimer){clearTimeout(historyRetryTimer);historyRetryTimer=0}if(cacheRetryTimer){clearTimeout(cacheRetryTimer);cacheRetryTimer=0}for(const controller of requestControllers)controller.abort("page-hidden");closeWS();void flushPendingWrites()}
+ function suspend(){paused=true;if(historyRoundTimer){clearTimeout(historyRoundTimer);historyRoundTimer=0}if(historyRetryTimer){clearTimeout(historyRetryTimer);historyRetryTimer=0}if(cacheRetryTimer){clearTimeout(cacheRetryTimer);cacheRetryTimer=0}for(const controller of requestControllers)controller.abort("page-hidden");closeWS();void flushPendingWrites()}
  function resume(){
   if(stopped||isHidden())return;
   paused=false;forceLatestSweep=true;
@@ -658,7 +667,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    void select(resumeSymbol,resumeContract,resumeTimeframe,true);
   }else startHistoryQueue(true);
  }
- function destroy(){if(stopped)return;stopped=true;paused=true;if(historyRetryTimer){clearTimeout(historyRetryTimer);historyRetryTimer=0}if(cacheRetryTimer){clearTimeout(cacheRetryTimer);cacheRetryTimer=0}selection++;for(const controller of requestControllers)controller.abort("controller-destroyed");closeWS();void flushPendingWrites()}
+ function destroy(){if(stopped)return;stopped=true;paused=true;if(historyRoundTimer){clearTimeout(historyRoundTimer);historyRoundTimer=0}if(historyRetryTimer){clearTimeout(historyRetryTimer);historyRetryTimer=0}if(cacheRetryTimer){clearTimeout(cacheRetryTimer);cacheRetryTimer=0}selection++;for(const controller of requestControllers)controller.abort("controller-destroyed");closeWS();void flushPendingWrites()}
 
  async function exportDiagnostics(){
   const db=await getDB();
@@ -699,6 +708,8 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    const emaSignatureMatches=!!emaMeta&&emaMeta.version===EMA_VERSION&&emaMeta.candleCount===rows.length&&
     emaMeta.oldestTimestamp===(rows[0]?.t??null)&&emaMeta.newestTimestamp===(rows.at(-1)?.t??null)&&
     emaMeta.newestClose===(rows.at(-1)?.c??null)&&emaMeta.sourceSignature===emaSourceSignature(rows);
+   const recalculatedEma=calculateEmaRows(rows);
+   for(const period of EMA_PERIODS){const expected=recalculatedEma.get(period);for(let i=0;i<rows.length;i++){const actual=emaByTime.get(rows[i].t)?.["e"+period],target=expected?.[i];if(target===null?actual!==null:(!Number.isFinite(actual)||Math.abs(actual-target)>Math.max(1e-10,Math.abs(target)*1e-10)))emaErrors[String(period)]++}}
    const emaVerified=emaSignatureMatches&&emaRows.length===rows.length&&Object.values(emaErrors).every(count=>count===0);
    const metaCountMatches=!!meta&&meta.candleCount===rows.length;
    const metaBoundsMatch=!!meta&&meta.oldestTimestamp===(rows[0]?.t??null)&&meta.newestTimestamp===(rows.at(-1)?.t??null);
@@ -712,7 +723,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     oldestTimestamp:rows[0]?.t??null,newestTimestamp:rows.at(-1)?.t??null,
     internalGapCount:gaps.length,missingCandleCount:gaps.reduce((sum,gap)=>sum+gap.missingCount,0),
     gapSamples:gaps.slice(0,20),latestExpectedTimestamp:latestExpected,latestLagPeriods,
-    latestCoverage:hasLatestCoverage(rows,task.timeframe),volumeMissingRows:rows.filter(row=>!Number.isFinite(row.v)).length,
+    latestCoverage:hasLatestCoverage(rows,task.timeframe),volumeMissingRows:raw.filter(row=>!Number.isFinite(Number(row.v))).length+legacyRows.filter(row=>!Number.isFinite(row.v)).length,
     historyBoundaryReached:meta?.historyBoundaryReached===true,historyComplete:meta?.historyComplete===true,
     latestGapStatus:meta?.latestGapStatus??"missing-meta",requestStatus:meta?.requestStatus??"missing-meta",
     lastError:meta?.lastError??null,cachedCandleCount:meta?.candleCount??null,
@@ -741,9 +752,9 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     const pair=expectedByTime.get(row.t);
     if(!pair){missingPairs++;continue}
     checked++;
-    if(row.o!==pair.o||row.h!==pair.h||row.l!==pair.l||row.c!==pair.c)mismatches++;
+    if(row.o!==pair.o||row.h!==pair.h||row.l!==pair.l||row.c!==pair.c||row.v!==pair.v)mismatches++;
    }
-   actual.twoHourSourceCheck={hourlySourceRows:hourly.length,checkedRows:checked,missingHourlyPairs:missingPairs,ohlcMismatches:mismatches,volumeVerification:"not-available-in-current-cache-records"};
+   actual.twoHourSourceCheck={hourlySourceRows:hourly.length,checkedRows:checked,missingHourlyPairs:missingPairs,ohlcvMismatches:mismatches,volumeVerification:missingPairs===0&&mismatches===0?"verified":"failed"};
   }
   const complete=series.filter(item=>item.fullyVerified).length;
   return {
