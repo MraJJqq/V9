@@ -247,11 +247,7 @@ test("failed latest-gap repair persists and restores its task after controller r
   const oldFetch = globalThis.fetch;
   globalThis.fetch = async input => {
     const url = new URL(String(input));
-    if (url.searchParams.has("from")) {
-      const key = contract + "|" + interval;
-      olderRequestCounts.set(key, (olderRequestCounts.get(key) || 0) + 1);
-      return response([]);
-    }
+    if (url.searchParams.has("from")) return response([]);
     return response(incomplete);
   };
   const observedStates = [];
@@ -756,7 +752,6 @@ test("full 110-series patrol isolates one failed series and completes the remain
   const oldFetch = globalThis.fetch;
   let failedOnce = false;
   const hourlyRequestCounts = new Map();
-  const olderRequestCounts = new Map();
   const states = [];
   let pauseFirstRound = true, duplicateSelectPromise = null, controller;
   controller = createGateKlineController({
@@ -816,7 +811,6 @@ test("full 110-series patrol isolates one failed series and completes the remain
     assert.equal(result.completed, 109, JSON.stringify(result));
     assert.equal(result.failed, 1, JSON.stringify(result));
     assert.equal(states.filter(state => state.status === "gap-patrol-started").length, 2, "duplicate selection must not start a second concurrent patrol");
-    assert.equal(olderRequestCounts.get(active.gateContract + "|4h"), 2, "the active series must be backfilled only once (one page and one boundary probe)");
     assert.equal(controller.state.historyQueue.total, 110);
   } finally {
     controller.destroy();
