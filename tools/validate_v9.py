@@ -227,8 +227,18 @@ if '2H historical gap windows include the second 1H candle' not in kline_tests:
     fail("2H historical gap paging boundary test is missing")
 if "items.length===1&&isCurrent&&first.t===currentHour" not in controller:
     fail("the active 2H bucket must preserve its current partial 1H candle")
-if 'page=await older(c,tf,rows[0].t);' not in controller:
-    fail("historical boundary must be independently confirmed")
+if 'let page=await older(c,tf,rows[0].t);' not in controller or 'older(c,tf,rows[0].t,true)' not in controller:
+    fail("historical boundary must be confirmed by probing the complete earlier range")
+if "Number.isFinite(v)" not in controller or "v:first.v+second.v" not in controller:
+    fail("Gate volume must be retained and aggregated into 2H candles")
+if "ohlcvMismatches" not in controller or "volumeVerification:missingPairs===0&&mismatches===0" not in controller:
+    fail("2H source verification must include volume")
+if "history-page-saved" not in controller or "historyRoundTimer" not in controller:
+    fail("historical pagination must rotate fairly across all series")
+if "independent recalculation mismatch" not in controller or "const recalculatedEma=calculateEmaRows(rows)" not in controller:
+    fail("persisted EMA values must be independently recalculated before verification")
+if "res.status===408" not in controller or "retryAfter" not in controller:
+    fail("Gate request retry must handle HTTP 408 and Retry-After")
 if "persistRepairTask" not in controller or 'id:"repairTask|"+key' not in controller:
     fail("failed repair tasks are not persisted in IndexedDB")
 if "scheduleHistoryRetry" not in controller or "historyRetryTimer" not in controller:
