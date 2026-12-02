@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import "fake-indexeddb/auto";
 
-const { aggregate2H, buildPatrolPlan, createGateKlineController, expectedLatestCandleTimestamp, findCandleGaps, findMissingRangeTimestamps, isValidCandle, GATE_REQUEST_TIMEOUT_MS, hasLatestCoverage, historyRetryDelay, twoHourRangeWindows, mergePendingWriteRows, isHistoryCacheConsistent, areCandleSeriesEqual, isHistorySnapshotVerified } = await import("../kline/gate-kline-controller.js");
+const { aggregate2H, buildPatrolPlan, createGateKlineController, expectedLatestCandleTimestamp, findCandleGaps, findMissingRangeTimestamps, isValidCandle, GATE_REQUEST_TIMEOUT_MS, hasLatestCoverage, historyRetryDelay, twoHourRangeWindows, mergePendingWriteRows, isHistoryCacheConsistent, areCandleSeriesEqual, isHistorySnapshotVerified, isTwoHourSourceCheckVerified } = await import("../kline/gate-kline-controller.js");
 const hour = 3600;
 const candle = (t, close = 100) => ({ t, o: close, h: close + 2, l: close - 2, c: close + 1, v: 1 });
 const utc = value => Math.floor(Date.parse(value) / 1000);
@@ -727,4 +727,80 @@ test("requires Gate candle volume and verifies 2H volume aggregation", () => {
   assert.equal(combined.v, 4);
   assert.equal(isValidCandle({ ...first, v: undefined }, "1H"), false);
   assert.equal(areCandleSeriesEqual([first], [{ ...first, v: 2 }], "1H"), false);
+});
+
+
+test("2H source mismatch prevents diagnostic series verification", () => {
+  assert.equal(isTwoHourSourceCheckVerified({
+    missingOrExtraPairs: 0, ohlcvMismatches: 0, volumeVerification: "verified"
+  }), true);
+  assert.equal(isTwoHourSourceCheckVerified({
+    missingOrExtraPairs: 1, ohlcvMismatches: 0, volumeVerification: "failed"
+  }), false);
+  assert.equal(isTwoHourSourceCheckVerified({
+    missingOrExtraPairs: 0, ohlcvMismatches: 1, volumeVerification: "failed"
+  }), false);
+  assert.equal(isTwoHourSourceCheckVerified(null), false);
+});
+
+test("full 110-series patrol isolates one failed series and completes the remaining queue", async () => {
+  const instruments = Array.from({ length: 22 }, (_, index) => ({
+    symbol: "SIM_PATROL_" + index, gateContract: "SIM_PATROL_" + index + "_USDT"
+  }));
+  const active = instruments[21];
+  const now = Date.now();
+  const oldFetch = globalThis.fetch;
+  let failedOnce = false;
+  const states = [];
+  const controller = createGateKlineController({
+    instruments, isHidden: () => false,
+    onState: state => states.push(state)
+  });
+  const expectedFor = tf => expectedLatestCandleTimestamp(tf, now);
+  globalThis.fetch = async input => {
+    const url = new URL(String(input));
+    const contract = url.searchParams.get("contract");
+    const interval = url.searchParams.get("interval");
+    if (contract === instruments[0].gateContract && interval === "1h" && !url.searchParams.has("from") && !failedOnce) {
+      failedOnce = true;
+      return { ok: false, status: 400, json: async () => ({ message: "simulated isolated failure" }) };
+    }
+    if (url.searchParams.has("from")) return response([]);
+    const tf = interval === "1d" ? "D" : interval === "8h" ? "8H" : interval === "4h" ? "4H" : null;
+    if (tf) {
+      const step = tf === "D" ? 86400 : tf === "8H" ? 28800 : 14400;
+      const last = expectedFor(tf);
+      return response([candle(last - 2 * step), candle(last - step), candle(last)]);
+    }
+    // Gate's 1h endpoint serves both 1H and 2H series; 2H aggregation needs complete hourly pairs.
+    const last1H = expectedFor("1H");
+    const last2H = expectedFor("2H");
+    const rows1H = [candle(last1H - 2 * hour), candle(last1H - hour), candle(last1H)];
+    const rows2H = Array.from({ length: 6 }, (_, index) => candle(last2H - 2 * 7200 + index * hour));
+    const limit = Number(url.searchParams.get("limit")) || 0;
+    return response(limit >= 8 ? rows2H : rows1H);
+  };
+  let resolvePatrol;
+  const patrolDone = new Promise(resolve => { resolvePatrol = resolve; });
+  const originalOnState = states.push.bind(states);
+  try {
+    const selecting = controller.select(active.symbol, active.gateContract, "4H");
+    const deadline = Date.now() + 45000;
+    while (Date.now() < deadline) {
+      const completed = states.find(state => state.status === "gap-patrol-completed");
+      if (completed) { resolvePatrol(completed); break; }
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    const result = await wait(patrolDone, 1000);
+    await wait(selecting, 10000);
+    assert.equal(result.total, 110);
+    assert.equal(result.concurrency, 2);
+    assert.equal(result.completed, 109);
+    assert.equal(result.failed, 1);
+    assert.ok(states.some(state => state.status === "gap-patrol-started" && state.total === 110));
+    assert.equal(controller.state.historyQueue.total, 110);
+  } finally {
+    controller.destroy();
+    globalThis.fetch = oldFetch;
+  }
 });
