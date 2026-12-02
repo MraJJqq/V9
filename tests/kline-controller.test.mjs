@@ -247,7 +247,11 @@ test("failed latest-gap repair persists and restores its task after controller r
   const oldFetch = globalThis.fetch;
   globalThis.fetch = async input => {
     const url = new URL(String(input));
-    if (url.searchParams.has("from")) return response([]);
+    if (url.searchParams.has("from")) {
+      const key = contract + "|" + interval;
+      olderRequestCounts.set(key, (olderRequestCounts.get(key) || 0) + 1);
+      return response([]);
+    }
     return response(incomplete);
   };
   const observedStates = [];
@@ -752,10 +756,20 @@ test("full 110-series patrol isolates one failed series and completes the remain
   const oldFetch = globalThis.fetch;
   let failedOnce = false;
   const hourlyRequestCounts = new Map();
+  const olderRequestCounts = new Map();
   const states = [];
-  const controller = createGateKlineController({
+  let pauseFirstRound = true, duplicateSelectPromise = null, controller;
+  controller = createGateKlineController({
     instruments, isHidden: () => false,
-    onState: state => states.push(state)
+    onState: state => {
+      states.push(state);
+      if (state.status === "gap-patrol-started" && pauseFirstRound) {
+        pauseFirstRound = false;
+        controller.suspend();
+      } else if (state.status === "gap-patrol-started" && !duplicateSelectPromise) {
+        duplicateSelectPromise = controller.select(active.symbol, active.gateContract, "4H");
+      }
+    }
   });
   const expectedFor = tf => expectedLatestCandleTimestamp(tf, now);
   globalThis.fetch = async input => {
@@ -784,19 +798,25 @@ test("full 110-series patrol isolates one failed series and completes the remain
   };
   try {
     const selecting = controller.select(active.symbol, active.gateContract, "4H");
-    const deadline = Date.now() + 45000;
-    while (Date.now() < deadline) {
-      const completed = states.find(state => state.status === "gap-patrol-completed");
-      if (completed) break;
+    const deadline = Date.now() + 60000;
+    while (Date.now() < deadline && !states.some(state => state.status === "gap-patrol-completed" && state.interrupted)) {
       await new Promise(resolve => setTimeout(resolve, 25));
     }
-    const result = states.find(state => state.status === "gap-patrol-completed");
+    assert.ok(states.some(state => state.status === "gap-patrol-completed" && state.interrupted), "the first patrol must stop when suspended");
+    controller.resume();
+    while (Date.now() < deadline && !states.some(state => state.status === "gap-patrol-completed" && !state.interrupted)) {
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    const result = states.find(state => state.status === "gap-patrol-completed" && !state.interrupted);
     await wait(selecting, 10000);
+    await wait(duplicateSelectPromise, 10000);
+    assert.ok(result, "the patrol must finish after resume");
     assert.equal(result.total, 110);
     assert.equal(result.concurrency, 2);
     assert.equal(result.completed, 109, JSON.stringify(result));
     assert.equal(result.failed, 1, JSON.stringify(result));
-    assert.ok(states.some(state => state.status === "gap-patrol-started" && state.total === 110));
+    assert.equal(states.filter(state => state.status === "gap-patrol-started").length, 2, "duplicate selection must not start a second concurrent patrol");
+    assert.equal(olderRequestCounts.get(active.gateContract + "|4h"), 2, "the active series must be backfilled only once (one page and one boundary probe)");
     assert.equal(controller.state.historyQueue.total, 110);
   } finally {
     controller.destroy();
