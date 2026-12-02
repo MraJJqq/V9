@@ -2,9 +2,9 @@ import { createLifecycleScope } from "./shared/lifecycle.js";
 import { mountV9DrawingTools } from "./drawing-tools/v9-drawing-tools.js";
 import { createPageLifecycle } from "./shared/page-lifecycle-v9.js";
 import { INSTRUMENTS, GATE_CONTRACTS, createSessionQueue } from "./shared/universe-v9.js";
-import { createV9KlineView } from "../kline/v9-kline-view.js?v=v9-local-kline-20261201-4";
-import { createGateKlineController } from "../kline/gate-kline-controller.js?v=v9-local-kline-20261201-4";
-import { createKlineRotationPause } from "./kline-rotation-pause.js?v=v9-local-kline-20261201-4";
+import { createV9KlineView } from "../kline/v9-kline-view.js?v=v9-local-kline-20261202-1";
+import { createGateKlineController } from "../kline/gate-kline-controller.js?v=v9-local-kline-20261202-1";
+import { createKlineRotationPause } from "./kline-rotation-pause.js?v=v9-local-kline-20261202-1";
 
 const lifecycle=createLifecycleScope();
 try{localStorage.removeItem("vegas-v9-signal-lifecycle-v1")}catch(_){}
@@ -182,7 +182,7 @@ function startForegroundTimers(){if(destroyed||isRuntimeHidden())return;if(!fore
 function stopForegroundTimers(){foregroundInterval?.();foregroundInterval=null;quoteAbort?.abort();quoteAbort=null;}
 function suspendRuntime(){if(destroyed)return;interactionLocks.clear();if(interactionResumeTimer!==null){clearTimeout(interactionResumeTimer);interactionResumeTimer=null;}document.documentElement.classList.add("vegas-page-hidden");stopForegroundTimers();stopSymbolRotation();controller.suspend();}
 function resumeRuntime(){if(destroyed||isRuntimeHidden())return;document.documentElement.classList.remove("vegas-page-hidden");controller.resume();refreshDrawingLayout();startForegroundTimers();startSymbolRotation();refreshCardQuotes();}
-function teardown(){if(destroyed)return;destroyed=true;drawingTools.destroy();if(interactionResumeTimer!==null)clearTimeout(interactionResumeTimer);interactionLocks.clear();pageLifecycle?.destroy();stopForegroundTimers();stopSymbolRotation();controller.destroy();rotationPause.destroy();view.destroy();lifecycle.destroy();}
+function teardown(){if(destroyed)return;destroyed=true;diagnosticsButton?.remove();drawingTools.destroy();if(interactionResumeTimer!==null)clearTimeout(interactionResumeTimer);interactionLocks.clear();pageLifecycle?.destroy();stopForegroundTimers();stopSymbolRotation();controller.destroy();rotationPause.destroy();view.destroy();lifecycle.destroy();}
 pageLifecycle=createPageLifecycle({documentRef:document,windowRef:window,onSuspend:suspendRuntime,onResume:resumeRuntime,onPageHideFinal:teardown});
 document.documentElement.classList.toggle("vegas-page-hidden",isRuntimeHidden());
 lifecycle.listen(window,"beforeunload",teardown,{once:true});
@@ -207,5 +207,30 @@ function initializeCards(){
 }
 if(!initializeCards()&&document.readyState!=="complete")lifecycle.listen(window,"load",initializeCards,{once:true});
 selectSymbol(sessionQueue[logoIndex].symbol,true);sendTimeframeState();startSymbolRotation();refreshCardQuotes();startForegroundTimers();
-window.V9Kline=Object.freeze({select:selectSymbol,setTimeframe:switchTimeframe,refresh:()=>controller.refresh(),get state(){return controller.state;}});
+window.V9Kline=Object.freeze({select:selectSymbol,setTimeframe:switchTimeframe,refresh:()=>controller.refresh(),exportDiagnostics:()=>controller.exportDiagnostics(),get state(){return controller.state;}});
+let diagnosticsButton=null;
+if(new URLSearchParams(location.search).get("v9diagnostics")==="1"){
+ diagnosticsButton=document.createElement("button");
+ diagnosticsButton.type="button";
+ diagnosticsButton.textContent="导出K线诊断";
+ diagnosticsButton.setAttribute("aria-label","导出本地K线缓存诊断");
+ diagnosticsButton.style.cssText="position:fixed;right:12px;top:calc(env(safe-area-inset-top) + 12px);z-index:9999;padding:10px 14px;border:1px solid rgba(255,255,255,.35);border-radius:8px;background:#17212b;color:#fff;font:14px sans-serif;opacity:.94";
+ diagnosticsButton.addEventListener("click",async()=>{
+  if(diagnosticsButton.disabled)return;
+  diagnosticsButton.disabled=true;diagnosticsButton.textContent="正在读取缓存…";
+  try{
+   const report=await controller.exportDiagnostics();
+   const blob=new Blob([JSON.stringify(report,null,2)],{type:"application/json"});
+   const url=URL.createObjectURL(blob),link=document.createElement("a");
+   link.href=url;link.download="V9-Kline-Diagnostics-"+new Date().toISOString().replace(/[:.]/g,"-")+".json";
+   document.body.appendChild(link);link.click();link.remove();
+   setTimeout(()=>URL.revokeObjectURL(url),30000);
+   diagnosticsButton.textContent="诊断已导出";
+  }catch(error){
+   diagnosticsButton.textContent="导出失败";
+   console.error("[VEGAS V9 diagnostics]",error);
+  }finally{diagnosticsButton.disabled=false;}
+ });
+ app.appendChild(diagnosticsButton);
+}
 console.info("[VEGAS V9] mounted",INSTRUMENTS.length,"Gate K-line + 5 timeframes + local cards");
