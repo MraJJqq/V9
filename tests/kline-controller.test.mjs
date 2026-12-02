@@ -98,7 +98,7 @@ test("invalidates a completed-history marker when persisted candle count or boun
   assert.equal(isHistoryCacheConsistent({ ...meta, historyBoundaryReached: false }, rows, "1H"), true);
 });
 
-test("persisted history verification compares every candle OHLC value", () => {
+test("persisted history verification compares every candle OHLCV value", () => {
   const rows = [candle(hour, 100), candle(2 * hour, 110), candle(3 * hour, 120)];
   assert.equal(areCandleSeriesEqual(rows, rows.map(row => ({ ...row })), "1H"), true);
   const corrupted = rows.map(row => ({ ...row }));
