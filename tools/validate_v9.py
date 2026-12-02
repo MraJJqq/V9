@@ -112,8 +112,10 @@ if "instruments:GATE_INSTRUMENTS" not in runtime:
     fail("K-line patrol must receive the authoritative V9 instrument universe")
 if "gap-patrol-started" not in controller or "gap-patrol-completed" not in controller:
     fail("K-line patrol lifecycle status reporting is missing")
-if "&&!forceLatestSweep)continue" not in controller:
+if "failed.has(key)" not in controller or "retryDueAt.get(key)||0)>Date.now()&&!forceLatestSweep" not in controller:
     fail("a fresh page-open patrol must retry pending series regardless of their previous backoff time")
+if "const concurrency=Math.min(2,total)" not in controller:
+    fail("K-line patrol must use bounded concurrency so one long history cannot starve the other series")
 
 # Guard the global layout contract: the timeframe iframe's outer size has one owner.
 if (ROOT / "modules/timeframe-switch/host.css").exists():
