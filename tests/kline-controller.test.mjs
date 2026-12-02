@@ -751,6 +751,7 @@ test("full 110-series patrol isolates one failed series and completes the remain
   const now = Date.now();
   const oldFetch = globalThis.fetch;
   let failedOnce = false;
+  const hourlyRequestCounts = new Map();
   const states = [];
   const controller = createGateKlineController({
     instruments, isHidden: () => false,
@@ -777,26 +778,24 @@ test("full 110-series patrol isolates one failed series and completes the remain
     const last2H = expectedFor("2H");
     const rows1H = [candle(last1H - 2 * hour), candle(last1H - hour), candle(last1H)];
     const rows2H = Array.from({ length: 6 }, (_, index) => candle(last2H - 2 * 7200 + index * hour));
-    const limit = Number(url.searchParams.get("limit")) || 0;
-    return response(limit >= 8 ? rows2H : rows1H);
+    const hourlyRequestCount = (hourlyRequestCounts.get(contract) || 0) + 1;
+    hourlyRequestCounts.set(contract, hourlyRequestCount);
+    return response(hourlyRequestCount === 1 ? rows1H : rows2H);
   };
-  let resolvePatrol;
-  const patrolDone = new Promise(resolve => { resolvePatrol = resolve; });
-  const originalOnState = states.push.bind(states);
   try {
     const selecting = controller.select(active.symbol, active.gateContract, "4H");
     const deadline = Date.now() + 45000;
     while (Date.now() < deadline) {
       const completed = states.find(state => state.status === "gap-patrol-completed");
-      if (completed) { resolvePatrol(completed); break; }
+      if (completed) break;
       await new Promise(resolve => setTimeout(resolve, 25));
     }
-    const result = await wait(patrolDone, 1000);
+    const result = states.find(state => state.status === "gap-patrol-completed");
     await wait(selecting, 10000);
     assert.equal(result.total, 110);
     assert.equal(result.concurrency, 2);
-    assert.equal(result.completed, 109);
-    assert.equal(result.failed, 1);
+    assert.equal(result.completed, 109, JSON.stringify(result));
+    assert.equal(result.failed, 1, JSON.stringify(result));
     assert.ok(states.some(state => state.status === "gap-patrol-started" && state.total === 110));
     assert.equal(controller.state.historyQueue.total, 110);
   } finally {
