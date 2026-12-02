@@ -68,6 +68,7 @@ export function areCandleSeriesEqual(actualRows,expectedRows,tf){
  });
 }
 export function historyRetryDelay(attempt){return Math.min(300000,30000*2**Math.min(Math.max(0,Number(attempt)||0),4));}
+export function isTwoHourSourceCheckVerified(check){return !!check&&check.missingOrExtraPairs===0&&check.ohlcvMismatches===0&&check.volumeVerification==="verified";}
 const keyOf=(contract,tf)=>"gate-usdt:"+contract+":"+tf;
 export function buildPatrolPlan(instruments=[],activeSymbol="",activeTimeframe="4H"){
  const active=instruments.find(item=>item.symbol===activeSymbol);
@@ -762,6 +763,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    }
    for(const row of actualRowsResult)if(!expectedByTime.has(row.t))missingPairs++;
    actual.twoHourSourceCheck={hourlySourceRows:hourly.length,checkedRows:checked,missingOrExtraPairs:missingPairs,ohlcvMismatches:mismatches,volumeVerification:missingPairs===0&&mismatches===0?"verified":"failed"};
+   actual.fullyVerified=actual.fullyVerified&&isTwoHourSourceCheckVerified(actual.twoHourSourceCheck);
   }
   const complete=series.filter(item=>item.fullyVerified).length;
   return {
