@@ -670,14 +670,15 @@ test("reuses a valid full-history EMA cache after controller restart", async () 
     return response(rows.slice(-limit));
   };
   const instruments = [{ symbol: "SIM_EMA_REUSE", gateContract: contract }];
-  const first = createGateKlineController({ instruments, isHidden: () => false });
-  const second = createGateKlineController({ instruments, isHidden: () => false });
+  const observedStates = [];
+  const first = createGateKlineController({ instruments, isHidden: () => false, onState: state => { observedStates.push(state); } });
+  const second = createGateKlineController({ instruments, isHidden: () => false, onState: state => { observedStates.push(state); } });
   const Store = globalThis.IDBObjectStore, originalPut = Store.prototype.put;
   let secondCandlePuts = 0;
   const waitComplete = async controller => {
     const deadline = Date.now() + 12000;
     while (controller.state.historyQueue.completed < 1) {
-      if (Date.now() > deadline) throw new Error("Timed out waiting for full-history EMA preparation");
+      if (Date.now() > deadline) throw new Error("Timed out waiting for full-history EMA preparation: "+JSON.stringify(observedStates.slice(-12)));
       await new Promise(resolve => setTimeout(resolve, 10));
     }
   };
