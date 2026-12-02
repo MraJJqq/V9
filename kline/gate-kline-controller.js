@@ -449,7 +449,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   const independentlyCalculated=calculateEmaRows(rows);
   for(const period of EMA_PERIODS){
    const values=ema[String(period)],expected=independentlyCalculated.get(period);
-   if(!Array.isArray(values)||values.length!==rows.length||!Array.isArray(expected)||expected.length!==rows.length)throw new Error("EMA"+period+" cache length mismatch");
+   if(!Array.isArray(values)||values.length!==rows.length||!expected||expected.length!==rows.length)throw new Error("EMA"+period+" cache length mismatch");
    for(let i=0;i<values.length;i++){
     const target=expected[i],actual=values[i];
     if(!Number.isFinite(target)){if(actual!==null)throw new Error("EMA"+period+" unexpected seed value at "+i)}
