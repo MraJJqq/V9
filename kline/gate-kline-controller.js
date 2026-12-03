@@ -604,7 +604,6 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     onState({symbol,contract:c,timeframe:tf,count:candles.length,historyComplete:complete,status:"latest-updated"});
    }
    if(!enableHistoryBackfill){
-    await updateEmaCache(key,merged);
     onState({symbol,contract:c,timeframe:tf,count:merged.length,historyComplete:complete,status:"latest-gap-check-delegated"});
     return true;
    }
