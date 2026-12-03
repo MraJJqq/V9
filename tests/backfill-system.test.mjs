@@ -63,7 +63,7 @@ test("independent backfill scans all five periods, preserves valid rows, and nev
 
 
 test("engine startup failure is retried after IndexedDB becomes available", async()=>{
- const system=createV9BackfillSystem({instruments:[],isHidden:()=>false});
+ const events=[],system=createV9BackfillSystem({instruments:[],isHidden:()=>false,onState:s=>events.push(s)});
  const originalOpen=indexedDB.open.bind(indexedDB),originalSetTimeout=globalThis.setTimeout;
  let failOnce=true,retry=null;
  indexedDB.open=(...args)=>{if(failOnce){failOnce=false;throw new Error("temporary IndexedDB unavailable")}return originalOpen(...args)};
@@ -76,12 +76,9 @@ test("engine startup failure is retried after IndexedDB becomes available", asyn
   assert.ok(retry,"engine failure must schedule an automatic retry");
   indexedDB.open=originalOpen;
   globalThis.setTimeout=originalSetTimeout;
-  const events=[];
-  const retrySystem=createV9BackfillSystem({instruments:[],isHidden:()=>false,onState:s=>events.push(s)});
-  try{
-   await retrySystem.start();
-   assert.ok(events.some(s=>s.status==="backfill-finished"),"engine must start normally once IndexedDB recovers");
-  }finally{retrySystem.destroy()}
+  retry();
+  for(let i=0;i<50&&!events.some(s=>s.status==="backfill-finished");i++)await new Promise(resolve=>setTimeout(resolve,10));
+  assert.ok(events.some(s=>s.status==="backfill-finished"),"same engine must restart normally once IndexedDB recovers");
  }finally{
   indexedDB.open=originalOpen;
   globalThis.setTimeout=originalSetTimeout;
