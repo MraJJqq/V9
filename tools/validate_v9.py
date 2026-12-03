@@ -155,7 +155,16 @@ latest_write = controller.find('await write(key,freshRows,cached.historyBoundary
 gap_repair = controller.find("const repaired=await repairGaps(c,tf,merged)")
 latest_ema = controller.find("await updateEmaCache(key,repaired)")
 if min(latest_write, latest_ema, gap_repair) < 0 or not (latest_write < gap_repair < latest_ema):
-    fail("EMA cache must be updated only after the latest sequence passes gap repair and coverage verification")
+    fail("legacy foreground EMA updates must remain after latest gap repair and coverage verification")
+delegated_start = controller.find("if(!enableHistoryBackfill){")
+delegated_end = controller.find("return true;", delegated_start)
+if delegated_start < 0 or delegated_end < 0 or "updateEmaCache" in controller[delegated_start:delegated_end]:
+    fail("delegated foreground latest refresh must not write EMA while independent backfill is running")
+backfill_source = (ROOT / "kline/backfill/v9-backfill-system.js").read_text(encoding="utf-8")
+if "updateEmaCache" in backfill_source or "emaRows" in backfill_source[backfill_source.find("async function stageAndMerge"):backfill_source.find("function retryDelay")]:
+    fail("independent backfill must not update EMA rows or EMA metadata")
+if "createV9BackfillSystem" not in runtime or "enableHistoryBackfill:false" not in runtime or "void backfill.start()" not in runtime:
+    fail("runtime must start the independent backfill engine and disable controller-owned history repair")
 if "newestTimestamp:candles.at(-1)?.t" not in controller:
     fail("controller must expose the actual newest cached candle timestamp")
 if "PAGE=2000" not in controller:
@@ -228,7 +237,9 @@ kline_tests = (ROOT / "tests/kline-controller.test.mjs").read_text(encoding="utf
 if '2H historical gap windows include the second 1H candle' not in kline_tests:
     fail("2H historical gap paging boundary test is missing")
 if "items.length===1&&isCurrent&&first.t===currentHour" in controller:
-    fail("2H candles must never be emitted from an incomplete 1H pair")
+    fail("an incomplete active 1H pair must not be emitted as a 2H candle")
+if "an incomplete active hourly pair must not produce a 2H candle" not in kline_tests:
+    fail("strict 2H active-pair rejection test is missing")
 if 'let page=await older(c,tf,rows[0].t);' not in controller or 'older(c,tf,rows[0].t,true)' not in controller:
     fail("historical boundary must be confirmed by probing the complete earlier range")
 if "Number.isFinite(v)" not in controller or "v:first.v+second.v" not in controller:
