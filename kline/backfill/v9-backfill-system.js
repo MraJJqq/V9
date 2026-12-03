@@ -106,7 +106,11 @@ function releaseLease(db,owner){return lockRequest(db,"readwrite",store=>{const 
 function retryDelay(attempt){return Math.min(300000,30000*2**Math.min(4,Math.max(0,attempt||0)))}
 
 export function createV9BackfillSystem({instruments=[],onState=()=>{},isHidden=()=>document.hidden}={}){
- let stopped=false,running=false,paused=false,runPromise=null,abort=null,retryTimer=0,lockTimer=0,leaseLost=false;
+ let stopped=false,running=false,paused=false,runPromise=null,abort=null,retryTimer=0,lockTimer=0,leaseLost=false,engineAttempt=0;
+ function scheduleRetry(delay){
+  if(retryTimer||!canWork())return;
+  retryTimer=setTimeout(()=>{retryTimer=0;if(canWork())void start()},delay);
+ }
  const owner=globalThis.crypto?.randomUUID?.()||("v9-backfill-"+Date.now()+"-"+Math.random().toString(36).slice(2));
  const emit=s=>{try{onState(s)}catch(_){}};
  const canWork=()=>!stopped&&!paused&&!leaseLost&&!isHidden();
@@ -157,8 +161,8 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},isHidden=(
   runPromise=(async()=>{
    let backDB,marketDB,lease=false;try{
     [backDB,marketDB]=await Promise.all([openBackfillDB(),openMarketDB()]);
-    lease=await acquireLease(backDB,owner);if(!lease){emit({status:"backfill-already-running"});retryTimer=setTimeout(()=>{retryTimer=0;void start()},30000);return}
-    leaseLost=false;lockTimer=setInterval(()=>{void renewLease(backDB,owner).then(ok=>{if(!ok){leaseLost=true;abort?.abort("lease-lost");emit({status:"backfill-lease-lost"})}}).catch(error=>{leaseLost=true;abort?.abort("lease-error");emit({status:"backfill-lease-error",error:String(error?.message||error)})})},20000);
+    lease=await acquireLease(backDB,owner);if(!lease){emit({status:"backfill-already-running"});scheduleRetry(30000);return}
+    engineAttempt=0;leaseLost=false;lockTimer=setInterval(()=>{void renewLease(backDB,owner).then(ok=>{if(!ok){leaseLost=true;abort?.abort("lease-lost");emit({status:"backfill-lease-lost"})}}).catch(error=>{leaseLost=true;abort?.abort("lease-error");emit({status:"backfill-lease-error",error:String(error?.message||error)})})},20000);
     const plan=buildPatrolPlan(instruments,"","4H"),existing=await readAll(backDB,TASKS,null);
     const old=new Map(existing.map(t=>[t.id,t]));
     for(const task of plan){const prev=old.get(task.key),waiting=prev?.status==="failed"&&prev.nextRetryAt>Date.now();await writeTask(backDB,{id:task.key,...task,status:waiting?"failed":"pending",attempt:prev?.attempt||0,nextRetryAt:waiting?prev.nextRetryAt:0,updatedAt:Date.now()})}
@@ -174,7 +178,10 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},isHidden=(
     if(canWork())await verifyTwoHourSources(plan,backDB,marketDB,emit,failed);
     emit({status:"backfill-finished",total:plan.length,failed:failed.length,failedKeys:failed,interrupted:!canWork()});
     if(failed.length&&canWork()){const delay=Math.max(1000,Math.min(...failed.map(key=>(old.get(key)?.nextRetryAt||Date.now()+30000)-Date.now())));retryTimer=setTimeout(()=>{retryTimer=0;void start()},delay)}
-   }catch(error){emit({status:"backfill-engine-failed",error:String(error?.stack||error?.message||error)})}
+   }catch(error){
+    emit({status:"backfill-engine-failed",error:String(error?.stack||error?.message||error)});
+    if(canWork()){engineAttempt++;scheduleRetry(retryDelay(engineAttempt))}
+   }
    finally{if(lockTimer){clearInterval(lockTimer);lockTimer=0}if(lease&&backDB)try{await releaseLease(backDB,owner)}catch(_){}backDB?.close();marketDB?.close();running=false;abort=null;runPromise=null}
   })();return runPromise;
  }
