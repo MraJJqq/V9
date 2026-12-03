@@ -1,7 +1,7 @@
 import { aggregate2H, buildPatrolPlan, expectedLatestCandleTimestamp, findCandleGaps, isValidCandle, twoHourRangeWindows } from "./gate-kline-controller.js";
 
-const MARKET_DB="vegas-v9-market-cache", MARKET_VERSION=3, BACKFILL_DB="vegas-v9-backfill", BACKFILL_VERSION=1;
-const ROWS="candleRows", META="seriesMeta", TASKS="tasks", STAGING="staging";
+const MARKET_DB="vegas-v9-market-cache", MARKET_VERSION=3, BACKFILL_DB="vegas-v9-backfill", BACKFILL_VERSION=2;
+const ROWS="candleRows", META="seriesMeta", TASKS="tasks", STAGING="staging", LOCKS="locks";
 const API="https://api.gateio.ws/api/v4/futures/usdt", PAGE=2000, CONCURRENCY=2;
 const TF=Object.freeze(["1H","2H","4H","8H","D"]);
 const STEP=Object.freeze({"1H":3600,"2H":7200,"4H":14400,"8H":28800,"D":86400});
@@ -20,7 +20,7 @@ const normalize=(rows,tf)=>{
 };
 const merge=(...groups)=>{const m=new Map();for(const rows of groups)for(const r of rows||[])m.set(r.t,r);return [...m.values()].sort((a,b)=>a.t-b.t)};
 const openDB=(name,version,upgrade)=>new Promise((resolve,reject)=>{const req=indexedDB.open(name,version);req.onupgradeneeded=()=>upgrade(req.result);req.onsuccess=()=>{req.result.onversionchange=()=>req.result.close();resolve(req.result)};req.onerror=()=>reject(req.error||new Error(name+" open failed"));req.onblocked=()=>reject(new Error(name+" upgrade blocked"))});
-function openBackfillDB(){return openDB(BACKFILL_DB,BACKFILL_VERSION,db=>{if(!db.objectStoreNames.contains(TASKS))db.createObjectStore(TASKS,{keyPath:"id"});if(!db.objectStoreNames.contains(STAGING)){const s=db.createObjectStore(STAGING,{keyPath:"id"});s.createIndex("series","series",{unique:false})}})}
+function openBackfillDB(){return openDB(BACKFILL_DB,BACKFILL_VERSION,db=>{if(!db.objectStoreNames.contains(TASKS))db.createObjectStore(TASKS,{keyPath:"id"});if(!db.objectStoreNames.contains(STAGING)){const s=db.createObjectStore(STAGING,{keyPath:"id"});s.createIndex("series","series",{unique:false})}if(!db.objectStoreNames.contains(LOCKS))db.createObjectStore(LOCKS,{keyPath:"id"})})}
 function openMarketDB(){return openDB(MARKET_DB,MARKET_VERSION,db=>{if(!db.objectStoreNames.contains(ROWS)){const s=db.createObjectStore(ROWS,{keyPath:"id"});s.createIndex("series","series",{unique:false})}if(!db.objectStoreNames.contains(META))db.createObjectStore(META,{keyPath:"id"});if(!db.objectStoreNames.contains("emaRows")){const s=db.createObjectStore("emaRows",{keyPath:"id"});s.createIndex("series","series",{unique:false})}if(!db.objectStoreNames.contains("candles"))db.createObjectStore("candles",{keyPath:"id"})})}
 function readAll(db,store,index,key){return new Promise((resolve,reject)=>{let tx;try{tx=db.transaction([store],"readonly")}catch(e){reject(e);return}const source=index?tx.objectStore(store).index(index):tx.objectStore(store),req=index?source.getAll(key):source.getAll();req.onsuccess=()=>resolve(req.result||[]);req.onerror=()=>reject(req.error||tx.error);tx.onabort=()=>reject(tx.error||new Error("IndexedDB read aborted"))})}
 function readOne(db,store,key){return new Promise((resolve,reject)=>{let tx;try{tx=db.transaction([store],"readonly")}catch(e){reject(e);return}const req=tx.objectStore(store).get(key);req.onsuccess=()=>resolve(req.result||null);req.onerror=()=>reject(req.error||tx.error);tx.onabort=()=>reject(tx.error||new Error("IndexedDB read aborted"))})}
@@ -80,12 +80,16 @@ async function verifyTwoHourSources(plan,backDB,marketDB,emit,failed){
   emit({status:"backfill-two-hour-source-check",contract,verified,oneHourRows:hourly.length,twoHourRows:actual.length,expectedRows:expected.length,missingOrExtra,mismatches});
  }
 }
+function lockRequest(db,mode,work){return new Promise((resolve,reject)=>{let tx;try{tx=db.transaction([LOCKS],mode)}catch(e){reject(e);return}work(tx.objectStore(LOCKS));tx.oncomplete=()=>resolve(true);tx.onerror=tx.onabort=()=>reject(tx.error||new Error("Backfill lease transaction failed"))})}
+function acquireLease(db,owner){return new Promise((resolve,reject)=>{let tx,acquired=false;try{tx=db.transaction([LOCKS],"readwrite")}catch(e){reject(e);return}const store=tx.objectStore(LOCKS),req=store.get("global");req.onsuccess=()=>{const current=req.result;if(current&&current.expiresAt>Date.now()&&current.owner!==owner)return;acquired=true;store.put({id:"global",owner,expiresAt:Date.now()+60000})};req.onerror=()=>{try{tx.abort()}catch(_){}};tx.oncomplete=()=>resolve(acquired);tx.onerror=tx.onabort=()=>reject(tx.error||new Error("Backfill lease acquisition failed"))})}
+function renewLease(db,owner){return new Promise((resolve,reject)=>{let tx,renewed=false;try{tx=db.transaction([LOCKS],"readwrite")}catch(e){reject(e);return}const store=tx.objectStore(LOCKS),req=store.get("global");req.onsuccess=()=>{if(req.result?.owner===owner){store.put({id:"global",owner,expiresAt:Date.now()+60000});renewed=true}};req.onerror=()=>{try{tx.abort()}catch(_){}};tx.oncomplete=()=>resolve(renewed);tx.onerror=tx.onabort=()=>reject(tx.error||new Error("Backfill lease renewal failed"))})}
+function releaseLease(db,owner){return lockRequest(db,"readwrite",store=>{const req=store.get("global");req.onsuccess=()=>{if(req.result?.owner===owner)store.delete("global")}})}
 function retryDelay(attempt){return Math.min(300000,30000*2**Math.min(4,Math.max(0,attempt||0)))}
 
 export function createV9BackfillSystem({instruments=[],onState=()=>{},isHidden=()=>document.hidden}={}){
  let stopped=false,running=false,paused=false,runPromise=null,abort=null,retryTimer=0;
  const emit=s=>{try{onState(s)}catch(_){}};
- const canWork=()=>!stopped&&!paused&&!isHidden();
+ const canWork=()=>!stopped&&!paused&&!leaseLost&&!isHidden();
  async function runTask(task,backDB,marketDB){
   const {symbol,contract,timeframe:tf,key}=task;const staged=await readAll(backDB,STAGING,"series",key);if(staged.length)await stageAndMerge(backDB,marketDB,key,tf,staged.map(({id,series,...row})=>row));let rows=normalize((await readAll(marketDB,ROWS,"series",key)).map(({id,series,...r})=>r),tf),meta=await readOne(marketDB,META,key)||{};
   const latest=await fetchRows(contract,tf,abort.signal,undefined,undefined,rows.length?3:PAGE);
@@ -145,7 +149,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},isHidden=(
     emit({status:"backfill-finished",total:plan.length,failed:failed.length,failedKeys:failed,interrupted:!canWork()});
     if(failed.length&&canWork()){const delay=Math.max(1000,Math.min(...failed.map(key=>(old.get(key)?.nextRetryAt||Date.now()+30000)-Date.now())));retryTimer=setTimeout(()=>{retryTimer=0;void start()},delay)}
    }catch(error){emit({status:"backfill-engine-failed",error:String(error?.message||error)})}
-   finally{backDB?.close();marketDB?.close();running=false;abort=null;runPromise=null}
+   finally{if(lockTimer){clearInterval(lockTimer);lockTimer=0}if(lease&&backDB)try{await releaseLease(backDB,owner)}catch(_){}backDB?.close();marketDB?.close();running=false;abort=null;runPromise=null}
   })();return runPromise;
  }
  function suspend(){paused=true;abort?.abort("page-hidden");if(retryTimer){clearTimeout(retryTimer);retryTimer=0}}
