@@ -666,7 +666,8 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    }
    subscribe();
    // Fetch/render the active series independently before background full-history pagination.
-   await updateLatest(c,tf,token,forceLatest);
+   // Every symbol/timeframe selection must bypass the 60s latest-request throttle.
+   await updateLatest(c,tf,token,true);
    if(!current(token)||!canWork())return false;
    startHistoryQueue(forceLatest);
    return candles.length>0
