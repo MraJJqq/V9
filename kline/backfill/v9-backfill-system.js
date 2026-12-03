@@ -158,8 +158,15 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},isHidden=(
    finally{if(lockTimer){clearInterval(lockTimer);lockTimer=0}if(lease&&backDB)try{await releaseLease(backDB,owner)}catch(_){}backDB?.close();marketDB?.close();running=false;abort=null;runPromise=null}
   })();return runPromise;
  }
+ async function exportDiagnostics(){
+  const db=await openBackfillDB();try{
+   const [tasks,staged,lease]=await Promise.all([readAll(db,TASKS,null),readAll(db,STAGING,null),readOne(db,LOCKS,"global")]);
+   const statusCounts={pending:0,running:0,completed:0,failed:0};for(const task of tasks)statusCounts[task.status]=(statusCounts[task.status]||0)+1;
+   return {generatedAt:new Date().toISOString(),database:BACKFILL_DB,databaseVersion:BACKFILL_VERSION,expectedSeries:instruments.length*TF.length,totalTasks:tasks.length,statusCounts,stagedRows:staged.length,activeLease:!!lease&&lease.expiresAt>Date.now(),leaseExpiresAt:lease?.expiresAt??null,tasks:tasks.map(task=>({symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,status:task.status,attempt:task.attempt||0,nextRetryAt:task.nextRetryAt||0,lastError:task.lastError||null,result:task.result||null}))};
+  }finally{db.close()}
+ }
  function suspend(){paused=true;abort?.abort("page-hidden");if(retryTimer){clearTimeout(retryTimer);retryTimer=0}}
  function resume(){if(stopped||isHidden())return;paused=false;if(running){void runPromise?.finally(()=>{if(canWork())void start()});return}void start()}
  function destroy(){stopped=true;paused=true;abort?.abort("destroyed");if(retryTimer){clearTimeout(retryTimer);retryTimer=0}}
- return Object.freeze({start,suspend,resume,destroy,get state(){return Object.freeze({running,paused,stopped})}});
+ return Object.freeze({start,suspend,resume,destroy,exportDiagnostics,get state(){return Object.freeze({running,paused,stopped})}});
 }
