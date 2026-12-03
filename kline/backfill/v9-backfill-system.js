@@ -39,8 +39,7 @@ function urlFor(contract,tf,from,to,limit){
 async function fetchRows(contract,tf,signal,from,to,limit){
  if(tf!=="2H")return normalize(await request(urlFor(contract,tf,from,to,limit),signal),tf);
  if(from===undefined){const hourly=normalize(await request(urlFor(contract,"1H",undefined,undefined,Math.min(PAGE,Math.max(4,(limit||3)*2+2))),signal),"1H");return aggregate2H(hourly)}
- const rows=[];for(const w of twoHourRangeWindows(from,to)){const hourly=normalize(await request(urlFor(contract,"1H",w.from,w.to),signal),"1H");rows.push(...aggregate2H(hourly))}
- return normalize(merge(rows),"2H");
+ const hourly=normalize(await request(urlFor(contract,"1H",from,to),signal),"1H");return normalize(aggregate2H(hourly),"2H");
 }
 function assertCoverage(rows,tf,from,to){
  const step=STEP[tf],off=offset(tf),present=new Set(rows.map(r=>r.t));
