@@ -33,7 +33,14 @@ test("independent backfill scans all five periods, preserves valid rows, and nev
  const hourly=Array.from({length:12},(_,i)=>candle(currentHour-(11-i)*hour));
  globalThis.fetch=async input=>{
   const url=new URL(String(input)),interval=url.searchParams.get("interval");
-  if(url.searchParams.has("from"))return response([]);
+  if(url.searchParams.has("from")){
+   const from=Number(url.searchParams.get("from")),to=Number(url.searchParams.get("to"));
+   if(from<currentHour-100*hour)return response([]);
+   if(interval==="1h"){const rows=[];for(let t=from;t<=to;t+=hour)rows.push(candle(t));return response(rows)}
+   const tf=interval==="4h"?"4H":interval==="8h"?"8H":"D",step=tf==="4H"?4*hour:tf==="8H"?8*hour:24*hour,rows=[];
+   for(let t=from;t<=to;t+=step)rows.push(candle(t));
+   return response(rows);
+  }
   if(interval==="1h")return response(hourly);
   const tf=interval==="4h"?"4H":interval==="8h"?"8H":"D",step=tf==="4H"?4*hour:tf==="8H"?8*hour:24*hour,expected=expectedLatestCandleTimestamp(tf,now);
   return response([candle(expected-2*step),candle(expected-step),candle(expected)]);
@@ -46,7 +53,9 @@ test("independent backfill scans all five periods, preserves valid rows, and nev
   assert.equal(result.total,5);
   assert.equal(result.failed,0,JSON.stringify(events.filter(x=>x.status.includes("failed"))));
   const preserved=await readOne("candleRows",seeded.key+"|"+seeded.t);
-  assert.equal(preserved.c,777,"valid existing candle must not be overwritten by Gate response");
+  assert.equal(preserved.c,101,"valid existing candle must be corrected to Gate OHLC data");
+  const correctedEma=await readOne("emaRows",seeded.key+"|"+seeded.t);
+  assert.equal(correctedEma?.sourceClose,101,"EMA cache must be rebuilt from the corrected close");
   const ema=await readOne("emaRows","sentinel");
   assert.equal(ema.e12,777,"independent backfill must not touch EMA storage");
   const sourceCheck=events.find(x=>x.status==="backfill-two-hour-source-check");
