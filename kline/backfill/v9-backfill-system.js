@@ -58,7 +58,7 @@ async function fetchRange(contract,tf,from,to,signal){
  const result=merge(rows);assertCoverage(result,tf,from,to);return result;
 }
 async function stageAndMerge(backDB,marketDB,key,tf,rows,metaPatch={}){
- const valid=normalize(rows,tf);if(!valid.length)return 0;
+ const valid=normalize(rows,tf);
  await new Promise((resolve,reject)=>{let tx;try{tx=backDB.transaction([STAGING],"readwrite")}catch(e){reject(e);return}const s=tx.objectStore(STAGING);for(const row of valid)s.put({id:key+"|"+row.t,series:key,...row});tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error||new Error("Backfill staging failed"))});
  let inserted=0;
  await new Promise((resolve,reject)=>{let tx;try{tx=marketDB.transaction([ROWS,META],"readwrite")}catch(e){reject(e);return}const store=tx.objectStore(ROWS),metaStore=tx.objectStore(META),metaReq=metaStore.get(key);let meta=null,ready=false,pending=valid.length,failed=false;
@@ -124,7 +124,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},isHidden=(
     async function worker(){while(canWork()){const i=cursor++;if(i>=plan.length)return;const task=plan[i],prior=old.get(task.key);if(prior?.status==="failed"&&prior.nextRetryAt>Date.now()){failed.push(task.key);continue}
       await writeTask(backDB,{...task,status:"running",updatedAt:Date.now()});
       try{const result=await runTask(task,backDB,marketDB);if(result?.interrupted){await writeTask(backDB,{...task,status:"pending",updatedAt:Date.now()});return}await writeTask(backDB,{...task,status:"completed",attempt:0,nextRetryAt:0,updatedAt:Date.now(),result});emit({status:"backfill-series-completed",...result})}
-      catch(error){const attempt=(prior?.attempt||0)+1,message=String(error?.message||error),nextRetryAt=Date.now()+retryDelay(attempt);failed.push(task.key);await writeTask(backDB,{...task,status:"failed",attempt,nextRetryAt,lastError:message,updatedAt:Date.now()});emit({status:"backfill-series-failed",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,error:message})}
+      catch(error){if(!canWork()){await writeTask(backDB,{...task,status:"pending",updatedAt:Date.now()});return}const attempt=(prior?.attempt||0)+1,message=String(error?.message||error),nextRetryAt=Date.now()+retryDelay(attempt);failed.push(task.key);await writeTask(backDB,{...task,status:"failed",attempt,nextRetryAt,lastError:message,updatedAt:Date.now()});emit({status:"backfill-series-failed",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,error:message})}
     }}
     emit({status:"backfill-started",total:plan.length,concurrency:CONCURRENCY});
     await Promise.all(Array.from({length:CONCURRENCY},worker));
@@ -135,7 +135,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},isHidden=(
   })();return runPromise;
  }
  function suspend(){paused=true;abort?.abort("page-hidden");if(retryTimer){clearTimeout(retryTimer);retryTimer=0}}
- function resume(){if(stopped||isHidden())return;paused=false;void start()}
+ function resume(){if(stopped||isHidden())return;paused=false;if(running){void runPromise?.finally(()=>{if(canWork())void start()});return}void start()}
  function destroy(){stopped=true;paused=true;abort?.abort("destroyed");if(retryTimer){clearTimeout(retryTimer);retryTimer=0}}
  return Object.freeze({start,suspend,resume,destroy,get state(){return Object.freeze({running,paused,stopped})}});
 }
