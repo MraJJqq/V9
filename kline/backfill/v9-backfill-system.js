@@ -120,13 +120,18 @@ async function rebuildEmaAfterCorrection(marketDB,key,rows){
   cursorReq.onerror=()=>{try{tx.abort()}catch(_){}};
   tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error||new Error("Corrected EMA cache transaction failed"));
  });
- const [records,meta]=await Promise.all([readAll(marketDB,EMA,"series",key),readOne(marketDB,META,"ema|"+key)]);
+ const valid=await verifyEmaCache(marketDB,key,rows);
+ if(!valid)throw new Error("Corrected EMA cache verification failed");
+ return true;
+}
+async function verifyEmaCache(marketDB,key,rows){
+ const values=calculateVegasEma(rows),[records,meta]=await Promise.all([readAll(marketDB,EMA,"series",key),readOne(marketDB,META,"ema|"+key)]);
  const byTime=new Map(records.map(row=>[row.t,row]));
- if(!meta||meta.version!==1||meta.candleCount!==rows.length||meta.sourceSignature!==emaSourceSignature(rows)||records.length!==rows.length)throw new Error("Corrected EMA cache metadata verification failed");
+ if(!meta||meta.version!==1||meta.candleCount!==rows.length||meta.oldestTimestamp!==(rows[0]?.t??null)||meta.newestTimestamp!==(rows.at(-1)?.t??null)||meta.newestClose!==(rows.at(-1)?.c??null)||meta.sourceSignature!==emaSourceSignature(rows)||records.length!==rows.length)return false;
  for(let i=0;i<rows.length;i++){
   const record=byTime.get(rows[i].t);
-  if(!record||record.sourceClose!==rows[i].c)throw new Error("Corrected EMA source-close verification failed at "+rows[i].t);
-  for(const period of EMA_PERIODS){const actual=record["e"+period],expected=values.get(period)[i];if(!Number.isFinite(expected)?actual!==null:(!Number.isFinite(actual)||Math.abs(actual-expected)>Math.max(1e-10,Math.abs(expected)*1e-10)))throw new Error("Corrected EMA"+period+" verification failed at "+rows[i].t)}
+  if(!record||record.sourceClose!==rows[i].c)return false;
+  for(const period of EMA_PERIODS){const actual=record["e"+period],expected=values.get(period)[i];if(!Number.isFinite(expected)?actual!==null:(!Number.isFinite(actual)||Math.abs(actual-expected)>Math.max(1e-10,Math.abs(expected)*1e-10)))return false}
  }
  return true;
 }
@@ -148,8 +153,8 @@ async function reconcileClosedHistory(contract,tf,key,backDB,marketDB,signal){
  const persistedClosed=persisted.filter(row=>row.t<=closedThrough);
  if(persistedClosed.length!==expected.length||persistedClosed.some((row,index)=>!sameOHLCV(row,expected[index])))throw new Error("Corrected historical K-line persistence verification failed");
  if(findCandleGaps(persisted,tf).length)throw new Error("Corrected historical K-line continuity verification failed");
- const emaMeta=await readOne(marketDB,META,"ema|"+key);
- const emaNeedsRebuild=corrected>0||!emaMeta||emaMeta.version!==1||emaMeta.candleCount!==persisted.length||emaMeta.oldestTimestamp!==(persisted[0]?.t??null)||emaMeta.newestTimestamp!==(persisted.at(-1)?.t??null)||emaMeta.newestClose!==(persisted.at(-1)?.c??null)||emaMeta.sourceSignature!==emaSourceSignature(persisted);
+ const emaValid=await verifyEmaCache(marketDB,key,persisted);
+ const emaNeedsRebuild=corrected>0||!emaValid;
  const emaRebuilt=emaNeedsRebuild?await rebuildEmaAfterCorrection(marketDB,key,persisted):false;
  return {checked:expected.length,corrected,emaRebuilt};
 }
@@ -174,6 +179,55 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},isHidden=(
  const owner=globalThis.crypto?.randomUUID?.()||("v9-backfill-"+Date.now()+"-"+Math.random().toString(36).slice(2));
  const emit=s=>{try{onState(s)}catch(_){}};
  const canWork=()=>canSchedule()&&!leaseLost;
+ let patrolTimer=0,patrolBusy=false;
+ const checkedClosed=new Map();
+ async function runPostClosePatrol(){
+  if(!canSchedule()||running||patrolBusy)return;
+  patrolBusy=true;
+  const patrolOwner=owner+"-closed-candle-patrol";
+  let backDB=null,marketDB=null,lease=false;
+  const signal=new AbortController();
+  try{
+   backDB=await openBackfillDB();marketDB=await openMarketDB();
+   lease=await acquireLease(backDB,patrolOwner);
+   if(!lease)return;
+   const plan=buildPatrolPlan(instruments,"","4H");
+   for(const task of plan){
+    if(!canSchedule()||signal.signal.aborted)break;
+    const {contract,timeframe:tf,key}=task,target=expectedLatestCandleTimestamp(tf),stamp=key+"|"+target;
+    if(checkedClosed.get(key)===target)continue;
+    try{
+     const local=normalize((await readAll(marketDB,ROWS,"series",key)).map(({id,series,...row})=>row),tf);
+     const cached=local.find(row=>row.t===target);
+     if(!cached){emit({status:"post-close-reconciliation-skipped",symbol:task.symbol,timeframe:tf,target,reason:"latest-closed-candle-not-cached"});continue}
+     const gateRows=await fetchRange(contract,tf,target,target,signal.signal);
+     if(gateRows.length!==1||gateRows[0].t!==target)throw new Error("Gate latest closed candle response mismatch");
+     const changed=!sameOHLCV(cached,gateRows[0]);
+     if(changed)await stageAndMerge(backDB,marketDB,key,tf,gateRows,{},true);
+     const persisted=normalize((await readAll(marketDB,ROWS,"series",key)).map(({id,series,...row})=>row),tf);
+     const actual=persisted.find(row=>row.t===target);
+     if(!sameOHLCV(actual,gateRows[0]))throw new Error("Latest closed K-line persistence verification failed");
+     const emaValid=await verifyEmaCache(marketDB,key,persisted);
+     const emaRebuilt=changed||!emaValid?await rebuildEmaAfterCorrection(marketDB,key,persisted):false;
+     if(!await verifyEmaCache(marketDB,key,persisted))throw new Error("Latest closed EMA verification failed");
+     checkedClosed.set(key,target);
+     emit({status:"post-close-reconciliation",symbol:task.symbol,contract,timeframe:tf,target,corrected:changed?1:0,emaRebuilt,verified:true});
+    }catch(error){
+     emit({status:"post-close-reconciliation-failed",symbol:task.symbol,contract,timeframe:tf,target,error:String(error?.message||error)});
+    }
+   }
+  }catch(error){emit({status:"post-close-patrol-failed",error:String(error?.message||error)})}
+  finally{
+   if(lease&&backDB)try{await releaseLease(backDB,patrolOwner)}catch(_){}
+   backDB?.close();marketDB?.close();patrolBusy=false;
+  }
+ }
+ function startPostClosePatrol(){
+  if(stopped||paused||isHidden()||patrolTimer)return;
+  patrolTimer=setInterval(()=>{void runPostClosePatrol()},60000);
+  void runPostClosePatrol();
+ }
+ function stopPostClosePatrol(){if(patrolTimer){clearInterval(patrolTimer);patrolTimer=0}}
  async function runTask(task,backDB,marketDB){
   const {symbol,contract,timeframe:tf,key}=task;const staged=await readAll(backDB,STAGING,"series",key);if(staged.length)await stageAndMerge(backDB,marketDB,key,tf,staged.map(({id,series,...row})=>row));let rows=normalize((await readAll(marketDB,ROWS,"series",key)).map(({id,series,...r})=>r),tf),meta=await readOne(marketDB,META,key)||{};
   await stageAndMerge(backDB,marketDB,key,tf,[],{historyComplete:false,latestGapStatus:"pending",requestStatus:"backfill-running"});
@@ -219,6 +273,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},isHidden=(
  }
  async function start(){
   if(!canSchedule()||running)return runPromise;
+  startPostClosePatrol();
   paused=false;leaseLost=false;running=true;abort=new AbortController();
   runPromise=(async()=>{
    let backDB,marketDB,lease=false;try{
@@ -265,8 +320,8 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},isHidden=(
    return {generatedAt:new Date().toISOString(),database:BACKFILL_DB,databaseVersion:BACKFILL_VERSION,expectedSeries:instruments.length*TF.length,totalTasks:tasks.length,statusCounts,stagedRows:staged.length,activeLease:!!lease&&lease.expiresAt>Date.now(),leaseExpiresAt:lease?.expiresAt??null,tasks:tasks.map(task=>({symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,status:task.status,attempt:task.attempt||0,nextRetryAt:task.nextRetryAt||0,lastError:task.lastError||null,result:task.result||null}))};
   }finally{db.close()}
  }
- function suspend(){paused=true;abort?.abort("page-hidden");clearRetry()}
- function resume(){if(stopped||isHidden())return;paused=false;if(running){void runPromise?.finally(()=>{if(canSchedule())void start()});return}void start()}
- function destroy(){stopped=true;paused=true;abort?.abort("destroyed");clearRetry()}
+ function suspend(){paused=true;stopPostClosePatrol();abort?.abort("page-hidden");clearRetry()}
+ function resume(){if(stopped||isHidden())return;paused=false;startPostClosePatrol();if(running){void runPromise?.finally(()=>{if(canSchedule())void start()});return}void start()}
+ function destroy(){stopped=true;paused=true;stopPostClosePatrol();abort?.abort("destroyed");clearRetry()}
  return Object.freeze({start,suspend,resume,destroy,exportDiagnostics,get state(){return Object.freeze({running,paused,stopped})}});
 }
