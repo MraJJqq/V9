@@ -103,10 +103,10 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},isHidden=(
   if(last===undefined)throw new Error("Gate returned no candles for "+contract+" "+tf);
   if(last<expected){const tail=await fetchRange(contract,tf,last+step,expected,abort.signal);await stageAndMerge(backDB,marketDB,key,tf,tail);rows=mergePreserve(rows,tail,tf)}
   if(findCandleGaps(rows,tf).length||rows.at(-1).t<expected)throw new Error("Latest/internal gap verification failed");
-  let boundary=meta.historyBoundaryReached===true;
+  let boundary=meta.historyBoundaryReached===true,boundaryStatus=meta.historyBoundaryStatus||"not-yet-confirmed";
   while(!boundary&&canWork()){
    const oldest=rows[0].t;
-   if(oldest<=offset(tf)){boundary=true;break}
+   if(oldest<=offset(tf)){boundary=true;boundaryStatus="epoch-floor-reached";break}
    let older;
    if(tf==="2H"){
     const from=0,to=oldest-1;older=await fetchRows(contract,tf,abort.signal,from,to);
@@ -116,7 +116,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},isHidden=(
    if(!older.length){
     const probe=await fetchRows(contract,tf,abort.signal,0,oldest-1);
     if(probe.length){if(probe[0].t>=oldest)throw new Error("Historical pagination did not move backward");await stageAndMerge(backDB,marketDB,key,tf,probe);rows=mergePreserve(rows,probe,tf);continue}
-    boundary=true;break;
+    boundary=true;boundaryStatus="gate-api-empty-page-confirmed";break;
    }
    if(older[0].t>=oldest)throw new Error("Historical pagination did not move backward");
    await stageAndMerge(backDB,marketDB,key,tf,older);rows=mergePreserve(rows,older,tf);
@@ -127,7 +127,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},isHidden=(
   if(findCandleGaps(rows,tf).length||rows.at(-1).t<expected)throw new Error("Final continuity/latest verification failed");
   const persisted=normalize((await readAll(marketDB,ROWS,"series",key)).map(({id,series,...row})=>row),tf),persistedTimes=new Set(persisted.map(row=>row.t));
   if(rows.some(row=>!persistedTimes.has(row.t))||findCandleGaps(persisted,tf).length||persisted.at(-1).t<expected)throw new Error("Persisted K-line merge verification failed");
-  const patch={historyBoundaryReached:boundary,historyBoundaryStatus:boundary?"gate-api-empty-page-confirmed":(meta.historyBoundaryStatus||"not-yet-confirmed"),historyComplete:boundary,latestGapStatus:"clear",requestStatus:"backfill-verified",lastError:null};
+  const patch={historyBoundaryReached:boundary,historyBoundaryStatus:boundary?boundaryStatus:(meta.historyBoundaryStatus||"not-yet-confirmed"),historyComplete:boundary,latestGapStatus:"clear",requestStatus:"backfill-verified",lastError:null};
   await stageAndMerge(backDB,marketDB,key,tf,[],patch);
   return {symbol,contract,timeframe:tf,count:rows.length,boundaryReached:boundary};
  }
