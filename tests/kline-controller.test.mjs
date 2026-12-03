@@ -897,3 +897,33 @@ test("runtime mode delegates historical gaps without starting the controller pat
     globalThis.fetch = oldFetch;
   }
 });
+
+
+test("daily REST refresh persists the matching EMA cache when history backfill is delegated", async () => {
+  const contract = "SIM_DAILY_EMA_PERSIST_USDT", key = "gate-usdt:" + contract + ":D";
+  const last = expectedLatestCandleTimestamp("D");
+  const rows = [candle(last - 2 * 86400), candle(last - 86400), candle(last)];
+  const oldFetch = globalThis.fetch;
+  globalThis.fetch = async input => {
+    const url = new URL(String(input));
+    assert.equal(url.searchParams.get("interval"), "1d");
+    return response(rows);
+  };
+  const controller = createGateKlineController({
+    instruments: [], isHidden: () => false, enableHistoryBackfill: false
+  });
+  try {
+    await controller.select("SIM_DAILY_EMA_PERSIST", contract, "D");
+    const meta = await readStore("seriesMeta", "ema|" + key);
+    assert.ok(meta, "daily EMA metadata must be persisted after REST refresh");
+    assert.equal(meta.candleCount, rows.length);
+    assert.equal(meta.newestTimestamp, last);
+    assert.equal(meta.newestClose, rows.at(-1).c);
+    const newestEma = await readStore("emaRows", key + "|" + last);
+    assert.ok(newestEma, "the newest daily candle must have a persisted EMA row");
+    assert.equal(newestEma.sourceClose, rows.at(-1).c);
+  } finally {
+    controller.destroy();
+    globalThis.fetch = oldFetch;
+  }
+});
