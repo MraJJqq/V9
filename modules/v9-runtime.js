@@ -209,7 +209,7 @@ function initializeCards(){
 }
 if(!initializeCards()&&document.readyState!=="complete")lifecycle.listen(window,"load",initializeCards,{once:true});
 selectSymbol(sessionQueue[logoIndex].symbol,true);void backfill.start();sendTimeframeState();startSymbolRotation();refreshCardQuotes();startForegroundTimers();
-window.V9Kline=Object.freeze({select:selectSymbol,setTimeframe:switchTimeframe,refresh:()=>controller.refresh(),exportDiagnostics:()=>controller.exportDiagnostics(),get state(){return controller.state;}});
+window.V9Kline=Object.freeze({select:selectSymbol,setTimeframe:switchTimeframe,refresh:()=>controller.refresh(),exportDiagnostics:async()=>({market:await controller.exportDiagnostics(),backfill:await backfill.exportDiagnostics()}),get state(){return controller.state;}});
 let diagnosticsButton=null;
 if(new URLSearchParams(location.search).get("v9diagnostics")==="1"){
  diagnosticsButton=document.createElement("button");
@@ -221,7 +221,7 @@ if(new URLSearchParams(location.search).get("v9diagnostics")==="1"){
   if(diagnosticsButton.disabled)return;
   diagnosticsButton.disabled=true;diagnosticsButton.textContent="正在读取缓存…";
   try{
-   const report=await controller.exportDiagnostics();
+   const report={market:await controller.exportDiagnostics(),backfill:await backfill.exportDiagnostics()};
    const blob=new Blob([JSON.stringify(report,null,2)],{type:"application/json"});
    const url=URL.createObjectURL(blob),link=document.createElement("a");
    link.href=url;link.download="V9-Kline-Diagnostics-"+new Date().toISOString().replace(/[:.]/g,"-")+".json";
