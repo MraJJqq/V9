@@ -120,7 +120,10 @@ export function aggregate2H(rows,now=Date.now()){
 export function aggregate2HLive(rows,now=Date.now()){
  const currentHour=Math.floor(now/3600000)*3600,start=Math.floor(currentHour/7200)*7200;
  const items=merge(rows).filter(row=>row.t>=start&&row.t<=currentHour&&row.t<start+7200);
- if(!items.length)return [];
+ // A provisional 2H candle must begin with the even-hour 1H candle.
+ // Never relabel an odd-hour candle as the 2H opening candle.
+ if(!items.length||items[0].t!==start)return [];
+ if(items.length>1&&items[1].t!==start+3600)return [];
  const wsReceivedAt=Math.max(...items.map(row=>Number(row._wsReceivedAt)||0));return [{t:start,o:items[0].o,h:Math.max(...items.map(row=>row.h)),l:Math.min(...items.map(row=>row.l)),c:items[items.length-1].c,v:items.reduce((sum,row)=>sum+row.v,0),...(wsReceivedAt?{_wsReceivedAt:wsReceivedAt}:{})}];
 }
 function openDB(){return new Promise((resolve,reject)=>{if(!("indexedDB"in window))return reject(new Error("IndexedDB unavailable; durable K-line cache cannot start"));const q=indexedDB.open(DB_NAME,DB_VERSION);q.onupgradeneeded=()=>{const db=q.result;if(!db.objectStoreNames.contains(STORE)){const rows=db.createObjectStore(STORE,{keyPath:"id"});rows.createIndex("series","series",{unique:false})}if(!db.objectStoreNames.contains(META_STORE))db.createObjectStore(META_STORE,{keyPath:"id"});if(!db.objectStoreNames.contains(EMA_STORE)){const ema=db.createObjectStore(EMA_STORE,{keyPath:"id"});ema.createIndex("series","series",{unique:false})}if(!db.objectStoreNames.contains(LEGACY_STORE))db.createObjectStore(LEGACY_STORE,{keyPath:"id"})};q.onsuccess=()=>{q.result.onversionchange=()=>q.result.close();resolve(q.result)};q.onerror=()=>reject(q.error||new Error("IndexedDB open failed"));q.onblocked=()=>reject(new Error("IndexedDB upgrade blocked"))})}
