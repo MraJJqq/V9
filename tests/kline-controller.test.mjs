@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import "fake-indexeddb/auto";
 
-const { aggregate2H, aggregate2HLive, buildPatrolPlan, createGateKlineController, expectedLatestCandleTimestamp, findCandleGaps, findMissingRangeTimestamps, isValidCandle, GATE_REQUEST_TIMEOUT_MS, hasLatestCoverage, historyRetryDelay, twoHourRangeWindows, mergePendingWriteRows, isHistoryCacheConsistent, areCandleSeriesEqual, isHistorySnapshotVerified, isTwoHourSourceCheckVerified } = await import("../kline/gate-kline-controller.js");
+const { aggregate2H, aggregate2HLive, buildPatrolPlan, createGateKlineController, expectedLatestCandleTimestamp, findCandleGaps, findMissingRangeTimestamps, isValidCandle, GATE_REQUEST_TIMEOUT_MS, hasLatestCoverage, historyRetryDelay, twoHourRangeWindows, mergePendingWriteRows, mergeCandleRows, isHistoryCacheConsistent, areCandleSeriesEqual, isHistorySnapshotVerified, isTwoHourSourceCheckVerified } = await import("../kline/gate-kline-controller.js");
 const hour = 3600;
 const candle = (t, close = 100) => ({ t, o: close, h: close + 2, l: close - 2, c: close + 1, v: 1 });
 const utc = value => Math.floor(Date.parse(value) / 1000);
@@ -84,6 +84,46 @@ test("daily candles align to Beijing midnight rather than UTC midnight", () => {
   assert.equal(findCandleGaps([candle(utc("2026-11-20T00:00:00Z")), candle(utc("2026-11-21T00:00:00Z"))], "D").length, 1);
   assert.equal(expectedLatestCandleTimestamp("D", Date.parse("2026-11-21T16:05:00Z")), utc("2026-11-20T16:00:00Z"));
 });
+test("same-timestamp merge keeps the newer WebSocket candle over a later stale REST response", () => {
+  const rest = candle(100, 100);
+  const websocket = { ...candle(100, 150), _wsReceivedAt: 2000 };
+  assert.equal(mergeCandleRows([websocket], [rest])[0].c, websocket.c);
+  assert.equal(mergeCandleRows([rest], [{ ...candle(100, 160), _wsReceivedAt: 3000 }])[0].c, 161);
+});
+
+test("a stale REST response cannot overwrite a WebSocket candle already persisted", async () => {
+  const contract = "SIM_REST_WS_RACE_USDT", key = "gate-usdt:" + contract + ":1H";
+  const current = Math.floor(Date.now() / 3600000) * 3600;
+  const restRows = [candle(current - 2 * hour), candle(current - hour), candle(current, 100)];
+  const oldFetch = globalThis.fetch;
+  let releaseRest;
+  let markRequested;
+  const requested = new Promise(resolve => { markRequested = resolve; });
+  const delayedRest = new Promise(resolve => { releaseRest = resolve; });
+  globalThis.fetch = async () => { markRequested(); return delayedRest; };
+  const controller = createGateKlineController({ instruments: [], isHidden: () => false, enableHistoryBackfill: false });
+  try {
+    const selecting = controller.select("SIM_REST_WS_RACE", contract, "1H");
+    await wait(requested);
+    const socket = TestWebSocket.instances.at(-1);
+    assert.ok(socket, "WebSocket must be active while REST is pending");
+    socket.open();
+    socket.message({ channel: "futures.candlesticks", event: "update", result: [{
+      n: "1h_" + contract, t: current, o: 150, h: 153, l: 148, c: 152, v: 5
+    }] });
+    await new Promise(resolve => setTimeout(resolve, 900));
+    const liveRow = await readStore("candleRows", key + "|" + current);
+    assert.equal(liveRow?.c, 152, "the newer WebSocket row must reach IndexedDB before REST resolves");
+    releaseRest(response(restRows));
+    await wait(selecting);
+    const finalRow = await readStore("candleRows", key + "|" + current);
+    assert.equal(finalRow?.c, 152, "the later stale REST response must not replace the WebSocket row");
+  } finally {
+    controller.destroy();
+    globalThis.fetch = oldFetch;
+  }
+});
+
 test("debounced websocket writes merge distinct candle timestamps", () => {
   const a = candle(100), b = candle(200);
   const merged = mergePendingWriteRows({ rows: [a], done: true, status: "ok" }, { rows: [b], done: true, status: "ok" });
