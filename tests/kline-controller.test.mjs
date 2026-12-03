@@ -725,6 +725,27 @@ test("controller loads and updates candles directly from Gate without a cloud sn
 });
 
 
+test("selecting the same timeframe again forces a fresh Gate latest request inside the 60s throttle window", async () => {
+  const contract = "SIM_FORCE_SELECT_REFRESH_USDT";
+  const current = Math.floor(Date.now() / 3600000) * 3600;
+  const rows = [candle(current - 2 * hour), candle(current - hour), candle(current)];
+  const oldFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async () => { calls++; return response(rows); };
+  const controller = createGateKlineController({
+    instruments: [], isHidden: () => false, enableHistoryBackfill: false
+  });
+  try {
+    await controller.select("SIM_FORCE_SELECT_REFRESH", contract, "1H");
+    assert.equal(calls, 1);
+    await controller.select("SIM_FORCE_SELECT_REFRESH", contract, "1H");
+    assert.equal(calls, 2, "a repeated selection must bypass the 60-second latest-request throttle");
+  } finally {
+    controller.destroy();
+    globalThis.fetch = oldFetch;
+  }
+});
+
 test("does not rewrite unchanged candle rows during a latest refresh", async () => {
   const contract = "SIM_INCREMENTAL_WRITE_USDT";
   const current = Math.floor(Date.now() / 3600000) * 3600;
