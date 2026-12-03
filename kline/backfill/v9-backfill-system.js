@@ -66,7 +66,7 @@ async function stageAndMerge(backDB,marketDB,key,tf,rows,metaPatch={}){
  await new Promise((resolve,reject)=>{let tx;try{tx=backDB.transaction([STAGING],"readwrite")}catch(e){reject(e);return}const s=tx.objectStore(STAGING);for(const row of valid)s.delete(key+"|"+row.t);tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error||new Error("Staging cleanup failed"))});
  return inserted;
 }
-async function verifyTwoHourSources(plan,backDB,marketDB,emit){
+async function verifyTwoHourSources(plan,backDB,marketDB,emit,failed){
  const contracts=[...new Set(plan.map(task=>task.contract))];
  for(const contract of contracts){
   const oneKey=keyOf(contract,"1H"),twoKey=keyOf(contract,"2H");
@@ -75,8 +75,8 @@ async function verifyTwoHourSources(plan,backDB,marketDB,emit){
   const byTime=new Map(actual.map(row=>[row.t,row]));let missingOrExtra=0,mismatches=0;
   for(const row of expected){const found=byTime.get(row.t);if(!found){missingOrExtra++;continue}if(found.o!==row.o||found.h!==row.h||found.l!==row.l||found.c!==row.c||found.v!==row.v)mismatches++}
   const expectedTimes=new Set(expected.map(row=>row.t));for(const row of actual)if(!expectedTimes.has(row.t))missingOrExtra++;
-  const verified=missingOrExtra===0&&mismatches===0,task=await readOne(backDB,TASKS,twoKey);
-  if(!verified&&task){const attempt=(task.attempt||0)+1,message="2H/1H source mismatch: missingOrExtra="+missingOrExtra+", OHLCV="+mismatches;await writeTask(backDB,{...task,status:"failed",attempt,nextRetryAt:Date.now()+retryDelay(attempt),lastError:message,updatedAt:Date.now()});await stageAndMerge(backDB,marketDB,twoKey,"2H",[],{historyComplete:false,latestGapStatus:"pending",requestStatus:"two-hour-source-verification-failed",lastError:message})}
+  const verified=hourly.length>0&&actual.length>0&&missingOrExtra===0&&mismatches===0,task=await readOne(backDB,TASKS,twoKey);
+  if(!verified&&task){const attempt=(task.attempt||0)+1,message="2H/1H source mismatch: missingOrExtra="+missingOrExtra+", OHLCV="+mismatches;await writeTask(backDB,{...task,status:"failed",attempt,nextRetryAt:Date.now()+retryDelay(attempt),lastError:message,updatedAt:Date.now()});failed.push(twoKey);await stageAndMerge(backDB,marketDB,twoKey,"2H",[],{historyComplete:false,latestGapStatus:"pending",requestStatus:"two-hour-source-verification-failed",lastError:message})}
   emit({status:"backfill-two-hour-source-check",contract,verified,oneHourRows:hourly.length,twoHourRows:actual.length,expectedRows:expected.length,missingOrExtra,mismatches});
  }
 }
@@ -141,7 +141,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},isHidden=(
     }}
     emit({status:"backfill-started",total:plan.length,concurrency:CONCURRENCY});
     await Promise.all(Array.from({length:CONCURRENCY},worker));
-    if(canWork())await verifyTwoHourSources(plan,backDB,marketDB,emit);
+    if(canWork())await verifyTwoHourSources(plan,backDB,marketDB,emit,failed);
     emit({status:"backfill-finished",total:plan.length,failed:failed.length,failedKeys:failed,interrupted:!canWork()});
     if(failed.length&&canWork()){const delay=Math.max(1000,Math.min(...failed.map(key=>(old.get(key)?.nextRetryAt||Date.now()+30000)-Date.now())));retryTimer=setTimeout(()=>{retryTimer=0;void start()},delay)}
    }catch(error){emit({status:"backfill-engine-failed",error:String(error?.message||error)})}
