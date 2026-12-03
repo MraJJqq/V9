@@ -158,8 +158,9 @@ if min(latest_write, latest_ema, gap_repair) < 0 or not (latest_write < gap_repa
     fail("legacy foreground EMA updates must remain after latest gap repair and coverage verification")
 delegated_start = controller.find("if(!enableHistoryBackfill){")
 delegated_end = controller.find("return true;", delegated_start)
-if delegated_start < 0 or delegated_end < 0 or "updateEmaCache" in controller[delegated_start:delegated_end]:
-    fail("delegated foreground latest refresh must not write EMA while independent backfill is running")
+delegated_block = controller[delegated_start:delegated_end] if delegated_start >= 0 and delegated_end >= 0 else ""
+if "if(tf===\"D\")await updateEmaCache(key,merged);" not in delegated_block or delegated_block.count("updateEmaCache") != 1:
+    fail("delegated foreground refresh may persist EMA only for daily REST candles; independent backfill remains isolated")
 backfill_source = (ROOT / "kline/backfill/v9-backfill-system.js").read_text(encoding="utf-8")
 if "updateEmaCache" in backfill_source or "emaRows" in backfill_source[backfill_source.find("async function stageAndMerge"):backfill_source.find("function retryDelay")]:
     fail("independent backfill must not update EMA rows or EMA metadata")
