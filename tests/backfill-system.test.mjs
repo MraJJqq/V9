@@ -146,3 +146,56 @@ test("partial database startup failure releases the already-open backfill databa
   db.close();
  }finally{indexedDB.open=originalOpen;system.destroy()}
 });
+
+
+test("lease renewal failure aborts the current scan and automatically reacquires the lease", async()=>{
+ const events=[],system=createV9BackfillSystem({instruments:[{symbol:"SIM",gateContract:"SIM_USDT"}],isHidden:()=>false,onState:s=>events.push(s)});
+ const originalFetch=globalThis.fetch,originalSetInterval=globalThis.setInterval,originalClearInterval=globalThis.clearInterval,originalSetTimeout=globalThis.setTimeout;
+ const probe=await openMarketDB(),dbPrototype=Object.getPrototypeOf(probe);probe.close();
+ const originalTransaction=dbPrototype.transaction;
+ let breakLease=false,blockRequests=true,fetchCalls=0,leaseTick=null,retry=null;
+ dbPrototype.transaction=function(stores,mode,...rest){
+  const names=Array.isArray(stores)?stores:[stores];
+  if(breakLease&&mode==="readwrite"&&names.length===1&&names[0]==="locks")throw new Error("temporary lease database failure");
+  return originalTransaction.call(this,stores,mode,...rest);
+ };
+ globalThis.setInterval=(fn,delay,...args)=>{
+  if(delay===20000){leaseTick=()=>fn(...args);return 998877}
+  return originalSetInterval(fn,delay,...args);
+ };
+ globalThis.clearInterval=id=>{if(id!==998877)originalClearInterval(id)};
+ globalThis.setTimeout=(fn,delay,...args)=>{
+  if(delay===30000){retry={fn,args,delay};return {unref(){}}}
+  return originalSetTimeout(fn,delay,...args);
+ };
+ globalThis.fetch=(input,options={})=>{
+  fetchCalls++;
+  if(blockRequests)return new Promise((resolve,reject)=>{
+   const signal=options.signal,abort=()=>reject(new Error("request aborted by lost lease"));
+   if(signal?.aborted)abort();else signal?.addEventListener("abort",abort,{once:true});
+  });
+  const url=new URL(String(input)),interval=url.searchParams.get("interval");
+  if(url.searchParams.has("from"))return Promise.resolve(response([]));
+  const now=Date.now(),currentHour=Math.floor(now/3600000)*hour;
+  if(interval==="1h")return Promise.resolve(response(Array.from({length:12},(_,i)=>candle(currentHour-(11-i)*hour))));
+  const tf=interval==="4h"?"4H":interval==="8h"?"8H":"D",step=tf==="4H"?4*hour:tf==="8H"?8*hour:24*hour,expected=expectedLatestCandleTimestamp(tf,now);
+  return Promise.resolve(response([candle(expected-2*step),candle(expected-step),candle(expected)]));
+ };
+ try{
+  const firstRun=system.start();
+  for(let i=0;i<100&&(!leaseTick||fetchCalls<1);i++)await new Promise(resolve=>originalSetTimeout(resolve,5));
+  assert.ok(leaseTick,"lease renewal timer must be active during the scan");
+  breakLease=true;leaseTick();
+  await firstRun;
+  assert.ok(events.some(s=>s.status==="backfill-lease-error"),"lease renewal failure must be detected");
+  assert.ok(retry,"lease loss must schedule automatic recovery");
+  breakLease=false;blockRequests=false;
+  retry.fn(...retry.args);
+  for(let i=0;i<400&&(!events.some(s=>s.status==="backfill-finished"&&s.interrupted===false)||system.state.running);i++)await new Promise(resolve=>originalSetTimeout(resolve,10));
+  assert.ok(events.some(s=>s.status==="backfill-finished"&&s.interrupted===false),"the same system must reacquire the lease and finish a later scan");
+ }finally{
+  dbPrototype.transaction=originalTransaction;
+  globalThis.fetch=originalFetch;globalThis.setInterval=originalSetInterval;globalThis.clearInterval=originalClearInterval;globalThis.setTimeout=originalSetTimeout;
+  system.destroy();
+ }
+});
