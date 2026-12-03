@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import "fake-indexeddb/auto";
 
-const { aggregate2H, buildPatrolPlan, createGateKlineController, expectedLatestCandleTimestamp, findCandleGaps, findMissingRangeTimestamps, isValidCandle, GATE_REQUEST_TIMEOUT_MS, hasLatestCoverage, historyRetryDelay, twoHourRangeWindows, mergePendingWriteRows, isHistoryCacheConsistent, areCandleSeriesEqual, isHistorySnapshotVerified, isTwoHourSourceCheckVerified } = await import("../kline/gate-kline-controller.js");
+const { aggregate2H, aggregate2HLive, buildPatrolPlan, createGateKlineController, expectedLatestCandleTimestamp, findCandleGaps, findMissingRangeTimestamps, isValidCandle, GATE_REQUEST_TIMEOUT_MS, hasLatestCoverage, historyRetryDelay, twoHourRangeWindows, mergePendingWriteRows, isHistoryCacheConsistent, areCandleSeriesEqual, isHistorySnapshotVerified, isTwoHourSourceCheckVerified } = await import("../kline/gate-kline-controller.js");
 const hour = 3600;
 const candle = (t, close = 100) => ({ t, o: close, h: close + 2, l: close - 2, c: close + 1, v: 1 });
 const utc = value => Math.floor(Date.parse(value) / 1000);
@@ -169,6 +169,23 @@ test("2H aggregation rejects a missing first or second historical 1H candle", ()
   const secondMissing = aggregate2H([candle(utc("2026-11-21T14:00:00Z"))], now);
   assert.equal(firstMissing.some(row => row.t === utc("2026-11-21T14:00:00Z")), false);
   assert.equal(secondMissing.some(row => row.t === utc("2026-11-21T14:00:00Z")), false);
+});
+
+test("2H live aggregation emits a provisional candle from one or two current 1H candles", () => {
+  const start = utc("2026-11-21T22:00:00Z");
+  const oneHour = aggregate2HLive([candle(start, 100)], Date.parse("2026-11-21T22:30:00Z"));
+  assert.deepEqual(oneHour, [{ t: start, o: 100, h: 102, l: 98, c: 101, v: 1 }]);
+  const pair = aggregate2HLive([candle(start, 100), candle(start + hour, 110)], Date.parse("2026-11-21T23:30:00Z"));
+  assert.deepEqual(pair, [{ t: start, o: 100, h: 112, l: 98, c: 111, v: 2 }]);
+});
+
+test("2H live aggregation switches buckets at the UTC two-hour boundary", () => {
+  const rows = [candle(utc("2026-11-21T22:00:00Z"), 100), candle(utc("2026-11-21T23:00:00Z"), 110), candle(utc("2026-11-22T00:00:00Z"), 120)];
+  const live = aggregate2HLive(rows, Date.parse("2026-11-22T00:15:00Z"));
+  assert.deepEqual(live, [{ t: utc("2026-11-22T00:00:00Z"), o: 120, h: 122, l: 118, c: 121, v: 1 }]);
+  const closed = aggregate2H(rows, Date.parse("2026-11-22T00:15:00Z"));
+  assert.equal(closed.some(row => row.t === utc("2026-11-21T22:00:00Z")), true);
+  assert.equal(closed.some(row => row.t === utc("2026-11-22T00:00:00Z")), false);
 });
 
 test("2H aggregation emits only complete closed 1H pairs across UTC boundary", () => {
