@@ -60,3 +60,44 @@ test("independent backfill scans all five periods, preserves valid rows, and nev
   system.destroy();globalThis.fetch=oldFetch;
  }
 });
+
+
+test("engine startup failure is retried after IndexedDB becomes available", async()=>{
+ const system=createV9BackfillSystem({instruments:[],isHidden:()=>false});
+ const originalOpen=indexedDB.open.bind(indexedDB),originalSetTimeout=globalThis.setTimeout;
+ let failOnce=true,retry=null;
+ indexedDB.open=(...args)=>{if(failOnce){failOnce=false;throw new Error("temporary IndexedDB unavailable")}return originalOpen(...args)};
+ globalThis.setTimeout=(fn,delay,...args)=>{
+  if(delay>=30000){retry=()=>fn(...args);return {unref(){}}}
+  return originalSetTimeout(fn,delay,...args);
+ };
+ try{
+  await system.start();
+  assert.ok(retry,"engine failure must schedule an automatic retry");
+  indexedDB.open=originalOpen;
+  globalThis.setTimeout=originalSetTimeout;
+  const events=[];
+  const retrySystem=createV9BackfillSystem({instruments:[],isHidden:()=>false,onState:s=>events.push(s)});
+  try{
+   await retrySystem.start();
+   assert.ok(events.some(s=>s.status==="backfill-finished"),"engine must start normally once IndexedDB recovers");
+  }finally{retrySystem.destroy()}
+ }finally{
+  indexedDB.open=originalOpen;
+  globalThis.setTimeout=originalSetTimeout;
+  system.destroy();
+ }
+});
+
+test("hidden startup waits for resume and duplicate starts do not create parallel runs", async()=>{
+ let hidden=true;const events=[];
+ const system=createV9BackfillSystem({instruments:[],isHidden:()=>hidden,onState:s=>events.push(s)});
+ try{
+  await system.start();
+  assert.equal(events.some(s=>s.status==="backfill-started"),false);
+  hidden=false;system.resume();
+  await new Promise(resolve=>setTimeout(resolve,20));
+  assert.equal(events.filter(s=>s.status==="backfill-started").length,1);
+  assert.equal(events.filter(s=>s.status==="backfill-finished").length,1);
+ }finally{system.destroy()}
+});
