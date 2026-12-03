@@ -19,6 +19,7 @@ const normalize=(rows,tf)=>{
  return [...map.values()].sort((a,b)=>a.t-b.t);
 };
 const merge=(...groups)=>{const m=new Map();for(const rows of groups)for(const r of rows||[])m.set(r.t,r);return [...m.values()].sort((a,b)=>a.t-b.t)};
+const mergePreserve=(existing,incoming,tf)=>{const map=new Map(normalize(existing,tf).map(row=>[row.t,row]));for(const row of normalize(incoming,tf))if(!map.has(row.t))map.set(row.t,row);return [...map.values()].sort((a,b)=>a.t-b.t)};
 const openDB=(name,version,upgrade)=>new Promise((resolve,reject)=>{const req=indexedDB.open(name,version);req.onupgradeneeded=()=>upgrade(req.result);req.onsuccess=()=>{req.result.onversionchange=()=>req.result.close();resolve(req.result)};req.onerror=()=>reject(req.error||new Error(name+" open failed"));req.onblocked=()=>reject(new Error(name+" upgrade blocked"))});
 function openBackfillDB(){return openDB(BACKFILL_DB,BACKFILL_VERSION,db=>{if(!db.objectStoreNames.contains(TASKS))db.createObjectStore(TASKS,{keyPath:"id"});if(!db.objectStoreNames.contains(STAGING)){const s=db.createObjectStore(STAGING,{keyPath:"id"});s.createIndex("series","series",{unique:false})}if(!db.objectStoreNames.contains(LOCKS))db.createObjectStore(LOCKS,{keyPath:"id"})})}
 function openMarketDB(){return openDB(MARKET_DB,MARKET_VERSION,db=>{if(!db.objectStoreNames.contains(ROWS)){const s=db.createObjectStore(ROWS,{keyPath:"id"});s.createIndex("series","series",{unique:false})}if(!db.objectStoreNames.contains(META))db.createObjectStore(META,{keyPath:"id"});if(!db.objectStoreNames.contains("emaRows")){const s=db.createObjectStore("emaRows",{keyPath:"id"});s.createIndex("series","series",{unique:false})}if(!db.objectStoreNames.contains("candles"))db.createObjectStore("candles",{keyPath:"id"})})}
@@ -61,7 +62,7 @@ async function stageAndMerge(backDB,marketDB,key,tf,rows,metaPatch={}){
  await new Promise((resolve,reject)=>{let tx;try{tx=backDB.transaction([STAGING],"readwrite")}catch(e){reject(e);return}const s=tx.objectStore(STAGING);for(const row of valid)s.put({id:key+"|"+row.t,series:key,...row});tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error||new Error("Backfill staging failed"))});
  let inserted=0;
  await new Promise((resolve,reject)=>{let tx;try{tx=marketDB.transaction([ROWS,META],"readwrite")}catch(e){reject(e);return}const store=tx.objectStore(ROWS),metaStore=tx.objectStore(META),metaReq=metaStore.get(key);let meta=null,ready=false,pending=valid.length,failed=false;
- const finish=()=>{if(!ready||pending||failed)return;const index=store.index("series"),countReq=index.count(key),firstReq=index.openCursor(IDBKeyRange.only(key),"next"),lastReq=index.openCursor(IDBKeyRange.only(key),"prev");let count,first,last,c=false,f=false,l=false;const save=()=>{if(!c||!f||!l)return;metaStore.put({...meta,id:key,source:"Gate USDT perpetual",schemaVersion:3,updatedAt:Date.now(),candleCount:count,oldestTimestamp:first?.value?.t??null,newestTimestamp:last?.value?.t??null,cacheMode:"indexeddb",...metaPatch})};countReq.onsuccess=()=>{count=countReq.result;c=true;save()};firstReq.onsuccess=()=>{first=firstReq.result;f=true;save()};lastReq.onsuccess=()=>{last=lastReq.result;l=true;save()};countReq.onerror=firstReq.onerror=lastReq.onerror=()=>{failed=true;try{tx.abort()}catch(_){}}};
+ const finish=()=>{if(!ready||pending||failed)return;const allReq=store.index("series").getAll(key);allReq.onsuccess=()=>{const all=allReq.result||[],valid=all.filter(row=>isValidCandle(row,tf));for(const row of all)if(!isValidCandle(row,tf))store.delete(row.id);metaStore.put({...meta,id:key,source:"Gate USDT perpetual",schemaVersion:3,updatedAt:Date.now(),candleCount:valid.length,oldestTimestamp:valid[0]?.t??null,newestTimestamp:valid.at(-1)?.t??null,cacheMode:"indexeddb",...metaPatch})};allReq.onerror=()=>{failed=true;try{tx.abort()}catch(_){}}};
  metaReq.onsuccess=()=>{meta=metaReq.result||{};ready=true;for(const row of valid){const id=key+"|"+row.t,req=store.get(id);req.onsuccess=()=>{if(!req.result||!isValidCandle(req.result,tf)){store.put({id,series:key,...row});inserted++}pending--;finish()};req.onerror=()=>{failed=true;try{tx.abort()}catch(_){}}}if(!valid.length)finish()};metaReq.onerror=()=>{failed=true;try{tx.abort()}catch(_){}};tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error||new Error("K-line merge transaction failed"))});
  await new Promise((resolve,reject)=>{let tx;try{tx=backDB.transaction([STAGING],"readwrite")}catch(e){reject(e);return}const s=tx.objectStore(STAGING);for(const row of valid)s.delete(key+"|"+row.t);tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error||new Error("Staging cleanup failed"))});
  return inserted;
@@ -94,13 +95,13 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},isHidden=(
  async function runTask(task,backDB,marketDB){
   const {symbol,contract,timeframe:tf,key}=task;const staged=await readAll(backDB,STAGING,"series",key);if(staged.length)await stageAndMerge(backDB,marketDB,key,tf,staged.map(({id,series,...row})=>row));let rows=normalize((await readAll(marketDB,ROWS,"series",key)).map(({id,series,...r})=>r),tf),meta=await readOne(marketDB,META,key)||{};
   const latest=await fetchRows(contract,tf,abort.signal,undefined,undefined,rows.length?3:PAGE);
-  rows=merge(rows,latest);await stageAndMerge(backDB,marketDB,key,tf,latest);
+  rows=mergePreserve(rows,latest,tf);await stageAndMerge(backDB,marketDB,key,tf,latest);
   let gaps=findCandleGaps(rows,tf),guard=0;
-  while(gaps.length&&canWork()&&guard++<10000){const g=gaps[0];if(g.misaligned||g.missingCount<1)throw new Error("Misaligned existing K-line timestamps");const added=await fetchRange(contract,tf,g.from,g.to,abort.signal);if(!added.length)throw new Error("Empty response for internal K-line gap");await stageAndMerge(backDB,marketDB,key,tf,added);rows=merge(rows,added);gaps=findCandleGaps(rows,tf)}
+  while(gaps.length&&canWork()&&guard++<10000){const g=gaps[0];if(g.misaligned||g.missingCount<1)throw new Error("Misaligned existing K-line timestamps");const added=await fetchRange(contract,tf,g.from,g.to,abort.signal);if(!added.length)throw new Error("Empty response for internal K-line gap");await stageAndMerge(backDB,marketDB,key,tf,added);rows=mergePreserve(rows,added,tf);gaps=findCandleGaps(rows,tf)}
   if(guard>=10000)throw new Error("Gap repair guard limit reached");
   const expected=expectedLatestCandleTimestamp(tf),step=STEP[tf],last=rows.at(-1)?.t;
   if(last===undefined)throw new Error("Gate returned no candles for "+contract+" "+tf);
-  if(last<expected){const tail=await fetchRange(contract,tf,last+step,expected,abort.signal);await stageAndMerge(backDB,marketDB,key,tf,tail);rows=merge(rows,tail)}
+  if(last<expected){const tail=await fetchRange(contract,tf,last+step,expected,abort.signal);await stageAndMerge(backDB,marketDB,key,tf,tail);rows=mergePreserve(rows,tail,tf)}
   if(findCandleGaps(rows,tf).length||rows.at(-1).t<expected)throw new Error("Latest/internal gap verification failed");
   let boundary=meta.historyBoundaryReached===true;
   while(!boundary&&canWork()){
@@ -114,16 +115,18 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},isHidden=(
    }
    if(!older.length){
     const probe=await fetchRows(contract,tf,abort.signal,0,oldest-1);
-    if(probe.length){if(probe[0].t>=oldest)throw new Error("Historical pagination did not move backward");await stageAndMerge(backDB,marketDB,key,tf,probe);rows=merge(rows,probe);continue}
+    if(probe.length){if(probe[0].t>=oldest)throw new Error("Historical pagination did not move backward");await stageAndMerge(backDB,marketDB,key,tf,probe);rows=mergePreserve(rows,probe,tf);continue}
     boundary=true;break;
    }
    if(older[0].t>=oldest)throw new Error("Historical pagination did not move backward");
-   await stageAndMerge(backDB,marketDB,key,tf,older);rows=merge(rows,older);
+   await stageAndMerge(backDB,marketDB,key,tf,older);rows=mergePreserve(rows,older,tf);
    const inner=findCandleGaps(rows,tf);
-   for(const g of inner){if(g.misaligned||g.missingCount<1)throw new Error("Misaligned historical page");const patch=await fetchRange(contract,tf,g.from,g.to,abort.signal);await stageAndMerge(backDB,marketDB,key,tf,patch);rows=merge(rows,patch)}
+   for(const g of inner){if(g.misaligned||g.missingCount<1)throw new Error("Misaligned historical page");const patch=await fetchRange(contract,tf,g.from,g.to,abort.signal);await stageAndMerge(backDB,marketDB,key,tf,patch);rows=mergePreserve(rows,patch,tf)}
   }
   if(!canWork())return {interrupted:true};
   if(findCandleGaps(rows,tf).length||rows.at(-1).t<expected)throw new Error("Final continuity/latest verification failed");
+  const persisted=normalize((await readAll(marketDB,ROWS,"series",key)).map(({id,series,...row})=>row),tf);
+  if(persisted.length!==rows.length||persisted.some((row,index)=>{const target=rows[index];return !target||row.t!==target.t||row.o!==target.o||row.h!==target.h||row.l!==target.l||row.c!==target.c||row.v!==target.v}))throw new Error("Persisted K-line merge verification failed");
   const patch={historyBoundaryReached:boundary,historyBoundaryStatus:boundary?"gate-api-empty-page-confirmed":(meta.historyBoundaryStatus||"not-yet-confirmed"),historyComplete:boundary,latestGapStatus:"clear",requestStatus:"backfill-verified",lastError:null};
   await stageAndMerge(backDB,marketDB,key,tf,[],patch);
   return {symbol,contract,timeframe:tf,count:rows.length,boundaryReached:boundary};
