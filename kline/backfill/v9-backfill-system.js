@@ -199,7 +199,6 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},isHidden=(
     try{
      const local=normalize((await readAll(marketDB,ROWS,"series",key)).map(({id,series,...row})=>row),tf);
      const cached=local.find(row=>row.t===target);
-     if(!cached){emit({status:"post-close-reconciliation-skipped",symbol:task.symbol,timeframe:tf,target,reason:"latest-closed-candle-not-cached"});continue}
      const gateRows=await fetchRange(contract,tf,target,target,signal.signal);
      if(gateRows.length!==1||gateRows[0].t!==target)throw new Error("Gate latest closed candle response mismatch");
      const changed=!sameOHLCV(cached,gateRows[0]);
