@@ -162,7 +162,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},isHidden=(
    let backDB,marketDB,lease=false;try{
     [backDB,marketDB]=await Promise.all([openBackfillDB(),openMarketDB()]);
     lease=await acquireLease(backDB,owner);if(!lease){emit({status:"backfill-already-running"});scheduleRetry(30000);return}
-    engineAttempt=0;leaseLost=false;lockTimer=setInterval(()=>{void renewLease(backDB,owner).then(ok=>{if(!ok){leaseLost=true;abort?.abort("lease-lost");emit({status:"backfill-lease-lost"})}}).catch(error=>{leaseLost=true;abort?.abort("lease-error");emit({status:"backfill-lease-error",error:String(error?.message||error)})})},20000);
+    leaseLost=false;lockTimer=setInterval(()=>{void renewLease(backDB,owner).then(ok=>{if(!ok){leaseLost=true;abort?.abort("lease-lost");emit({status:"backfill-lease-lost"})}}).catch(error=>{leaseLost=true;abort?.abort("lease-error");emit({status:"backfill-lease-error",error:String(error?.message||error)})})},20000);
     const plan=buildPatrolPlan(instruments,"","4H"),existing=await readAll(backDB,TASKS,null);
     const old=new Map(existing.map(t=>[t.id,t]));
     for(const task of plan){const prev=old.get(task.key),waiting=prev?.status==="failed"&&prev.nextRetryAt>Date.now();await writeTask(backDB,{id:task.key,...task,status:waiting?"failed":"pending",attempt:prev?.attempt||0,nextRetryAt:waiting?prev.nextRetryAt:0,updatedAt:Date.now()})}
@@ -177,6 +177,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},isHidden=(
     await Promise.all(Array.from({length:CONCURRENCY},worker));
     if(canWork())await verifyTwoHourSources(plan,backDB,marketDB,emit,failed);
     emit({status:"backfill-finished",total:plan.length,failed:failed.length,failedKeys:failed,interrupted:!canWork()});
+    if(canWork())engineAttempt=0;
     if(failed.length&&canWork()){const delay=Math.max(1000,Math.min(...failed.map(key=>(old.get(key)?.nextRetryAt||Date.now()+30000)-Date.now())));retryTimer=setTimeout(()=>{retryTimer=0;void start()},delay)}
    }catch(error){
     emit({status:"backfill-engine-failed",error:String(error?.stack||error?.message||error)});
