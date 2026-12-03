@@ -69,18 +69,34 @@ async function stageAndMerge(backDB,marketDB,key,tf,rows,metaPatch={}){
  await new Promise((resolve,reject)=>{let tx;try{tx=backDB.transaction([STAGING],"readwrite")}catch(e){reject(e);return}const s=tx.objectStore(STAGING);for(const row of valid)s.delete(key+"|"+row.t);tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error||new Error("Staging cleanup failed"))});
  return inserted;
 }
+async function removeUnpairedTwoHourRows(marketDB,key,validTimes){
+ let removed=0;
+ await new Promise((resolve,reject)=>{let tx;try{tx=marketDB.transaction([ROWS,META],"readwrite")}catch(e){reject(e);return}
+  const store=tx.objectStore(ROWS),metaStore=tx.objectStore(META),rowsReq=store.index("series").getAll(key),metaReq=metaStore.get(key);
+  let rows=null,meta=null,rowsReady=false,metaReady=false,failed=false;
+  const finish=()=>{if(!rowsReady||!metaReady||failed)return;const keep=[];for(const row of rows){if(isValidCandle(row,"2H")&&validTimes.has(row.t))keep.push(row);else{store.delete(row.id);removed++}}keep.sort((a,b)=>a.t-b.t);metaStore.put({...meta,id:key,candleCount:keep.length,oldestTimestamp:keep[0]?.t??null,newestTimestamp:keep.at(-1)?.t??null,updatedAt:Date.now()})};
+  rowsReq.onsuccess=()=>{rows=rowsReq.result||[];rowsReady=true;finish()};metaReq.onsuccess=()=>{meta=metaReq.result||{};metaReady=true;finish()};
+  rowsReq.onerror=metaReq.onerror=()=>{failed=true;try{tx.abort()}catch(_){}};
+  tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error||new Error("2H invalid-pair cleanup failed"));
+ });
+ return removed;
+}
 async function verifyTwoHourSources(plan,backDB,marketDB,emit,failed){
  const contracts=[...new Set(plan.map(task=>task.contract))];
  for(const contract of contracts){
   const oneKey=keyOf(contract,"1H"),twoKey=keyOf(contract,"2H");
-  const [oneRaw,twoRaw]=await Promise.all([readAll(marketDB,ROWS,"series",oneKey),readAll(marketDB,ROWS,"series",twoKey)]);
-  const hourly=normalize(oneRaw.map(({id,series,...row})=>row),"1H"),actual=normalize(twoRaw.map(({id,series,...row})=>row),"2H"),expected=normalize(aggregateComplete2H(hourly),"2H");
+  const [oneRaw,twoRaw,oneTask,oneMeta]=await Promise.all([readAll(marketDB,ROWS,"series",oneKey),readAll(marketDB,ROWS,"series",twoKey),readOne(backDB,TASKS,oneKey),readOne(marketDB,META,oneKey)]);
+  const hourly=normalize(oneRaw.map(({id,series,...row})=>row),"1H"),expected=normalize(aggregateComplete2H(hourly),"2H"),expectedTimes=new Set(expected.map(row=>row.t));
+  let removedUnpairedRows=0;
+  if(oneTask?.status==="completed"&&oneMeta?.historyComplete===true)removedUnpairedRows=await removeUnpairedTwoHourRows(marketDB,twoKey,expectedTimes);
+  const twoRows=removedUnpairedRows?await readAll(marketDB,ROWS,"series",twoKey):twoRaw;
+  const actual=normalize(twoRows.map(({id,series,...row})=>row),"2H");
   const byTime=new Map(actual.map(row=>[row.t,row]));let missingOrExtra=0,mismatches=0;
   for(const row of expected){const found=byTime.get(row.t);if(!found){missingOrExtra++;continue}if(found.o!==row.o||found.h!==row.h||found.l!==row.l||found.c!==row.c||found.v!==row.v)mismatches++}
-  const expectedTimes=new Set(expected.map(row=>row.t));for(const row of actual)if(!expectedTimes.has(row.t))missingOrExtra++;
+  for(const row of actual)if(!expectedTimes.has(row.t))missingOrExtra++;
   const verified=hourly.length>0&&actual.length>0&&missingOrExtra===0&&mismatches===0,task=await readOne(backDB,TASKS,twoKey);
   if(!verified&&task){const attempt=(task.attempt||0)+1,message="2H/1H source mismatch: missingOrExtra="+missingOrExtra+", OHLCV="+mismatches;await writeTask(backDB,{id:task.key,...task,status:"failed",attempt,nextRetryAt:Date.now()+retryDelay(attempt),lastError:message,updatedAt:Date.now()});failed.push(twoKey);await stageAndMerge(backDB,marketDB,twoKey,"2H",[],{historyComplete:false,latestGapStatus:"pending",requestStatus:"two-hour-source-verification-failed",lastError:message})}
-  emit({status:"backfill-two-hour-source-check",contract,verified,oneHourRows:hourly.length,twoHourRows:actual.length,expectedRows:expected.length,missingOrExtra,mismatches});
+  emit({status:"backfill-two-hour-source-check",contract,verified,oneHourRows:hourly.length,twoHourRows:actual.length,expectedRows:expected.length,removedUnpairedRows,missingOrExtra,mismatches});
  }
 }
 function lockRequest(db,mode,work){return new Promise((resolve,reject)=>{let tx;try{tx=db.transaction([LOCKS],mode)}catch(e){reject(e);return}work(tx.objectStore(LOCKS));tx.oncomplete=()=>resolve(true);tx.onerror=tx.onabort=()=>reject(tx.error||new Error("Backfill lease transaction failed"))})}
