@@ -1,4 +1,4 @@
-import { aggregate2H, buildPatrolPlan, expectedLatestCandleTimestamp, findCandleGaps, isValidCandle, twoHourRangeWindows } from "../gate-kline-controller.js?v=v9-independent-backfill-20261203-1";
+import { buildPatrolPlan, expectedLatestCandleTimestamp, findCandleGaps, isValidCandle, twoHourRangeWindows } from "../gate-kline-controller.js?v=v9-independent-backfill-20261203-1";
 
 const MARKET_DB="vegas-v9-market-cache", MARKET_VERSION=3, BACKFILL_DB="vegas-v9-backfill", BACKFILL_VERSION=2;
 const ROWS="candleRows", META="seriesMeta", TASKS="tasks", STAGING="staging", LOCKS="locks";
@@ -20,6 +20,12 @@ const normalize=(rows,tf)=>{
 };
 const merge=(...groups)=>{const m=new Map();for(const rows of groups)for(const r of rows||[])m.set(r.t,r);return [...m.values()].sort((a,b)=>a.t-b.t)};
 const mergePreserve=(existing,incoming,tf)=>{const map=new Map(normalize(existing,tf).map(row=>[row.t,row]));for(const row of normalize(incoming,tf))if(!map.has(row.t))map.set(row.t,row);return [...map.values()].sort((a,b)=>a.t-b.t)};
+const aggregateComplete2H=rows=>{
+ const groups=new Map(),currentHour=Math.floor(Date.now()/3600000)*3600,out=[];
+ for(const row of normalize(rows,"1H")){const start=Math.floor(row.t/7200)*7200;if(!groups.has(start))groups.set(start,[]);groups.get(start).push(row)}
+ for(const [start,items] of groups){items.sort((a,b)=>a.t-b.t);const first=items[0],second=items[1];if(items.length!==2||first.t!==start||second.t!==start+3600||start+7200>currentHour)continue;out.push({t:start,o:first.o,h:Math.max(first.h,second.h),l:Math.min(first.l,second.l),c:second.c,v:first.v+second.v})}
+ return out;
+};
 
 const openDB=(name,version,upgrade)=>new Promise((resolve,reject)=>{const req=indexedDB.open(name,version);req.onupgradeneeded=()=>upgrade(req.result);req.onsuccess=()=>{req.result.onversionchange=()=>req.result.close();resolve(req.result)};req.onerror=()=>reject(req.error||new Error(name+" open failed"));req.onblocked=()=>reject(new Error(name+" upgrade blocked"))});
 function openBackfillDB(){return openDB(BACKFILL_DB,BACKFILL_VERSION,db=>{if(!db.objectStoreNames.contains(TASKS))db.createObjectStore(TASKS,{keyPath:"id"});if(!db.objectStoreNames.contains(STAGING)){const s=db.createObjectStore(STAGING,{keyPath:"id"});s.createIndex("series","series",{unique:false})}if(!db.objectStoreNames.contains(LOCKS))db.createObjectStore(LOCKS,{keyPath:"id"})})}
