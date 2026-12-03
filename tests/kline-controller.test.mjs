@@ -10,7 +10,7 @@ const utc = value => Math.floor(Date.parse(value) / 1000);
 globalThis.window = { indexedDB: globalThis.indexedDB };
 Object.defineProperty(globalThis, "navigator", { configurable: true, value: { storage: { estimate: async () => ({ usage: 1, quota: 100 }) } } });
 
-class TestWebSocket { static OPEN = 1; constructor() { this.readyState = 0; } send() {} close() { this.readyState = 3; } }
+class TestWebSocket { static OPEN = 1; static instances = []; constructor(url) { this.url = url; this.readyState = 0; this.sent = []; TestWebSocket.instances.push(this); } send(value) { this.sent.push(JSON.parse(value)); } open() { this.readyState = TestWebSocket.OPEN; this.onopen?.(); } message(value) { this.onmessage?.({ data: JSON.stringify(value) }); } close() { this.readyState = 3; } }
 Object.defineProperty(globalThis, "WebSocket", { configurable: true, writable: true, value: TestWebSocket });
 
 function response(rows) { return { ok: true, status: 200, json: async () => rows }; }
@@ -197,6 +197,45 @@ test("2H aggregation emits only complete closed 1H pairs across UTC boundary", (
   ], now);
   assert.deepEqual(rows.find(row => row.t === utc("2026-11-21T22:00:00Z")), { t: utc("2026-11-21T22:00:00Z"), o: 100, h: 112, l: 98, c: 111, v: 2 });
   assert.equal(rows.some(row => row.t === utc("2026-11-22T00:00:00Z")), false, "an incomplete active hourly pair must not produce a 2H candle");
+});
+
+test("2H controller subscribes to Gate 1H websocket, renders live candles, and persists only closed 2H bars", async () => {
+  const contract = "SIM_WS_2H_USDT", key = "gate-usdt:" + contract + ":2H";
+  const start = utc("2026-11-21T22:00:00Z");
+  const oldFetch = globalThis.fetch, oldNow = Date.now;
+  let rendered = [];
+  const frame = { contentWindow: {
+    setCandles: rows => { rendered = rows; },
+    setVegasEmaCandles: () => {},
+    setHistoryStatus: () => {}
+  }};
+  const controller = createGateKlineController({ frame, instruments: [{ symbol: "SIM_WS_2H", gateContract: contract }], isHidden: () => false, enableHistoryBackfill: false });
+  Date.now = () => Date.parse("2026-11-21T22:30:00Z");
+  globalThis.fetch = async () => response([candle(start - 2 * hour, 90), candle(start - hour, 95), candle(start, 100)]);
+  try {
+    await controller.select("SIM_WS_2H", contract, "2H");
+    const socket = TestWebSocket.instances.at(-1);
+    assert.ok(socket, "controller creates a websocket for 2H");
+    socket.open();
+    assert.ok(socket.sent.some(item => item.event === "subscribe" && item.payload[0] === "1h" && item.payload[1] === contract), "2H subscribes to Gate 1H updates");
+    socket.message({ channel: "futures.candlesticks", event: "update", result: [{ n: "1h_" + contract, t: start, o: 100, h: 105, l: 98, c: 104, v: 2 }] });
+    assert.equal(rendered.find(row => row.t === start)?.c, 104, "first hourly update appears in the provisional 2H candle");
+    Date.now = () => Date.parse("2026-11-21T23:30:00Z");
+    socket.message({ channel: "futures.candlesticks", event: "update", result: [{ n: "1h_" + contract, t: start + hour, o: 104, h: 108, l: 102, c: 107, v: 3 }] });
+    assert.equal(rendered.find(row => row.t === start)?.c, 107, "second hourly update refreshes the same 2H candle");
+    Date.now = () => Date.parse("2026-11-22T00:05:00Z");
+    socket.message({ channel: "futures.candlesticks", event: "update", result: [{ n: "1h_" + contract, t: start + 2 * hour, o: 107, h: 109, l: 106, c: 108, v: 1 }] });
+    assert.ok(rendered.some(row => row.t === start + 2 * hour), "new 2H bucket is displayed provisionally");
+    await new Promise(resolve => setTimeout(resolve, 900));
+    const closed = await readStore("candleRows", key + "|" + start);
+    const provisional = await readStore("candleRows", key + "|" + (start + 2 * hour));
+    assert.equal(closed?.c, 107, "closed 2H candle is persisted");
+    assert.equal(provisional, null, "unclosed 2H candle is not persisted");
+  } finally {
+    controller.destroy();
+    globalThis.fetch = oldFetch;
+    Date.now = oldNow;
+  }
 });
 
 test("retry backoff grows exponentially and caps at five minutes", () => {
