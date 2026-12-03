@@ -84,7 +84,7 @@ async function verifyTwoHourSources(plan,backDB,marketDB,emit,failed){
   for(const row of expected){const found=byTime.get(row.t);if(!found){missingOrExtra++;continue}if(found.o!==row.o||found.h!==row.h||found.l!==row.l||found.c!==row.c||found.v!==row.v)mismatches++}
   const expectedTimes=new Set(expected.map(row=>row.t));for(const row of actual)if(!expectedTimes.has(row.t))missingOrExtra++;
   const verified=hourly.length>0&&actual.length>0&&missingOrExtra===0&&mismatches===0,task=await readOne(backDB,TASKS,twoKey);
-  if(!verified&&task){const attempt=(task.attempt||0)+1,message="2H/1H source mismatch: missingOrExtra="+missingOrExtra+", OHLCV="+mismatches;await writeTask(backDB,{...task,status:"failed",attempt,nextRetryAt:Date.now()+retryDelay(attempt),lastError:message,updatedAt:Date.now()});failed.push(twoKey);await stageAndMerge(backDB,marketDB,twoKey,"2H",[],{historyComplete:false,latestGapStatus:"pending",requestStatus:"two-hour-source-verification-failed",lastError:message})}
+  if(!verified&&task){const attempt=(task.attempt||0)+1,message="2H/1H source mismatch: missingOrExtra="+missingOrExtra+", OHLCV="+mismatches;await writeTask(backDB,{id:task.key,...task,status:"failed",attempt,nextRetryAt:Date.now()+retryDelay(attempt),lastError:message,updatedAt:Date.now()});failed.push(twoKey);await stageAndMerge(backDB,marketDB,twoKey,"2H",[],{historyComplete:false,latestGapStatus:"pending",requestStatus:"two-hour-source-verification-failed",lastError:message})}
   emit({status:"backfill-two-hour-source-check",contract,verified,oneHourRows:hourly.length,twoHourRows:actual.length,expectedRows:expected.length,missingOrExtra,mismatches});
  }
 }
