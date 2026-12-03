@@ -105,15 +105,12 @@ export function aggregate2H(rows,now=Date.now()){
   if(!groups.has(start))groups.set(start,[]);
   groups.get(start).push(candle);
  }
- const currentHour=Math.floor(now/3600000)*3600,currentBucket=Math.floor(currentHour/7200)*7200,out=[];
+ const currentHour=Math.floor(now/3600000)*3600,out=[];
  for(const [start,items] of groups){
   items.sort((a,b)=>a.t-b.t);
-  const first=items[0],second=items[1],isCurrent=start===currentBucket;
-  // Historical buckets require both closed 1H candles; the active bucket may use only its current Gate 1H candle.
-  if(items.length===2&&first.t===start&&second.t===start+3600&&(start+7200<=currentHour||(isCurrent&&second.t===currentHour))){
+  const first=items[0],second=items[1];
+  if(items.length===2&&first.t===start&&second.t===start+3600&&start+7200<=currentHour){
    out.push({t:start,o:first.o,h:Math.max(first.h,second.h),l:Math.min(first.l,second.l),c:second.c,v:first.v+second.v});
-  }else if(items.length===1&&isCurrent&&first.t===currentHour){
-   out.push({t:start,o:first.o,h:first.h,l:first.l,c:first.c,v:first.v});
   }
  }
  return out;
@@ -219,7 +216,7 @@ async function updateLatestEma(key,rows,db){
   tx.onerror=()=>{if(!needsFull)fail(tx.error)};
  });
 }
-export function createGateKlineController({frame,instruments=[],onState=()=>{},isHidden=()=>document.hidden,requestTimeoutMs=GATE_REQUEST_TIMEOUT_MS}={}){
+export function createGateKlineController({frame,instruments=[],onState=()=>{},isHidden=()=>document.hidden,requestTimeoutMs=GATE_REQUEST_TIMEOUT_MS,enableHistoryBackfill=true}={}){
  let dbp=null,dbRetryAt=0,lastPongAt=0,wsWatchdogTimer=0,cacheRetryTimer=0;
  const memoryCache=new Map(),memoryCacheIncomplete=new Set(),bySymbol=new Map(instruments.map(x=>[x.symbol,x]));
  async function getDB(){
@@ -588,7 +585,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    }
   }
  }
- function startHistoryQueue(forceLatest=false){if(stopped||paused||isHidden())return;if(forceLatest){forceLatestSweep=true;if(historyRetryTimer){clearTimeout(historyRetryTimer);historyRetryTimer=0}}if(queueRunning){if(forceLatest)queueRestartRequested=true;return;}void restoreRepairTasks().catch(error=>onState({status:"repair-task-recovery-failed",error:String(error?.message||error)})).finally(()=>{if(!stopped&&!paused&&!isHidden())void runHistoryQueue()})}
+ function startHistoryQueue(forceLatest=false){if(!enableHistoryBackfill||stopped||paused||isHidden())return;if(forceLatest){forceLatestSweep=true;if(historyRetryTimer){clearTimeout(historyRetryTimer);historyRetryTimer=0}}if(queueRunning){if(forceLatest)queueRestartRequested=true;return;}void restoreRepairTasks().catch(error=>onState({status:"repair-task-recovery-failed",error:String(error?.message||error)})).finally(()=>{if(!stopped&&!paused&&!isHidden())void runHistoryQueue()})}
  async function updateLatest(c,tf,token,force=false){
   const key=keyOf(c,tf),last=latestCheckedAt.get(key)||0;
   // A full-history task owns this series; do not race it with a foreground latest request.
@@ -600,11 +597,16 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    const freshRows=await latest(c,cached.candles?.length?3:PAGE,tf);if(!freshRows.length)throw new Error("Latest market data request returned empty");if(!canWork())return false;
    const base=isActive(c,tf)?candles:cached.candles;
    let merged=merge(base,freshRows);
-   await write(key,freshRows,cached.historyBoundaryReached===true,"latest-data-updated");
+   await write(key,freshRows,cached.historyBoundaryReached===true,enableHistoryBackfill?"latest-data-updated":"latest-data-updated-independent");
    latestCheckedAt.set(key,Date.now());
    if(isActive(c,tf)&&current(token)){
     const saved=await read(key);candles=merge(saved.candles);if(candles.length)loadedKey=key;complete=saved.historyComplete===true;render(candles,token,tf);
     onState({symbol,contract:c,timeframe:tf,count:candles.length,historyComplete:complete,status:"latest-updated"});
+   }
+   if(!enableHistoryBackfill){
+    await updateEmaCache(key,merged);
+    onState({symbol,contract:c,timeframe:tf,count:merged.length,historyComplete:complete,status:"latest-gap-check-delegated"});
+    return true;
    }
    try{
     const repaired=await repairGaps(c,tf,merged);

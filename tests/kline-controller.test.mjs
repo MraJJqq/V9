@@ -171,7 +171,7 @@ test("2H aggregation rejects a missing first or second historical 1H candle", ()
   assert.equal(secondMissing.some(row => row.t === utc("2026-11-21T14:00:00Z")), false);
 });
 
-test("2H aggregation preserves OHLC and partial active bucket across UTC boundary", () => {
+test("2H aggregation emits only complete closed 1H pairs across UTC boundary", () => {
   const now = Date.parse("2026-11-22T00:30:00Z");
   const rows = aggregate2H([
     candle(utc("2026-11-21T22:00:00Z"), 100),
@@ -179,7 +179,7 @@ test("2H aggregation preserves OHLC and partial active bucket across UTC boundar
     candle(utc("2026-11-22T00:00:00Z"), 120)
   ], now);
   assert.deepEqual(rows.find(row => row.t === utc("2026-11-21T22:00:00Z")), { t: utc("2026-11-21T22:00:00Z"), o: 100, h: 112, l: 98, c: 111, v: 2 });
-  assert.deepEqual(rows.find(row => row.t === utc("2026-11-22T00:00:00Z")), { t: utc("2026-11-22T00:00:00Z"), o: 120, h: 122, l: 118, c: 121, v: 1 });
+  assert.equal(rows.some(row => row.t === utc("2026-11-22T00:00:00Z")), false, "an incomplete active hourly pair must not produce a 2H candle");
 });
 
 test("retry backoff grows exponentially and caps at five minutes", () => {
@@ -812,6 +812,29 @@ test("full 110-series patrol isolates one failed series and completes the remain
     assert.equal(result.failed, 1, JSON.stringify(result));
     assert.equal(states.filter(state => state.status === "gap-patrol-started").length, 2, "duplicate selection must not start a second concurrent patrol");
     assert.equal(controller.state.historyQueue.total, 110);
+  } finally {
+    controller.destroy();
+    globalThis.fetch = oldFetch;
+  }
+});
+
+test("runtime mode delegates historical gaps without starting the controller patrol", async () => {
+  const current = Math.floor(Date.now() / 3600000) * 3600;
+  const oldFetch = globalThis.fetch, requests = [], states = [];
+  globalThis.fetch = async input => {
+    const url = new URL(String(input)); requests.push(url);
+    return response([candle(current - 2 * hour), candle(current)]);
+  };
+  const controller = createGateKlineController({
+    instruments: [], isHidden: () => false, enableHistoryBackfill: false,
+    onState: state => states.push(state)
+  });
+  try {
+    await controller.select("SIM_DELEGATED", "SIM_DELEGATED_USDT", "1H");
+    assert.ok(states.some(state => state.status === "latest-gap-check-delegated"));
+    assert.equal(states.some(state => state.status === "gap-patrol-started"), false);
+    assert.equal(requests.some(url => url.searchParams.has("from")), false);
+    assert.equal(controller.state.historyQueue.running, false);
   } finally {
     controller.destroy();
     globalThis.fetch = oldFetch;
