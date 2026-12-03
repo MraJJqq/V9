@@ -16,11 +16,12 @@ async function openMarketDB(){
 }
 async function seed(){
  const db=await openMarketDB(),tx=db.transaction(["candleRows","emaRows"],"readwrite");
- const now=Date.now(),expected=expectedLatestCandleTimestamp("4H",now),t=expected-2*4*hour,key="gate-usdt:SIM_USDT:4H";
+ const now=Date.now(),expected=expectedLatestCandleTimestamp("4H",now),t=expected-2*4*hour,key="gate-usdt:SIM_USDT:4H",currentHour=Math.floor(now/3600000)*hour,partial2H=Math.floor(currentHour/(2*hour))*2*hour,partial2HKey="gate-usdt:SIM_USDT:2H";
  tx.objectStore("candleRows").put({id:key+"|"+t,series:key,t,o:776,h:779,l:775,c:777,v:1});
+ tx.objectStore("candleRows").put({id:partial2HKey+"|"+partial2H,series:partial2HKey,t:partial2H,o:800,h:805,l:795,c:802,v:2});
  tx.objectStore("emaRows").put({id:"sentinel",series:"sentinel",t:1,e12:777});
  await new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error)});
- db.close();return {key,t};
+ db.close();return {key,t,partial2HKey,partial2H};
 }
 async function readOne(store,key){
  const db=await openMarketDB();return new Promise((resolve,reject)=>{const tx=db.transaction([store],"readonly"),req=tx.objectStore(store).get(key);req.onsuccess=()=>{const value=req.result||null;db.close();resolve(value)};req.onerror=()=>{db.close();reject(req.error)}});
@@ -50,6 +51,8 @@ test("independent backfill scans all five periods, preserves valid rows, and nev
   assert.equal(ema.e12,777,"independent backfill must not touch EMA storage");
   const sourceCheck=events.find(x=>x.status==="backfill-two-hour-source-check");
   assert.equal(sourceCheck.verified,true,JSON.stringify(sourceCheck));
+  assert.equal(sourceCheck.removedUnpairedRows,1,"stale incomplete 2H candle must be removed after complete 1H source verification");
+  assert.equal(await readOne("candleRows",seeded.partial2HKey+"|"+seeded.partial2H),null,"incomplete 2H candle must not remain in market cache");
   const report=await system.exportDiagnostics();
   assert.equal(report.totalTasks,5);
   assert.equal(report.statusCounts.completed,5);
