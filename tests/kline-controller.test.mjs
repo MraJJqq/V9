@@ -211,12 +211,23 @@ test("2H aggregation rejects a missing first or second historical 1H candle", ()
   assert.equal(secondMissing.some(row => row.t === utc("2026-11-21T14:00:00Z")), false);
 });
 
-test("2H live aggregation emits a provisional candle from one or two current 1H candles", () => {
+test("2H live aggregation emits a provisional candle only when the even-hour opening 1H candle exists", () => {
   const start = utc("2026-11-21T22:00:00Z");
   const oneHour = aggregate2HLive([candle(start, 100)], Date.parse("2026-11-21T22:30:00Z"));
   assert.deepEqual(oneHour, [{ t: start, o: 100, h: 102, l: 98, c: 101, v: 1 }]);
+  const missingOpeningHour = aggregate2HLive([candle(start + hour, 110)], Date.parse("2026-11-21T23:30:00Z"));
+  assert.deepEqual(missingOpeningHour, [], "an odd-hour candle must not be relabeled as the 2H opening candle");
   const pair = aggregate2HLive([candle(start, 100), candle(start + hour, 110)], Date.parse("2026-11-21T23:30:00Z"));
   assert.deepEqual(pair, [{ t: start, o: 100, h: 112, l: 98, c: 111, v: 2 }]);
+});
+
+test("2H live aggregation keeps provisional candles aligned across UTC even-hour boundaries", () => {
+  const start = utc("2026-11-21T22:00:00Z");
+  const nextStart = utc("2026-11-22T00:00:00Z");
+  const previousHourOnly = aggregate2HLive([candle(start + hour, 110)], Date.parse("2026-11-21T23:45:00Z"));
+  assert.deepEqual(previousHourOnly, []);
+  const nextBucket = aggregate2HLive([candle(nextStart, 120)], Date.parse("2026-11-22T00:15:00Z"));
+  assert.deepEqual(nextBucket, [{ t: nextStart, o: 120, h: 122, l: 118, c: 121, v: 1 }]);
 });
 
 test("2H live aggregation switches buckets at the UTC two-hour boundary", () => {
