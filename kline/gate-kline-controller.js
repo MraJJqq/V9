@@ -395,7 +395,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   return rows;
  }
  function isActive(c,tf){return !stopped&&c===contract&&tf===timeframe}
- function render(rows,token=selection,tf=timeframe,emaValues=null,deferEma=false){if(stopped||token!==selection||tf!==timeframe)return;const w=frame?.contentWindow;if(!w)return;const live=tf==="2H"?aggregate2HLive(twoHourHourly):[],displayRows=live.length?merge(rows.filter(row=>row.t!==live[0].t),live):rows;w.setCandles?.(displayRows);if(live.length)w.setVegasEmaCandles?.(displayRows);else if(emaValues)w.setVegasEmaCandles?.(displayRows,emaValues);else if(deferEma)w.setVegasEmaCandles?.([],{});else w.setVegasEmaCandles?.(displayRows);w.setHistoryStatus?.(symbol,displayRows.length,complete,complete?"ready":"loading","",tf)}
+ function render(rows,token=selection,tf=timeframe,emaValues=null,deferEma=false){if(stopped||token!==selection||tf!==timeframe)return;const w=frame?.contentWindow;if(!w)return;const live=tf==="2H"?aggregate2HLive(twoHourHourly):[],displayRows=live.length?merge(rows.filter(row=>row.t!==live[0].t),live):rows;w.setCandles?.(displayRows);if(live.length)w.setVegasEmaCandles?.(rows);else if(emaValues)w.setVegasEmaCandles?.(displayRows,emaValues);else if(deferEma)w.setVegasEmaCandles?.([],{});else w.setVegasEmaCandles?.(displayRows);w.setHistoryStatus?.(symbol,displayRows.length,complete,complete?"ready":"loading","",tf)}
  async function repairGaps(c,tf,source){
   let rows=source,guard=0;const key=keyOf(c,tf);
   while(canWork()&&guard++<10000){
