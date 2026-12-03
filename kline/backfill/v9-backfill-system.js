@@ -162,7 +162,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},isHidden=(
     if(canWork())await verifyTwoHourSources(plan,backDB,marketDB,emit,failed);
     emit({status:"backfill-finished",total:plan.length,failed:failed.length,failedKeys:failed,interrupted:!canWork()});
     if(failed.length&&canWork()){const delay=Math.max(1000,Math.min(...failed.map(key=>(old.get(key)?.nextRetryAt||Date.now()+30000)-Date.now())));retryTimer=setTimeout(()=>{retryTimer=0;void start()},delay)}
-   }catch(error){emit({status:"backfill-engine-failed",error:String(error?.message||error)})}
+   }catch(error){emit({status:"backfill-engine-failed",error:String(error?.stack||error?.message||error)})}
    finally{if(lockTimer){clearInterval(lockTimer);lockTimer=0}if(lease&&backDB)try{await releaseLease(backDB,owner)}catch(_){}backDB?.close();marketDB?.close();running=false;abort=null;runPromise=null}
   })();return runPromise;
  }
