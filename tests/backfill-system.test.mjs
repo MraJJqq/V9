@@ -144,6 +144,10 @@ test("partial database startup failure releases the already-open backfill databa
    req.onblocked=()=>{};
   });
   db.close();
+  await new Promise((resolve,reject)=>{
+   const req=indexedDB.deleteDatabase("vegas-v9-backfill");
+   req.onsuccess=resolve;req.onerror=()=>reject(req.error);req.onblocked=()=>reject(new Error("backfill DB deletion blocked after connection cleanup test"));
+  });
  }finally{indexedDB.open=originalOpen;system.destroy()}
 });
 
