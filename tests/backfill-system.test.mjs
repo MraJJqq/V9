@@ -98,3 +98,50 @@ test("hidden startup waits for resume and duplicate starts do not create paralle
   assert.equal(events.filter(s=>s.status==="backfill-finished").length,1);
  }finally{system.destroy()}
 });
+
+
+test("engine retry uses increasing capped backoff across consecutive startup failures", async()=>{
+ const events=[],system=createV9BackfillSystem({instruments:[],isHidden:()=>false,onState:s=>events.push(s)});
+ const originalOpen=indexedDB.open.bind(indexedDB),originalSetTimeout=globalThis.setTimeout;
+ const delays=[];let failCount=4;
+ indexedDB.open=(...args)=>{if(failCount-->0)throw new Error("temporary IndexedDB startup failure");return originalOpen(...args)};
+ globalThis.setTimeout=(fn,delay,...args)=>{
+  if(delay>=30000){delays.push({fn,delay,args});return {unref(){}}}
+  return originalSetTimeout(fn,delay,...args);
+ };
+ try{
+  for(let i=0;i<4;i++){
+   const before=events.filter(s=>s.status==="backfill-engine-failed").length;
+   await system.start();
+   assert.equal(events.filter(s=>s.status==="backfill-engine-failed").length,before+1);
+   assert.equal(delays[i]?.delay,[60000,120000,240000,300000][i]);
+   if(i<3){
+    const pending=delays[i];delays.splice(i,1);
+    pending.fn(...pending.args);
+    for(let n=0;n<50&&events.filter(s=>s.status==="backfill-engine-failed").length<before+2;n++)await new Promise(resolve=>originalSetTimeout(resolve,5));
+   }
+  }
+ }finally{
+  indexedDB.open=originalOpen;globalThis.setTimeout=originalSetTimeout;system.destroy();
+ }
+});
+
+test("partial database startup failure releases the already-open backfill database", async()=>{
+ const originalOpen=indexedDB.open.bind(indexedDB);let calls=0;
+ indexedDB.open=(...args)=>{calls++;if(calls===2)throw new Error("market database temporarily unavailable");return originalOpen(...args)};
+ const system=createV9BackfillSystem({instruments:[],isHidden:()=>false});
+ try{
+  await system.start();
+  assert.equal(calls,2);
+  indexedDB.open=originalOpen;
+  const db=await new Promise((resolve,reject)=>{
+   const req=indexedDB.open("vegas-v9-backfill",3);
+   const timer=setTimeout(()=>reject(new Error("backfill DB remained blocked by leaked connection")),250);
+   req.onupgradeneeded=()=>{if(!req.result.objectStoreNames.contains("upgrade-probe"))req.result.createObjectStore("upgrade-probe")};
+   req.onsuccess=()=>{clearTimeout(timer);resolve(req.result)};
+   req.onerror=()=>{clearTimeout(timer);reject(req.error)};
+   req.onblocked=()=>{};
+  });
+  db.close();
+ }finally{indexedDB.open=originalOpen;system.destroy()}
+});
