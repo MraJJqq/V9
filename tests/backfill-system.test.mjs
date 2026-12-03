@@ -58,6 +58,16 @@ test("independent backfill scans all five periods, preserves valid rows, and nev
   assert.equal(correctedEma?.sourceClose,101,"EMA cache must be rebuilt from the corrected close");
   const ema=await readOne("emaRows","sentinel");
   assert.equal(ema.e12,777,"independent backfill must not touch EMA storage");
+  const market=await openMarketDB();
+  await new Promise((resolve,reject)=>{
+   const tx=market.transaction(["emaRows"],"readwrite"),store=tx.objectStore("emaRows"),req=store.get(seeded.key+"|"+seeded.t);
+   req.onsuccess=()=>{const row=req.result;assert.ok(row,"corrected EMA row must exist");row.e12=999999;store.put(row)};
+   req.onerror=()=>reject(req.error);tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error);
+  });
+  market.close();
+  await system.start();
+  const repairedEma=await readOne("emaRows",seeded.key+"|"+seeded.t);
+  assert.notEqual(repairedEma.e12,999999,"EMA rows must be revalidated and rebuilt even when metadata matches");
   const sourceCheck=events.find(x=>x.status==="backfill-two-hour-source-check");
   assert.equal(sourceCheck.verified,true,JSON.stringify(sourceCheck));
   assert.equal(sourceCheck.removedUnpairedRows,1,"stale incomplete 2H candle must be removed after complete 1H source verification");
