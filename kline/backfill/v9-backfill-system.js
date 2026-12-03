@@ -1,4 +1,4 @@
-import { aggregate2H, buildPatrolPlan, expectedLatestCandleTimestamp, findCandleGaps, isValidCandle, twoHourRangeWindows } from "../gate-kline-controller.js?v=v9-independent-backfill-20261203-1";
+import { buildPatrolPlan, expectedLatestCandleTimestamp, findCandleGaps, isValidCandle, twoHourRangeWindows } from "../gate-kline-controller.js?v=v9-independent-backfill-20261203-1";
 
 const MARKET_DB="vegas-v9-market-cache", MARKET_VERSION=3, BACKFILL_DB="vegas-v9-backfill", BACKFILL_VERSION=2;
 const ROWS="candleRows", META="seriesMeta", TASKS="tasks", STAGING="staging", LOCKS="locks";
@@ -20,6 +20,12 @@ const normalize=(rows,tf)=>{
 };
 const merge=(...groups)=>{const m=new Map();for(const rows of groups)for(const r of rows||[])m.set(r.t,r);return [...m.values()].sort((a,b)=>a.t-b.t)};
 const mergePreserve=(existing,incoming,tf)=>{const map=new Map(normalize(existing,tf).map(row=>[row.t,row]));for(const row of normalize(incoming,tf))if(!map.has(row.t))map.set(row.t,row);return [...map.values()].sort((a,b)=>a.t-b.t)};
+const aggregateComplete2H=rows=>{
+ const groups=new Map(),currentHour=Math.floor(Date.now()/3600000)*3600,out=[];
+ for(const row of normalize(rows,"1H")){const start=Math.floor(row.t/7200)*7200;if(!groups.has(start))groups.set(start,[]);groups.get(start).push(row)}
+ for(const [start,items] of groups){items.sort((a,b)=>a.t-b.t);const first=items[0],second=items[1];if(items.length!==2||first.t!==start||second.t!==start+3600||start+7200>currentHour)continue;out.push({t:start,o:first.o,h:Math.max(first.h,second.h),l:Math.min(first.l,second.l),c:second.c,v:first.v+second.v})}
+ return out;
+};
 const openDB=(name,version,upgrade)=>new Promise((resolve,reject)=>{const req=indexedDB.open(name,version);req.onupgradeneeded=()=>upgrade(req.result);req.onsuccess=()=>{req.result.onversionchange=()=>req.result.close();resolve(req.result)};req.onerror=()=>reject(req.error||new Error(name+" open failed"));req.onblocked=()=>reject(new Error(name+" upgrade blocked"))});
 function openBackfillDB(){return openDB(BACKFILL_DB,BACKFILL_VERSION,db=>{if(!db.objectStoreNames.contains(TASKS))db.createObjectStore(TASKS,{keyPath:"id"});if(!db.objectStoreNames.contains(STAGING)){const s=db.createObjectStore(STAGING,{keyPath:"id"});s.createIndex("series","series",{unique:false})}if(!db.objectStoreNames.contains(LOCKS))db.createObjectStore(LOCKS,{keyPath:"id"})})}
 function openMarketDB(){return openDB(MARKET_DB,MARKET_VERSION,db=>{if(!db.objectStoreNames.contains(ROWS)){const s=db.createObjectStore(ROWS,{keyPath:"id"});s.createIndex("series","series",{unique:false})}if(!db.objectStoreNames.contains(META))db.createObjectStore(META,{keyPath:"id"});if(!db.objectStoreNames.contains("emaRows")){const s=db.createObjectStore("emaRows",{keyPath:"id"});s.createIndex("series","series",{unique:false})}if(!db.objectStoreNames.contains("candles"))db.createObjectStore("candles",{keyPath:"id"})})}
@@ -39,8 +45,8 @@ function urlFor(contract,tf,from,to,limit){
 }
 async function fetchRows(contract,tf,signal,from,to,limit){
  if(tf!=="2H")return normalize(await request(urlFor(contract,tf,from,to,limit),signal),tf);
- if(from===undefined){const hourly=normalize(await request(urlFor(contract,"1H",undefined,undefined,Math.min(PAGE,Math.max(4,(limit||3)*2+2))),signal),"1H");return aggregate2H(hourly)}
- const hourly=normalize(await request(urlFor(contract,"1H",from,to),signal),"1H");return normalize(aggregate2H(hourly),"2H");
+ if(from===undefined){const hourly=normalize(await request(urlFor(contract,"1H",undefined,undefined,Math.min(PAGE,Math.max(4,(limit||3)*2+2))),signal),"1H");return aggregateComplete2H(hourly)}
+ const hourly=normalize(await request(urlFor(contract,"1H",from,to),signal),"1H");return normalize(aggregateComplete2H(hourly),"2H");
 }
 function assertCoverage(rows,tf,from,to){
  const step=STEP[tf],off=offset(tf),present=new Set(rows.map(r=>r.t));
@@ -50,7 +56,7 @@ function assertCoverage(rows,tf,from,to){
 async function fetchRange(contract,tf,from,to,signal){
  const rows=[];if(to<from)return rows;
  if(tf==="2H"){
-  for(const w of twoHourRangeWindows(from,to)){const hourly=normalize(await request(urlFor(contract,"1H",w.from,w.to),signal),"1H");const part=aggregate2H(hourly);rows.push(...part)}
+  for(const w of twoHourRangeWindows(from,to)){const hourly=normalize(await request(urlFor(contract,"1H",w.from,w.to),signal),"1H");const part=aggregateComplete2H(hourly);rows.push(...part)}
  }else{
   const step=STEP[tf];let cursor=from;
   while(cursor<=to){const end=Math.min(to,cursor+(PAGE-1)*step),part=normalize(await request(urlFor(contract,tf,cursor,end),signal),tf);if(!part.length)throw new Error("Gate history gap could not be filled");rows.push(...part);const next=part.at(-1).t+step;if(next<=cursor)throw new Error("Gate range pagination stalled");cursor=next}
@@ -72,7 +78,7 @@ async function verifyTwoHourSources(plan,backDB,marketDB,emit,failed){
  for(const contract of contracts){
   const oneKey=keyOf(contract,"1H"),twoKey=keyOf(contract,"2H");
   const [oneRaw,twoRaw]=await Promise.all([readAll(marketDB,ROWS,"series",oneKey),readAll(marketDB,ROWS,"series",twoKey)]);
-  const hourly=normalize(oneRaw.map(({id,series,...row})=>row),"1H"),actual=normalize(twoRaw.map(({id,series,...row})=>row),"2H"),expected=normalize(aggregate2H(hourly),"2H");
+  const hourly=normalize(oneRaw.map(({id,series,...row})=>row),"1H"),actual=normalize(twoRaw.map(({id,series,...row})=>row),"2H"),expected=normalize(aggregateComplete2H(hourly),"2H");
   const byTime=new Map(actual.map(row=>[row.t,row]));let missingOrExtra=0,mismatches=0;
   for(const row of expected){const found=byTime.get(row.t);if(!found){missingOrExtra++;continue}if(found.o!==row.o||found.h!==row.h||found.l!==row.l||found.c!==row.c||found.v!==row.v)mismatches++}
   const expectedTimes=new Set(expected.map(row=>row.t));for(const row of actual)if(!expectedTimes.has(row.t))missingOrExtra++;
@@ -128,7 +134,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},isHidden=(
   if(findCandleGaps(rows,tf).length||rows.at(-1).t<expected)throw new Error("Final continuity/latest verification failed");
   const persisted=normalize((await readAll(marketDB,ROWS,"series",key)).map(({id,series,...row})=>row),tf),persistedTimes=new Set(persisted.map(row=>row.t));
   if(rows.some(row=>!persistedTimes.has(row.t))||findCandleGaps(persisted,tf).length||persisted.at(-1).t<expected)throw new Error("Persisted K-line merge verification failed");
-  const patch={historyBoundaryReached:boundary,historyBoundaryStatus:boundary?boundaryStatus:(meta.historyBoundaryStatus||"not-yet-confirmed"),historyComplete:boundary,latestGapStatus:"clear",requestStatus:"backfill-verified",lastError:null};
+  const patch={historyBoundaryReached:boundary,historyBoundaryStatus:boundary?boundaryStatus:(meta.historyBoundaryStatus||"not-yet-confirmed"),historyComplete:boundary,latestGapStatus:"clear",requestStatus:boundary?"history-complete-verified":"continuity-verified",lastError:null};
   await stageAndMerge(backDB,marketDB,key,tf,[],patch);
   return {symbol,contract,timeframe:tf,count:rows.length,boundaryReached:boundary};
  }
