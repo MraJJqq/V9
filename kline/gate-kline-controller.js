@@ -600,7 +600,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    const freshRows=await latest(c,cached.candles?.length?3:PAGE,tf);if(!freshRows.length)throw new Error("Latest market data request returned empty");if(!canWork())return false;
    const base=isActive(c,tf)?candles:cached.candles;
    let merged=merge(base,freshRows);
-   await write(key,freshRows,cached.historyBoundaryReached===true,"latest-data-updated");
+   await write(key,freshRows,cached.historyBoundaryReached===true,enableHistoryBackfill?"latest-data-updated":"latest-data-updated-independent");
    latestCheckedAt.set(key,Date.now());
    if(isActive(c,tf)&&current(token)){
     const saved=await read(key);candles=merge(saved.candles);if(candles.length)loadedKey=key;complete=saved.historyComplete===true;render(candles,token,tf);
