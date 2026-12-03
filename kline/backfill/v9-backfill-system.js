@@ -112,12 +112,13 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},isHidden=(
    if(oldest<=offset(tf)){boundary=true;boundaryStatus="epoch-floor-reached";break}
    let older;
    if(tf==="2H"){
-    const from=0,to=oldest-1;older=await fetchRows(contract,tf,abort.signal,from,to);
+    const from=Math.max(0,oldest-PAGE*STEP["1H"]),to=oldest-1;older=await fetchRows(contract,tf,abort.signal,from,to);
    }else{
     const from=Math.max(0,oldest-PAGE*step),to=oldest-1;older=await fetchRows(contract,tf,abort.signal,from,to);
    }
    if(!older.length){
-    const probe=await fetchRows(contract,tf,abort.signal,0,oldest-1);
+    const probeFrom=tf==="2H"?Math.max(0,oldest-PAGE*STEP["1H"]):0;
+    const probe=await fetchRows(contract,tf,abort.signal,probeFrom,oldest-1);
     if(probe.length){if(probe[0].t>=oldest)throw new Error("Historical pagination did not move backward");await stageAndMerge(backDB,marketDB,key,tf,probe);rows=mergePreserve(rows,probe,tf);continue}
     boundary=true;boundaryStatus="gate-api-empty-page-confirmed";break;
    }
