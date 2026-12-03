@@ -171,7 +171,7 @@ test("2H aggregation rejects a missing first or second historical 1H candle", ()
   assert.equal(secondMissing.some(row => row.t === utc("2026-11-21T14:00:00Z")), false);
 });
 
-test("2H aggregation preserves OHLC and partial active bucket across UTC boundary", () => {
+test("2H aggregation emits only complete closed 1H pairs across UTC boundary", () => {
   const now = Date.parse("2026-11-22T00:30:00Z");
   const rows = aggregate2H([
     candle(utc("2026-11-21T22:00:00Z"), 100),
@@ -179,7 +179,7 @@ test("2H aggregation preserves OHLC and partial active bucket across UTC boundar
     candle(utc("2026-11-22T00:00:00Z"), 120)
   ], now);
   assert.deepEqual(rows.find(row => row.t === utc("2026-11-21T22:00:00Z")), { t: utc("2026-11-21T22:00:00Z"), o: 100, h: 112, l: 98, c: 111, v: 2 });
-  assert.deepEqual(rows.find(row => row.t === utc("2026-11-22T00:00:00Z")), { t: utc("2026-11-22T00:00:00Z"), o: 120, h: 122, l: 118, c: 121, v: 1 });
+  assert.equal(rows.some(row => row.t === utc("2026-11-22T00:00:00Z")), false, "an incomplete active hourly pair must not produce a 2H candle");
 });
 
 test("retry backoff grows exponentially and caps at five minutes", () => {
