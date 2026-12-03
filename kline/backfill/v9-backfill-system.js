@@ -132,7 +132,7 @@ async function rebuildEmaAfterCorrection(marketDB,key,rows){
 }
 async function reconcileClosedHistory(contract,tf,key,backDB,marketDB,signal){
  const local=normalize((await readAll(marketDB,ROWS,"series",key)).map(({id,series,...row})=>row),tf);
- const closed=local.filter(row=>row.t<=expectedLatestCandleTimestamp(tf));
+ const closedThrough=expectedLatestCandleTimestamp(tf),closed=local.filter(row=>row.t<=closedThrough);
  if(!closed.length)return {checked:0,corrected:0,emaRebuilt:false};
  const expected=[];let corrected=0;
  for(let offsetIndex=0;offsetIndex<closed.length;offsetIndex+=PAGE){
@@ -145,7 +145,7 @@ async function reconcileClosedHistory(contract,tf,key,backDB,marketDB,signal){
   if(gateRows.some((row,index)=>!sameOHLCV(batch[index],row)))await stageAndMerge(backDB,marketDB,key,tf,gateRows,{},true);
  }
  const persisted=normalize((await readAll(marketDB,ROWS,"series",key)).map(({id,series,...row})=>row),tf);
- const persistedClosed=persisted.filter(row=>row.t<=expectedLatestCandleTimestamp(tf));
+ const persistedClosed=persisted.filter(row=>row.t<=closedThrough);
  if(persistedClosed.length!==expected.length||persistedClosed.some((row,index)=>!sameOHLCV(row,expected[index])))throw new Error("Corrected historical K-line persistence verification failed");
  if(findCandleGaps(persisted,tf).length)throw new Error("Corrected historical K-line continuity verification failed");
  const emaMeta=await readOne(marketDB,META,"ema|"+key);
