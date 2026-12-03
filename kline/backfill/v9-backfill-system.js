@@ -108,7 +108,7 @@ function retryDelay(attempt){return Math.min(300000,30000*2**Math.min(4,Math.max
 export function createV9BackfillSystem({instruments=[],onState=()=>{},isHidden=()=>document.hidden}={}){
  let stopped=false,running=false,paused=false,runPromise=null,abort=null,retryTimer=0,retryAt=0,lockTimer=0,leaseLost=false,engineAttempt=0;
  const canSchedule=()=>!stopped&&!paused&&!isHidden();
- function clearRetry(){clearRetry()retryAt=0}
+ function clearRetry(){if(retryTimer){clearTimeout(retryTimer);retryTimer=0}retryAt=0}
  function scheduleRetry(delay){
   if(!canSchedule())return;
   const due=Date.now()+Math.max(0,delay);
