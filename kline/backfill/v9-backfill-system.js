@@ -73,7 +73,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},isHidden=(
  const emit=s=>{try{onState(s)}catch(_){}};
  const canWork=()=>!stopped&&!paused&&!isHidden();
  async function runTask(task,backDB,marketDB){
-  const {symbol,contract,timeframe:tf,key}=task;let rows=normalize((await readAll(marketDB,ROWS,"series",key)).map(({id,series,...r})=>r),tf),meta=await readOne(marketDB,META,key)||{};
+  const {symbol,contract,timeframe:tf,key}=task;const staged=await readAll(backDB,STAGING,"series",key);if(staged.length)await stageAndMerge(backDB,marketDB,key,tf,staged.map(({id,series,...row})=>row));let rows=normalize((await readAll(marketDB,ROWS,"series",key)).map(({id,series,...r})=>r),tf),meta=await readOne(marketDB,META,key)||{};
   const latest=await fetchRows(contract,tf,abort.signal,undefined,undefined,rows.length?3:PAGE);
   rows=merge(rows,latest);await stageAndMerge(backDB,marketDB,key,tf,latest);
   let gaps=findCandleGaps(rows,tf),guard=0;
