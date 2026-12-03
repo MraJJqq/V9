@@ -209,7 +209,9 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},isHidden=(
   if(findCandleGaps(rows,tf).length||rows.at(-1).t<expected)throw new Error("Final continuity/latest verification failed");
   const persisted=normalize((await readAll(marketDB,ROWS,"series",key)).map(({id,series,...row})=>row),tf),persistedTimes=new Set(persisted.map(row=>row.t));
   if(rows.some(row=>!persistedTimes.has(row.t))||findCandleGaps(persisted,tf).length||persisted.at(-1).t<expected)throw new Error("Persisted K-line merge verification failed");
-  const reconciliation=await reconcileClosedHistory(contract,tf,key,backDB,marketDB,abort.signal);\n  emit({status:"historical-close-reconciliation",symbol,contract,timeframe:tf,...reconciliation});\n  const patch={historyBoundaryReached:boundary,historyBoundaryStatus:boundary?boundaryStatus:(meta.historyBoundaryStatus||"not-yet-confirmed"),historyComplete:boundary,latestGapStatus:"clear",requestStatus:boundary?"history-complete-verified":"continuity-verified",lastError:null};
+  const reconciliation=await reconcileClosedHistory(contract,tf,key,backDB,marketDB,abort.signal); 
+  emit({status:"historical-close-reconciliation",symbol,contract,timeframe:tf,...reconciliation});
+  const patch={historyBoundaryReached:boundary,historyBoundaryStatus:boundary?boundaryStatus:(meta.historyBoundaryStatus||"not-yet-confirmed"),historyComplete:boundary,latestGapStatus:"clear",requestStatus:boundary?"history-complete-verified":"continuity-verified",lastError:null};
   await stageAndMerge(backDB,marketDB,key,tf,[],patch);
   return {symbol,contract,timeframe:tf,count:rows.length,boundaryReached:boundary};
  }
