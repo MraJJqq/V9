@@ -141,8 +141,8 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},isHidden=(
     leaseLost=false;lockTimer=setInterval(()=>{void renewLease(backDB,owner).then(ok=>{if(!ok){leaseLost=true;abort?.abort("lease-lost");emit({status:"backfill-lease-lost"})}}).catch(error=>{leaseLost=true;abort?.abort("lease-error");emit({status:"backfill-lease-error",error:String(error?.message||error)})})},20000);
     const plan=buildPatrolPlan(instruments,"","4H"),existing=await readAll(backDB,TASKS,null);
     const old=new Map(existing.map(t=>[t.id,t]));
-    for(const task of plan){const prev=old.get(task.key);await writeTask(backDB,{id:task.key,...task,status:"pending",attempt:prev?.attempt||0,nextRetryAt:0,updatedAt:Date.now()})}
-    const completed=plan.length,failed=[];
+    for(const task of plan){const prev=old.get(task.key),waiting=prev?.status==="failed"&&prev.nextRetryAt>Date.now();await writeTask(backDB,{id:task.key,...task,status:waiting?"failed":"pending",attempt:prev?.attempt||0,nextRetryAt:waiting?prev.nextRetryAt:0,updatedAt:Date.now()})}
+    const failed=[];
     let cursor=0;
     async function worker(){while(canWork()){const i=cursor++;if(i>=plan.length)return;const task=plan[i],prior=old.get(task.key);if(prior?.status==="failed"&&prior.nextRetryAt>Date.now()){failed.push(task.key);continue}
       await writeTask(backDB,{...task,status:"running",updatedAt:Date.now()});
