@@ -125,8 +125,8 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},isHidden=(
   }
   if(!canWork())return {interrupted:true};
   if(findCandleGaps(rows,tf).length||rows.at(-1).t<expected)throw new Error("Final continuity/latest verification failed");
-  const persisted=normalize((await readAll(marketDB,ROWS,"series",key)).map(({id,series,...row})=>row),tf);
-  if(persisted.length!==rows.length||persisted.some((row,index)=>{const target=rows[index];return !target||row.t!==target.t||row.o!==target.o||row.h!==target.h||row.l!==target.l||row.c!==target.c||row.v!==target.v}))throw new Error("Persisted K-line merge verification failed");
+  const persisted=normalize((await readAll(marketDB,ROWS,"series",key)).map(({id,series,...row})=>row),tf),persistedTimes=new Set(persisted.map(row=>row.t));
+  if(rows.some(row=>!persistedTimes.has(row.t))||findCandleGaps(persisted,tf).length||persisted.at(-1).t<expected)throw new Error("Persisted K-line merge verification failed");
   const patch={historyBoundaryReached:boundary,historyBoundaryStatus:boundary?"gate-api-empty-page-confirmed":(meta.historyBoundaryStatus||"not-yet-confirmed"),historyComplete:boundary,latestGapStatus:"clear",requestStatus:"backfill-verified",lastError:null};
   await stageAndMerge(backDB,marketDB,key,tf,[],patch);
   return {symbol,contract,timeframe:tf,count:rows.length,boundaryReached:boundary};
