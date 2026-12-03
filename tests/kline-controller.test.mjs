@@ -817,3 +817,26 @@ test("full 110-series patrol isolates one failed series and completes the remain
     globalThis.fetch = oldFetch;
   }
 });
+
+test("runtime mode delegates historical gaps without starting the controller patrol", async () => {
+  const current = Math.floor(Date.now() / 3600000) * 3600;
+  const oldFetch = globalThis.fetch, requests = [], states = [];
+  globalThis.fetch = async input => {
+    const url = new URL(String(input)); requests.push(url);
+    return response([candle(current - 2 * hour), candle(current)]);
+  };
+  const controller = createGateKlineController({
+    instruments: [], isHidden: () => false, enableHistoryBackfill: false,
+    onState: state => states.push(state)
+  });
+  try {
+    await controller.select("SIM_DELEGATED", "SIM_DELEGATED_USDT", "1H");
+    assert.ok(states.some(state => state.status === "latest-gap-check-delegated"));
+    assert.equal(states.some(state => state.status === "gap-patrol-started"), false);
+    assert.equal(requests.some(url => url.searchParams.has("from")), false);
+    assert.equal(controller.state.historyQueue.running, false);
+  } finally {
+    controller.destroy();
+    globalThis.fetch = oldFetch;
+  }
+});
