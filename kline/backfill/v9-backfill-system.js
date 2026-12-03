@@ -1,4 +1,4 @@
-import { aggregate2H, buildPatrolPlan, expectedLatestCandleTimestamp, findCandleGaps, isValidCandle, twoHourRangeWindows } from "./gate-kline-controller.js";
+import { aggregate2H, buildPatrolPlan, expectedLatestCandleTimestamp, findCandleGaps, isValidCandle, twoHourRangeWindows } from "../gate-kline-controller.js";
 
 const MARKET_DB="vegas-v9-market-cache", MARKET_VERSION=3, BACKFILL_DB="vegas-v9-backfill", BACKFILL_VERSION=2;
 const ROWS="candleRows", META="seriesMeta", TASKS="tasks", STAGING="staging", LOCKS="locks";
