@@ -397,7 +397,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   return rows;
  }
  function isActive(c,tf){return !stopped&&c===contract&&tf===timeframe}
- function render(rows,token=selection,tf=timeframe,emaValues=null,deferEma=false){if(stopped||token!==selection||tf!==timeframe)return;const w=frame?.contentWindow;if(!w)return;const live=tf==="2H"?aggregate2HLive(twoHourHourly):[],displayRows=live.length?merge(rows.filter(row=>row.t!==live[0].t),live):rows;w.setCandles?.(displayRows);if(live.length)w.setVegasEmaCandles?.(rows);else if(emaValues)w.setVegasEmaCandles?.(displayRows,emaValues);else if(deferEma)w.setVegasEmaCandles?.([],{});else w.setVegasEmaCandles?.(displayRows);w.setHistoryStatus?.(symbol,displayRows.length,complete,complete?"ready":"loading","",tf)}
+ function render(rows,token=selection,tf=timeframe,emaValues=null,deferEma=false,preserveViewport=true){if(stopped||token!==selection||tf!==timeframe)return;const w=frame?.contentWindow;if(!w)return;const live=tf==="2H"?aggregate2HLive(twoHourHourly):[],displayRows=live.length?merge(rows.filter(row=>row.t!==live[0].t),live):rows;w.setCandles?.(displayRows,{preserveViewport});if(live.length)w.setVegasEmaCandles?.(rows);else if(emaValues)w.setVegasEmaCandles?.(displayRows,emaValues);else if(deferEma)w.setVegasEmaCandles?.([],{});else w.setVegasEmaCandles?.(displayRows);w.setHistoryStatus?.(symbol,displayRows.length,complete,complete?"ready":"loading","",tf)}
  async function repairGaps(c,tf,source){
   let rows=source,guard=0;const key=keyOf(c,tf);
   while(canWork()&&guard++<10000){
@@ -659,7 +659,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   frame?.contentWindow?.migrateLegacyViewportKey?.(keyOf(c,tf));
   try{
    const cached=await read(keyOf(c,tf));if(!current(token)||!canWork())return false;
-   candles=merge(cached.candles);if(candles.length)loadedKey=keyOf(c,tf);complete=cached.historyComplete===true;render(candles,token,tf,null,true);
+   candles=merge(cached.candles);if(candles.length)loadedKey=keyOf(c,tf);complete=cached.historyComplete===true;render(candles,token,tf,null,true,false);
    onState({symbol,contract,timeframe,count:candles.length,historyComplete:complete,status:"cache-loaded"});
    const cachedEma=await readEmaSeries(keyOf(c,tf),candles,await getDB());
    if(!current(token)||!canWork())return false;
