@@ -127,7 +127,7 @@ async function rebuildEmaAfterCorrection(marketDB,key,rows){
 async function verifyEmaCache(marketDB,key,rows){
  const values=calculateVegasEma(rows),[records,meta]=await Promise.all([readAll(marketDB,EMA,"series",key),readOne(marketDB,META,"ema|"+key)]);
  const byTime=new Map(records.map(row=>[row.t,row]));
- if(!meta||meta.version!==1||meta.candleCount!==rows.length||meta.oldestTimestamp!==(rows[0]?.t??null)||meta.newestTimestamp!==(rows.at(-1)?.t??null)||meta.newestClose!==(rows.at(-1)?.c??null)||meta.sourceSignature!==emaSourceSignature(rows)||records.length!==rows.length)return false;
+ if(!meta||meta.version!==1||meta.candleCount!==rows.length||meta.oldestTimestamp!==(rows[0]?.t??null)||meta.newestTimestamp!==(rows.at(-1)?.t??null)||meta.newestClose!==(rows.at(-1)?.c??null)||meta.sourceSignature!==emaSourceSignature(rows)||!Array.isArray(meta.periods)||meta.periods.length!==EMA_PERIODS.length||meta.periods.some((period,index)=>period!==EMA_PERIODS[index])||records.length!==rows.length)return false;
  for(let i=0;i<rows.length;i++){
   const record=byTime.get(rows[i].t);
   if(!record||record.sourceClose!==rows[i].c)return false;
@@ -225,7 +225,6 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},isHidden=(
  function startPostClosePatrol(){
   if(stopped||paused||isHidden()||patrolTimer)return;
   patrolTimer=setInterval(()=>{void runPostClosePatrol()},60000);
-  void runPostClosePatrol();
  }
  function stopPostClosePatrol(){if(patrolTimer){clearInterval(patrolTimer);patrolTimer=0}}
  async function runTask(task,backDB,marketDB){
