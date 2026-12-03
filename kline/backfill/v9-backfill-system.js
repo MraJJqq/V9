@@ -62,9 +62,23 @@ async function stageAndMerge(backDB,marketDB,key,tf,rows,metaPatch={}){
  let inserted=0;
  await new Promise((resolve,reject)=>{let tx;try{tx=marketDB.transaction([ROWS,META],"readwrite")}catch(e){reject(e);return}const store=tx.objectStore(ROWS),metaStore=tx.objectStore(META),metaReq=metaStore.get(key);let meta=null,ready=false,pending=valid.length,failed=false;
  const finish=()=>{if(!ready||pending||failed)return;const index=store.index("series"),countReq=index.count(key),firstReq=index.openCursor(IDBKeyRange.only(key),"next"),lastReq=index.openCursor(IDBKeyRange.only(key),"prev");let count,first,last,c=false,f=false,l=false;const save=()=>{if(!c||!f||!l)return;metaStore.put({...meta,id:key,source:"Gate USDT perpetual",schemaVersion:3,updatedAt:Date.now(),candleCount:count,oldestTimestamp:first?.value?.t??null,newestTimestamp:last?.value?.t??null,cacheMode:"indexeddb",...metaPatch})};countReq.onsuccess=()=>{count=countReq.result;c=true;save()};firstReq.onsuccess=()=>{first=firstReq.result;f=true;save()};lastReq.onsuccess=()=>{last=lastReq.result;l=true;save()};countReq.onerror=firstReq.onerror=lastReq.onerror=()=>{failed=true;try{tx.abort()}catch(_){}}};
- metaReq.onsuccess=()=>{meta=metaReq.result||{};ready=true;for(const row of valid){const id=key+"|"+row.t,req=store.get(id);req.onsuccess=()=>{if(!req.result){store.put({id,series:key,...row});inserted++}pending--;finish()};req.onerror=()=>{failed=true;try{tx.abort()}catch(_){}}}if(!valid.length)finish()};metaReq.onerror=()=>{failed=true;try{tx.abort()}catch(_){}};tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error||new Error("K-line merge transaction failed"))});
+ metaReq.onsuccess=()=>{meta=metaReq.result||{};ready=true;for(const row of valid){const id=key+"|"+row.t,req=store.get(id);req.onsuccess=()=>{if(!req.result||!isValidCandle(req.result,tf)){store.put({id,series:key,...row});inserted++}pending--;finish()};req.onerror=()=>{failed=true;try{tx.abort()}catch(_){}}}if(!valid.length)finish()};metaReq.onerror=()=>{failed=true;try{tx.abort()}catch(_){}};tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error||new Error("K-line merge transaction failed"))});
  await new Promise((resolve,reject)=>{let tx;try{tx=backDB.transaction([STAGING],"readwrite")}catch(e){reject(e);return}const s=tx.objectStore(STAGING);for(const row of valid)s.delete(key+"|"+row.t);tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error||new Error("Staging cleanup failed"))});
  return inserted;
+}
+async function verifyTwoHourSources(plan,backDB,marketDB,emit){
+ const contracts=[...new Set(plan.map(task=>task.contract))];
+ for(const contract of contracts){
+  const oneKey=keyOf(contract,"1H"),twoKey=keyOf(contract,"2H");
+  const [oneRaw,twoRaw]=await Promise.all([readAll(marketDB,ROWS,"series",oneKey),readAll(marketDB,ROWS,"series",twoKey)]);
+  const hourly=normalize(oneRaw.map(({id,series,...row})=>row),"1H"),actual=normalize(twoRaw.map(({id,series,...row})=>row),"2H"),expected=normalize(aggregate2H(hourly),"2H");
+  const byTime=new Map(actual.map(row=>[row.t,row]));let missingOrExtra=0,mismatches=0;
+  for(const row of expected){const found=byTime.get(row.t);if(!found){missingOrExtra++;continue}if(found.o!==row.o||found.h!==row.h||found.l!==row.l||found.c!==row.c||found.v!==row.v)mismatches++}
+  const expectedTimes=new Set(expected.map(row=>row.t));for(const row of actual)if(!expectedTimes.has(row.t))missingOrExtra++;
+  const verified=missingOrExtra===0&&mismatches===0,task=await readOne(backDB,TASKS,twoKey);
+  if(!verified&&task){const attempt=(task.attempt||0)+1,message="2H/1H source mismatch: missingOrExtra="+missingOrExtra+", OHLCV="+mismatches;await writeTask(backDB,{...task,status:"failed",attempt,nextRetryAt:Date.now()+retryDelay(attempt),lastError:message,updatedAt:Date.now()});await stageAndMerge(backDB,marketDB,twoKey,"2H",[],{historyComplete:false,latestGapStatus:"pending",requestStatus:"two-hour-source-verification-failed",lastError:message})}
+  emit({status:"backfill-two-hour-source-check",contract,verified,oneHourRows:hourly.length,twoHourRows:actual.length,expectedRows:expected.length,missingOrExtra,mismatches});
+ }
 }
 function retryDelay(attempt){return Math.min(300000,30000*2**Math.min(4,Math.max(0,attempt||0)))}
 
@@ -127,6 +141,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},isHidden=(
     }}
     emit({status:"backfill-started",total:plan.length,concurrency:CONCURRENCY});
     await Promise.all(Array.from({length:CONCURRENCY},worker));
+    if(canWork())await verifyTwoHourSources(plan,backDB,marketDB,emit);
     emit({status:"backfill-finished",total:plan.length,failed:failed.length,failedKeys:failed,interrupted:!canWork()});
     if(failed.length&&canWork()){const delay=Math.max(1000,Math.min(...failed.map(key=>(old.get(key)?.nextRetryAt||Date.now()+30000)-Date.now())));retryTimer=setTimeout(()=>{retryTimer=0;void start()},delay)}
    }catch(error){emit({status:"backfill-engine-failed",error:String(error?.message||error)})}
