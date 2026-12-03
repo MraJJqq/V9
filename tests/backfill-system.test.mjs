@@ -7,12 +7,6 @@ import { expectedLatestCandleTimestamp } from "../kline/gate-kline-controller.js
 const hour = 3600;
 const candle = (t, close=101) => [t, 5, close, close+2, close-2, close-1];
 const response = rows => ({ok:true,status:200,headers:{get:()=>null},json:async()=>rows});
-const waitFor = (events, name, timeout=20000) => new Promise((resolve,reject)=>{
- const timer=setTimeout(()=>reject(new Error("Timed out waiting for "+name)),timeout);
- const poll=()=>{const found=events.find(x=>x.status===name);if(found){clearTimeout(timer);resolve(found)}else setTimeout(poll,10)};
- poll();
-});
-
 async function openMarketDB(){
  return new Promise((resolve,reject)=>{
   const req=indexedDB.open("vegas-v9-market-cache",3);
@@ -45,9 +39,9 @@ test("independent backfill scans all five periods, preserves valid rows, and nev
  };
  const system=createV9BackfillSystem({instruments:[{symbol:"SIM",gateContract:"SIM_USDT"}],isHidden:()=>false,onState:s=>events.push(s)});
  try{
-  const finished=waitFor(events,"backfill-finished");
   await system.start();
-  const result=await finished;
+  const result=events.find(event=>event.status==="backfill-finished");
+  assert.ok(result,JSON.stringify(events));
   assert.equal(result.total,5);
   assert.equal(result.failed,0,JSON.stringify(events.filter(x=>x.status.includes("failed"))));
   const preserved=await readOne("candleRows",seeded.key+"|"+seeded.t);
