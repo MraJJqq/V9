@@ -104,22 +104,23 @@ test("engine retry uses increasing capped backoff across consecutive startup fai
  const events=[],system=createV9BackfillSystem({instruments:[],isHidden:()=>false,onState:s=>events.push(s)});
  const originalOpen=indexedDB.open.bind(indexedDB),originalSetTimeout=globalThis.setTimeout;
  const delays=[];let failCount=4;
- indexedDB.open=(...args)=>{if(failCount-->0)throw new Error("temporary IndexedDB startup failure");return originalOpen(...args)};
+ indexedDB.open=(...args)=>{if(failCount>0){failCount--;throw new Error("temporary IndexedDB startup failure")}return originalOpen(...args)};
  globalThis.setTimeout=(fn,delay,...args)=>{
   if(delay>=30000){delays.push({fn,delay,args});return {unref(){}}}
   return originalSetTimeout(fn,delay,...args);
  };
  try{
   for(let i=0;i<4;i++){
-   const before=events.filter(s=>s.status==="backfill-engine-failed").length;
-   await system.start();
-   assert.equal(events.filter(s=>s.status==="backfill-engine-failed").length,before+1);
-   const pending=delays.shift();
-   assert.equal(pending?.delay,[60000,120000,240000,300000][i]);
-   if(i<3){
-    pending.fn(...pending.args);
-    for(let n=0;n<50&&(events.filter(s=>s.status==="backfill-engine-failed").length<before+2||system.state.running);n++)await new Promise(resolve=>originalSetTimeout(resolve,5));
+   if(i===0)await system.start();
+   else{
+    const retry=delays.shift();
+    assert.ok(retry,"failed engine must have a retry timer");
+    retry.fn(...retry.args);
+    for(let n=0;n<100&&(events.filter(s=>s.status==="backfill-engine-failed").length<i+1||system.state.running);n++)await new Promise(resolve=>originalSetTimeout(resolve,5));
    }
+   assert.equal(events.filter(s=>s.status==="backfill-engine-failed").length,i+1);
+   const scheduled=delays.shift();
+   assert.equal(scheduled?.delay,[60000,120000,240000,300000][i]);
   }
  }finally{
   indexedDB.open=originalOpen;globalThis.setTimeout=originalSetTimeout;system.destroy();
