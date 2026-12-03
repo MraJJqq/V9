@@ -203,10 +203,10 @@ test("2H controller subscribes to Gate 1H websocket, renders live candles, and p
   const contract = "SIM_WS_2H_USDT", key = "gate-usdt:" + contract + ":2H";
   const start = utc("2026-11-21T22:00:00Z");
   const oldFetch = globalThis.fetch, oldNow = Date.now;
-  let rendered = [];
+  let rendered = [], emaRendered = [];
   const frame = { contentWindow: {
     setCandles: rows => { rendered = rows; },
-    setVegasEmaCandles: () => {},
+    setVegasEmaCandles: rows => { emaRendered = rows; },
     setHistoryStatus: () => {}
   }};
   const controller = createGateKlineController({ frame, instruments: [{ symbol: "SIM_WS_2H", gateContract: contract }], isHidden: () => false, enableHistoryBackfill: false });
@@ -226,6 +226,8 @@ test("2H controller subscribes to Gate 1H websocket, renders live candles, and p
     Date.now = () => Date.parse("2026-11-22T00:05:00Z");
     socket.message({ channel: "futures.candlesticks", event: "update", result: [{ n: "1h_" + contract, t: start + 2 * hour, o: 107, h: 109, l: 106, c: 108, v: 1 }] });
     assert.ok(rendered.some(row => row.t === start + 2 * hour), "new 2H bucket is displayed provisionally");
+    assert.ok(emaRendered.some(row => row.t === start), "closed 2H candle is supplied to EMA");
+    assert.equal(emaRendered.some(row => row.t === start + 2 * hour), false, "provisional 2H candle is excluded from EMA");
     await new Promise(resolve => setTimeout(resolve, 900));
     const closed = await readStore("candleRows", key + "|" + start);
     const provisional = await readStore("candleRows", key + "|" + (start + 2 * hour));
