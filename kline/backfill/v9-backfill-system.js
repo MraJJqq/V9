@@ -148,7 +148,9 @@ async function reconcileClosedHistory(contract,tf,key,backDB,marketDB,signal){
  const persistedClosed=persisted.filter(row=>row.t<=expectedLatestCandleTimestamp(tf));
  if(persistedClosed.length!==expected.length||persistedClosed.some((row,index)=>!sameOHLCV(row,expected[index])))throw new Error("Corrected historical K-line persistence verification failed");
  if(findCandleGaps(persisted,tf).length)throw new Error("Corrected historical K-line continuity verification failed");
- const emaRebuilt=corrected>0?await rebuildEmaAfterCorrection(marketDB,key,persisted):false;
+ const emaMeta=await readOne(marketDB,META,"ema|"+key);
+ const emaNeedsRebuild=corrected>0||!emaMeta||emaMeta.version!==1||emaMeta.candleCount!==persisted.length||emaMeta.oldestTimestamp!==(persisted[0]?.t??null)||emaMeta.newestTimestamp!==(persisted.at(-1)?.t??null)||emaMeta.newestClose!==(persisted.at(-1)?.c??null)||emaMeta.sourceSignature!==emaSourceSignature(persisted);
+ const emaRebuilt=emaNeedsRebuild?await rebuildEmaAfterCorrection(marketDB,key,persisted):false;
  return {checked:expected.length,corrected,emaRebuilt};
 }
 function lockRequest(db,mode,work){return new Promise((resolve,reject)=>{let tx;try{tx=db.transaction([LOCKS],mode)}catch(e){reject(e);return}work(tx.objectStore(LOCKS));tx.oncomplete=()=>resolve(true);tx.onerror=tx.onabort=()=>reject(tx.error||new Error("Backfill lease transaction failed"))})}
