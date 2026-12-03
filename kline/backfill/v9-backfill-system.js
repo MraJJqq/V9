@@ -179,14 +179,14 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},isHidden=(
  const owner=globalThis.crypto?.randomUUID?.()||("v9-backfill-"+Date.now()+"-"+Math.random().toString(36).slice(2));
  const emit=s=>{try{onState(s)}catch(_){}};
  const canWork=()=>canSchedule()&&!leaseLost;
- let patrolTimer=0,patrolBusy=false;
+ let patrolTimer=0,patrolBusy=false,patrolAbort=null;
  const checkedClosed=new Map();
  async function runPostClosePatrol(){
   if(!canSchedule()||running||patrolBusy)return;
   patrolBusy=true;
   const patrolOwner=owner+"-closed-candle-patrol";
   let backDB=null,marketDB=null,lease=false;
-  const signal=new AbortController();
+  const signal=new AbortController();patrolAbort=signal;
   try{
    backDB=await openBackfillDB();marketDB=await openMarketDB();
    lease=await acquireLease(backDB,patrolOwner);
@@ -194,7 +194,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},isHidden=(
    const plan=buildPatrolPlan(instruments,"","4H");
    for(const task of plan){
     if(!canSchedule()||signal.signal.aborted)break;
-    const {contract,timeframe:tf,key}=task,target=expectedLatestCandleTimestamp(tf),stamp=key+"|"+target;
+    const {contract,timeframe:tf,key}=task,target=expectedLatestCandleTimestamp(tf);
     if(checkedClosed.get(key)===target)continue;
     try{
      const local=normalize((await readAll(marketDB,ROWS,"series",key)).map(({id,series,...row})=>row),tf);
@@ -219,7 +219,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},isHidden=(
   }catch(error){emit({status:"post-close-patrol-failed",error:String(error?.message||error)})}
   finally{
    if(lease&&backDB)try{await releaseLease(backDB,patrolOwner)}catch(_){}
-   backDB?.close();marketDB?.close();patrolBusy=false;
+   backDB?.close();marketDB?.close();patrolBusy=false;if(patrolAbort===signal)patrolAbort=null;
   }
  }
  function startPostClosePatrol(){
@@ -319,8 +319,8 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},isHidden=(
    return {generatedAt:new Date().toISOString(),database:BACKFILL_DB,databaseVersion:BACKFILL_VERSION,expectedSeries:instruments.length*TF.length,totalTasks:tasks.length,statusCounts,stagedRows:staged.length,activeLease:!!lease&&lease.expiresAt>Date.now(),leaseExpiresAt:lease?.expiresAt??null,tasks:tasks.map(task=>({symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,status:task.status,attempt:task.attempt||0,nextRetryAt:task.nextRetryAt||0,lastError:task.lastError||null,result:task.result||null}))};
   }finally{db.close()}
  }
- function suspend(){paused=true;stopPostClosePatrol();abort?.abort("page-hidden");clearRetry()}
+ function suspend(){paused=true;stopPostClosePatrol();patrolAbort?.abort("page-hidden");abort?.abort("page-hidden");clearRetry()}
  function resume(){if(stopped||isHidden())return;paused=false;startPostClosePatrol();if(running){void runPromise?.finally(()=>{if(canSchedule())void start()});return}void start()}
- function destroy(){stopped=true;paused=true;stopPostClosePatrol();abort?.abort("destroyed");clearRetry()}
+ function destroy(){stopped=true;paused=true;stopPostClosePatrol();patrolAbort?.abort("destroyed");abort?.abort("destroyed");clearRetry()}
  return Object.freeze({start,suspend,resume,destroy,exportDiagnostics,get state(){return Object.freeze({running,paused,stopped})}});
 }
