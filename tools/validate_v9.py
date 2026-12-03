@@ -151,7 +151,7 @@ if "modules/logo/host.css" in index_source:
     fail("index.html still loads the Logo-specific host stylesheet")
 
 controller = (ROOT / "kline/gate-kline-controller.js").read_text(encoding="utf-8")
-latest_write = controller.find('await write(key,freshRows,cached.historyBoundaryReached===true,"latest-data-updated")')
+latest_write = controller.find('await write(key,freshRows,cached.historyBoundaryReached===true,enableHistoryBackfill?"latest-data-updated":"latest-data-updated-independent")')
 gap_repair = controller.find("const repaired=await repairGaps(c,tf,merged)")
 latest_ema = controller.find("await updateEmaCache(key,repaired)")
 if min(latest_write, latest_ema, gap_repair) < 0 or not (latest_write < gap_repair < latest_ema):
@@ -187,9 +187,9 @@ if "discardedLegacyArray" not in controller:
 
 
 # All static CSS/JS entry resources use one cache-busting release token.
-STATIC_ASSET_VERSION = "v9-static-20261130-18"
-KLINE_SYNC_VERSION = "v9-local-kline-20261202-3"
-APP_UPDATE_VERSION = "v9-20261202-3"
+STATIC_ASSET_VERSION = "v9-static-20261203-19"
+KLINE_SYNC_VERSION = "v9-local-kline-20261203-19"
+APP_UPDATE_VERSION = "v9-20261203-19"
 static_versions = set()
 static_version_sources = {}
 for page in html_files:
@@ -227,8 +227,8 @@ if "twoHourRangeWindows" not in controller or "twoHourRangeWindows(from,to)" not
 kline_tests = (ROOT / "tests/kline-controller.test.mjs").read_text(encoding="utf-8")
 if '2H historical gap windows include the second 1H candle' not in kline_tests:
     fail("2H historical gap paging boundary test is missing")
-if "items.length===1&&isCurrent&&first.t===currentHour" not in controller:
-    fail("the active 2H bucket must preserve its current partial 1H candle")
+if "items.length===1&&isCurrent&&first.t===currentHour" in controller:
+    fail("2H candles must never be emitted from an incomplete 1H pair")
 if 'let page=await older(c,tf,rows[0].t);' not in controller or 'older(c,tf,rows[0].t,true)' not in controller:
     fail("historical boundary must be confirmed by probing the complete earlier range")
 if "Number.isFinite(v)" not in controller or "v:first.v+second.v" not in controller:
