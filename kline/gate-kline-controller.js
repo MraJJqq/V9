@@ -91,7 +91,8 @@ const normalize=(rows,tf="1H")=>{
  }
  return [...unique.values()].sort((a,b)=>a.t-b.t);
 };
-export const mergeCandleRows=(...groups)=>{const m=new Map();for(const g of groups)for(const c of g||[]){const old=m.get(c.t);if(!old||((Number(c._wsReceivedAt)||0)>=(Number(old._wsReceivedAt)||0)))m.set(c.t,c)}return [...m.values()].sort((a,b)=>a.t-b.t)};\nconst merge=mergeCandleRows;
+export const mergeCandleRows=(...groups)=>{const m=new Map();for(const g of groups)for(const c of g||[]){const old=m.get(c.t);if(!old||((Number(c._wsReceivedAt)||0)>=(Number(old._wsReceivedAt)||0)))m.set(c.t,c)}return [...m.values()].sort((a,b)=>a.t-b.t)};
+const merge=mergeCandleRows;
 export function isHistorySnapshotVerified(meta,rows,tf,now=Date.now()){
  const valid=normalize(rows,tf);
  return meta?.cacheMode==="indexeddb"&&meta.historyBoundaryReached===true&&meta.historyComplete===true&&meta.latestGapStatus==="clear"&&
