@@ -115,6 +115,12 @@ export function aggregate2H(rows,now=Date.now()){
  }
  return out;
 }
+export function aggregate2HLive(rows,now=Date.now()){
+ const currentHour=Math.floor(now/3600000)*3600,start=Math.floor(currentHour/7200)*7200;
+ const items=merge(rows).filter(row=>row.t>=start&&row.t<=currentHour&&row.t<start+7200);
+ if(!items.length)return [];
+ return [{t:start,o:items[0].o,h:Math.max(...items.map(row=>row.h)),l:Math.min(...items.map(row=>row.l)),c:items[items.length-1].c,v:items.reduce((sum,row)=>sum+row.v,0)}];
+}
 function openDB(){return new Promise((resolve,reject)=>{if(!("indexedDB"in window))return reject(new Error("IndexedDB unavailable; durable K-line cache cannot start"));const q=indexedDB.open(DB_NAME,DB_VERSION);q.onupgradeneeded=()=>{const db=q.result;if(!db.objectStoreNames.contains(STORE)){const rows=db.createObjectStore(STORE,{keyPath:"id"});rows.createIndex("series","series",{unique:false})}if(!db.objectStoreNames.contains(META_STORE))db.createObjectStore(META_STORE,{keyPath:"id"});if(!db.objectStoreNames.contains(EMA_STORE)){const ema=db.createObjectStore(EMA_STORE,{keyPath:"id"});ema.createIndex("series","series",{unique:false})}if(!db.objectStoreNames.contains(LEGACY_STORE))db.createObjectStore(LEGACY_STORE,{keyPath:"id"})};q.onsuccess=()=>{q.result.onversionchange=()=>q.result.close();resolve(q.result)};q.onerror=()=>reject(q.error||new Error("IndexedDB open failed"));q.onblocked=()=>reject(new Error("IndexedDB upgrade blocked"))})}
 function calculateEmaRows(rows){return calculateVegasEma(rows)}
 async function ensureEmaSeries(key,rows,db){
@@ -241,7 +247,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    return false;
   }
  }
- let symbol="",contract="",timeframe="4H",candles=[],complete=false,ws=null,retryTimer=0,pingTimer=0,stopped=false,selection=0,wsSubscription=null,writeTimer=0,loadedKey="";
+ let symbol="",contract="",timeframe="4H",candles=[],twoHourHourly=[],complete=false,ws=null,retryTimer=0,pingTimer=0,stopped=false,selection=0,wsSubscription=null,writeTimer=0,loadedKey="";
  const pendingWrites=new Map(),requestControllers=new Set(),latestJobs=new Map(),latestCheckedAt=new Map(),backfillJobs=new Set();
  let queueRunning=false,queueRestartRequested=false,paused=false,historyRetryTimer=0,historyRoundTimer=0;
  const completed=new Set(),failed=new Map(),retryAttempts=new Map(),retryDueAt=new Map();
@@ -389,7 +395,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   return rows;
  }
  function isActive(c,tf){return !stopped&&c===contract&&tf===timeframe}
- function render(rows,token=selection,tf=timeframe,emaValues=null,deferEma=false){if(stopped||token!==selection||tf!==timeframe)return;const w=frame?.contentWindow;if(!w)return;w.setCandles?.(rows);if(emaValues)w.setVegasEmaCandles?.(rows,emaValues);else if(deferEma)w.setVegasEmaCandles?.([],{});else w.setVegasEmaCandles?.(rows);w.setHistoryStatus?.(symbol,rows.length,complete,complete?"ready":"loading","",tf)}
+ function render(rows,token=selection,tf=timeframe,emaValues=null,deferEma=false){if(stopped||token!==selection||tf!==timeframe)return;const w=frame?.contentWindow;if(!w)return;const live=tf==="2H"?aggregate2HLive(twoHourHourly):[],displayRows=live.length?merge(rows.filter(row=>row.t!==live[0].t),live):rows;w.setCandles?.(displayRows);if(live.length)w.setVegasEmaCandles?.(displayRows);else if(emaValues)w.setVegasEmaCandles?.(displayRows,emaValues);else if(deferEma)w.setVegasEmaCandles?.([],{});else w.setVegasEmaCandles?.(displayRows);w.setHistoryStatus?.(symbol,displayRows.length,complete,complete?"ready":"loading","",tf)}
  async function repairGaps(c,tf,source){
   let rows=source,guard=0;const key=keyOf(c,tf);
   while(canWork()&&guard++<10000){
@@ -457,10 +463,10 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   return snapshot;
  }
  function sendSubscription(event,sub){if(!ws||ws.readyState!==WebSocket.OPEN||!sub)return;ws.send(JSON.stringify({time:Math.floor(Date.now()/1000),channel:"futures.candlesticks",event,payload:[INTERVALS[sub.timeframe],sub.contract]}))}
- function setSubscription(){if(!canWork()||!contract||!ws||ws.readyState!==WebSocket.OPEN)return;const next={contract,timeframe};if(wsSubscription&&wsSubscription.contract===next.contract&&wsSubscription.timeframe===next.timeframe)return;if(wsSubscription)sendSubscription("unsubscribe",wsSubscription);wsSubscription=null;if(timeframe==="2H"||timeframe==="D")return;sendSubscription("subscribe",next);wsSubscription=next}
+ function setSubscription(){if(!canWork()||!contract||!ws||ws.readyState!==WebSocket.OPEN)return;const next={contract,timeframe};if(wsSubscription&&wsSubscription.contract===next.contract&&wsSubscription.timeframe===next.timeframe)return;if(wsSubscription)sendSubscription("unsubscribe",wsSubscription);wsSubscription=null;if(timeframe==="D")return;sendSubscription("subscribe",next);wsSubscription=next}
  function closeWS(){if(retryTimer)clearTimeout(retryTimer);if(pingTimer)clearInterval(pingTimer);if(wsWatchdogTimer)clearInterval(wsWatchdogTimer);retryTimer=pingTimer=wsWatchdogTimer=0;const old=ws;if(old){sendSubscription("unsubscribe",wsSubscription);old.onclose=null;try{old.close()}catch(_){}}ws=null;wsSubscription=null}
  function current(token=selection){return !stopped&&token===selection}
- function subscribe(){if(!canWork()||!contract||timeframe==="2H"||timeframe==="D")return;if(!ws){try{const socket=new WebSocket(WS_URL);ws=socket;socket.onopen=()=>{if(ws!==socket||!canWork())return;lastPongAt=Date.now();pingTimer=setInterval(()=>{if(ws===socket&&socket.readyState===WebSocket.OPEN)socket.send(JSON.stringify({time:Math.floor(Date.now()/1000),channel:"futures.ping"}))},20000);wsWatchdogTimer=setInterval(()=>{if(ws===socket&&socket.readyState===WebSocket.OPEN&&Date.now()-lastPongAt>65000){try{socket.close()}catch(_){}}},20000);wsSubscription=null;setSubscription()};socket.onmessage=e=>{if(ws!==socket||!canWork())return;let message;try{message=JSON.parse(e.data)}catch(_){return}if(message.channel==="futures.pong"||message.event==="pong"){lastPongAt=Date.now();return}if(message.channel!=="futures.candlesticks"||message.event!=="update"||!Array.isArray(message.result))return;const first=message.result[0],identity=String(first?.n||""),separator=identity.indexOf("_");const rawInterval=separator>0?identity.slice(0,separator):first?.i||first?.interval;const rawContract=separator>0?identity.slice(separator+1):first?.contract;if(rawContract!==contract||rawInterval!==INTERVALS[timeframe])return;const incoming=normalize(message.result,timeframe);if(!incoming.length)return;const token=selection,c=contract,tf=timeframe;candles=mergeLive(candles,incoming);loadedKey=keyOf(c,tf);scheduleWrite(keyOf(c,tf),incoming,complete);render(candles,token,tf)};socket.onclose=()=>{if(ws===socket){ws=null;wsSubscription=null;if(pingTimer)clearInterval(pingTimer);if(wsWatchdogTimer)clearInterval(wsWatchdogTimer);pingTimer=wsWatchdogTimer=0;if(canWork())retryTimer=setTimeout(subscribe,3000)}};socket.onerror=()=>{try{socket.close()}catch(_){}}}catch(_){retryTimer=setTimeout(subscribe,5000);return}}setSubscription()}
+ function subscribe(){if(!canWork()||!contract||timeframe==="D")return;if(!ws){try{const socket=new WebSocket(WS_URL);ws=socket;socket.onopen=()=>{if(ws!==socket||!canWork())return;lastPongAt=Date.now();pingTimer=setInterval(()=>{if(ws===socket&&socket.readyState===WebSocket.OPEN)socket.send(JSON.stringify({time:Math.floor(Date.now()/1000),channel:"futures.ping"}))},20000);wsWatchdogTimer=setInterval(()=>{if(ws===socket&&socket.readyState===WebSocket.OPEN&&Date.now()-lastPongAt>65000){try{socket.close()}catch(_){}}},20000);wsSubscription=null;setSubscription()};socket.onmessage=e=>{if(ws!==socket||!canWork())return;let message;try{message=JSON.parse(e.data)}catch(_){return}if(message.channel==="futures.pong"||message.event==="pong"){lastPongAt=Date.now();return}if(message.channel!=="futures.candlesticks"||message.event!=="update"||!Array.isArray(message.result))return;const first=message.result[0],identity=String(first?.n||""),separator=identity.indexOf("_");const rawInterval=separator>0?identity.slice(0,separator):first?.i||first?.interval;const rawContract=separator>0?identity.slice(separator+1):first?.contract,expectedInterval=INTERVALS[timeframe];if(rawContract!==contract||rawInterval!==expectedInterval)return;const token=selection,c=contract,tf=timeframe;if(tf==="2H"){const incoming=normalize(message.result,"1H");if(!incoming.length)return;twoHourHourly=merge(twoHourHourly,incoming);const closed=aggregate2H(twoHourHourly),changed=closed.filter(row=>{const old=candles.find(item=>item.t===row.t);return !old||old.o!==row.o||old.h!==row.h||old.l!==row.l||old.c!==row.c||old.v!==row.v});if(changed.length){candles=merge(candles,closed);loadedKey=keyOf(c,tf);scheduleWrite(keyOf(c,tf),changed,complete)}render(candles,token,tf);return}const incoming=normalize(message.result,tf);if(!incoming.length)return;candles=mergeLive(candles,incoming);loadedKey=keyOf(c,tf);scheduleWrite(keyOf(c,tf),incoming,complete);render(candles,token,tf)};socket.onclose=()=>{if(ws===socket){ws=null;wsSubscription=null;if(pingTimer)clearInterval(pingTimer);if(wsWatchdogTimer)clearInterval(wsWatchdogTimer);pingTimer=wsWatchdogTimer=0;if(canWork())retryTimer=setTimeout(subscribe,3000)}};socket.onerror=()=>{try{socket.close()}catch(_){}}}catch(_){retryTimer=setTimeout(subscribe,5000);return}}setSubscription()}
  async function runBackfillPeriod(c,tf){
   const key=keyOf(c,tf),cached=await read(key);
   if(!canWork())return;
@@ -650,6 +656,10 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    const cachedEma=await readEmaSeries(keyOf(c,tf),candles,await getDB());
    if(!current(token)||!canWork())return false;
    if(candles.length)frame?.contentWindow?.setVegasEmaCandles?.(candles,cachedEma||undefined);
+   if(tf==="2H"){
+    try{twoHourHourly=merge(await latest(c,8,"1H"),twoHourHourly);if(!current(token)||!canWork())return false;render(candles,token,tf)}
+    catch(error){onState({symbol,contract:c,timeframe:tf,status:"2h-live-seed-failed",error:String(error?.message||error)})}
+   }
    subscribe();
    // Fetch/render the active series independently before background full-history pagination.
    await updateLatest(c,tf,token,forceLatest);
