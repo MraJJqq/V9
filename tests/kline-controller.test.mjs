@@ -751,7 +751,6 @@ test("full 110-series patrol isolates one failed series and completes the remain
   const now = Date.now();
   const oldFetch = globalThis.fetch;
   let failedOnce = false;
-  const hourlyRequestCounts = new Map();
   const states = [];
   let pauseFirstRound = true, duplicateSelectPromise = null, controller;
   controller = createGateKlineController({
@@ -785,11 +784,11 @@ test("full 110-series patrol isolates one failed series and completes the remain
     // Gate's 1h endpoint serves both 1H and 2H series; 2H aggregation needs complete hourly pairs.
     const last1H = expectedFor("1H");
     const last2H = expectedFor("2H");
-    const rows1H = [candle(last1H - 2 * hour), candle(last1H - hour), candle(last1H)];
-    const rows2H = Array.from({ length: 6 }, (_, index) => candle(last2H - 2 * 7200 + index * hour));
-    const hourlyRequestCount = (hourlyRequestCounts.get(contract) || 0) + 1;
-    hourlyRequestCounts.set(contract, hourlyRequestCount);
-    return response(hourlyRequestCount === 1 ? rows1H : rows2H);
+    const start = Math.min(last1H, last2H) - 4 * hour;
+    const end = Math.max(last1H, last2H) + hour;
+    const hourlyRows = [];
+    for (let timestamp = start; timestamp <= end; timestamp += hour) hourlyRows.push(candle(timestamp));
+    return response(hourlyRows);
   };
   try {
     const selecting = controller.select(active.symbol, active.gateContract, "4H");
