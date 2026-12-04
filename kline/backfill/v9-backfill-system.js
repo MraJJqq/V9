@@ -1,9 +1,11 @@
-import { aggregate2H, buildPatrolPlan, expectedLatestCandleTimestamp, findCandleGaps, isValidCandle, twoHourRangeWindows } from "../gate-kline-controller.js?v=v9-local-kline-20261203-19";
+import { aggregate2H, buildPatrolPlan, expectedLatestCandleTimestamp, findCandleGaps, isValidCandle, twoHourRangeWindows } from "../gate-kline-controller.js?v=v9-local-kline-20261204-1";
 
 const MARKET_DB="vegas-v9-market-cache", MARKET_VERSION=3, BACKFILL_DB="vegas-v9-backfill", BACKFILL_VERSION=2;
 const ROWS="candleRows", META="seriesMeta", TASKS="tasks", STAGING="staging", LOCKS="locks";
 const API="https://api.gateio.ws/api/v4/futures/usdt", PAGE=2000, CONCURRENCY=2;
 const TF=Object.freeze(["1H","2H","4H","8H","D"]);
+export const POST_CLOSE_RECHECK_MS=15*60*1000;
+export function shouldRecheckClosedCandle(previous,target,now=Date.now(),interval=POST_CLOSE_RECHECK_MS){return !previous||previous.target!==target||now-(Number(previous.checkedAt)||0)>=interval;}
 const STEP=Object.freeze({"1H":3600,"2H":7200,"4H":14400,"8H":28800,"D":86400});
 const INTERVAL=Object.freeze({"1H":"1h","2H":"1h","4H":"4h","8H":"8h","D":"1d"});
 const offset=tf=>tf==="D"?57600:0;
@@ -163,7 +165,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
    for(const task of plan){
     if(!canSchedule()||signal.signal.aborted)break;
     const {contract,timeframe:tf,key}=task,target=expectedLatestCandleTimestamp(tf);
-    if(checkedClosed.get(key)===target)continue;
+    const priorCheck=checkedClosed.get(key);if(!shouldRecheckClosedCandle(priorCheck,target))continue;
     try{
      const local=normalize((await readAll(marketDB,ROWS,"series",key)).map(({id,series,...row})=>row),tf);
      const cached=local.find(row=>row.t===target);
@@ -175,7 +177,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
      const actual=persisted.find(row=>row.t===target);
      if(!sameOHLCV(actual,gateRows[0]))throw new Error("Latest closed K-line persistence verification failed");
      if(changed)await onSeriesUpdated({contract,timeframe:tf,key,reason:"post-close-correction"});
-     checkedClosed.set(key,target);
+     checkedClosed.set(key,{target,checkedAt:Date.now()});
      emit({status:"post-close-reconciliation",symbol:task.symbol,contract,timeframe:tf,target,corrected:changed?1:0,verified:true});
     }catch(error){
      emit({status:"post-close-reconciliation-failed",symbol:task.symbol,contract,timeframe:tf,target,error:String(error?.message||error)});
