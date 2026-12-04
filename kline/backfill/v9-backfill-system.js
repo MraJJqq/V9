@@ -282,7 +282,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
   while(canWork()){
    const acquired=await acquireLease(backDB,seriesOwner,task.key);
    if(acquired){
-    const timer=setInterval(()=>{void renewLease(backDB,seriesOwner,task.key).then(ok=>{if(!ok){leaseLost=true;abort?.abort("series-lease-lost");emit({status:"backfill-series-lease-lost",key:task.key})}}).catch(error=>{leaseLost=true;abort?.abort("series-lease-error");emit({status:"backfill-series-lease-error",key:task.key,error:String(error?.message||error)})})},20000);
+    const timer=setInterval(()=>{void renewLease(backDB,seriesOwner,task.key).then(ok=>{if(!ok){leaseLost=true;abort?.abort("series-lease-lost");emit({status:"backfill-series-lease-lost",key:task.key})}}).catch(error=>{leaseLost=true;abort?.abort("series-lease-error");emit({status:"backfill-series-lease-error",key:task.key,error:String(error?.message||error)})})},25000);
     try{return await runTask(task,backDB,marketDB)}
     finally{clearInterval(timer);try{await releaseLease(backDB,seriesOwner,task.key)}catch(_){}}
    }
