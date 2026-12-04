@@ -96,7 +96,9 @@ const normalize=(rows,tf="1H")=>{
  return [...unique.values()].sort((a,b)=>a.t-b.t);
 };
 const candleSourceTime=row=>Math.max(Number(row?._wsReceivedAt)||0,Number(row?._restRequestedAt)||0);
-export const mergeCandleRows=(...groups)=>{const m=new Map();for(const g of groups)for(const c of g||[]){const old=m.get(c.t);if(!old||candleSourceTime(c)>=candleSourceTime(old))m.set(c.t,c)}return [...m.values()].sort((a,b)=>a.t-b.t)};
+const candleSourcePriority=row=>Number(row?._wsReceivedAt)>0?2:Number(row?._restRequestedAt)>0?1:0;
+const candleSourceWins=(candidate,current)=>candleSourceTime(candidate)>candleSourceTime(current)||(candleSourceTime(candidate)===candleSourceTime(current)&&candleSourcePriority(candidate)>=candleSourcePriority(current));
+export const mergeCandleRows=(...groups)=>{const m=new Map();for(const g of groups)for(const c of g||[]){const old=m.get(c.t);if(!old||candleSourceWins(c,old))m.set(c.t,c)}return [...m.values()].sort((a,b)=>a.t-b.t)};
 const merge=mergeCandleRows;
 export function isHistorySnapshotVerified(meta,rows,tf,now=Date.now()){
  const valid=normalize(rows,tf);
@@ -341,7 +343,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
      cr.onsuccess=()=>{count=cr.result;cd=true;save()};fr.onsuccess=()=>{first=fr.result;fd=true;save()};rr.onsuccess=()=>{last=rr.result;rd=true;save()};cr.onerror=fr.onerror=rr.onerror=()=>fail(new Error("IndexedDB cache index update failed"));
     };
     if(!pending)finishRows();
-    for(const row of rows){const id=key+"|"+row.t,req=rowsStore.get(id);req.onsuccess=()=>{const old=req.result,olderSourceUpdate=old&&candleSourceTime(old)>candleSourceTime(row);if(!olderSourceUpdate&&(!old||old.o!==row.o||old.h!==row.h||old.l!==row.l||old.c!==row.c||old.v!==row.v||candleSourceTime(old)!==candleSourceTime(row)))rowsStore.put({id,series:key,...row});pending--;finishRows()};req.onerror=()=>fail(req.error||tx.error)}
+    for(const row of rows){const id=key+"|"+row.t,req=rowsStore.get(id);req.onsuccess=()=>{const old=req.result;if(!old||(candleSourceWins(row,old)&&(old.o!==row.o||old.h!==row.h||old.l!==row.l||old.c!==row.c||old.v!==row.v)))rowsStore.put({id,series:key,...row});pending--;finishRows()};req.onerror=()=>fail(req.error||tx.error)}
    };
    legacyReq.onsuccess=()=>{lr=true;apply()};metaReq.onsuccess=()=>{mr=true;apply()};legacyReq.onerror=metaReq.onerror=()=>fail(tx.error);tx.oncomplete=()=>{memoryCache.delete(key);memoryCacheIncomplete.delete(key);resolve()};tx.onerror=tx.onabort=()=>fail(tx.error||new Error("IndexedDB write transaction failed"))
   })}catch(error){putMemory(key,memoryCache.get(key)||{},rows,done,status,String(error?.message||error));markDBUnavailable(error);onState({status:"cache-write-failed",key,mode:"memory-fallback",error:String(error?.message||error)});return}
