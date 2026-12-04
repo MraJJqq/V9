@@ -197,7 +197,11 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
    rows.at(-1).t>=expectedLatestCandleTimestamp(task.timeframe)&&findCandleGaps(rows,task.timeframe).length===0;
  }
  async function runTask(task,backDB,marketDB){
-  const {symbol,contract,timeframe:tf,key}=task;const staged=await readAll(backDB,STAGING,"series",key);if(staged.length)await stageAndMerge(backDB,marketDB,key,tf,staged.map(({id,series,...row})=>row));let rows=normalize((await readAll(marketDB,ROWS,"series",key)).map(({id,series,...r})=>r),tf),meta=await readOne(marketDB,META,key)||{};
+  const {symbol,contract,timeframe:tf,key}=task;const staged=await readAll(backDB,STAGING,"series",key);if(staged.length)await stageAndMerge(backDB,marketDB,key,tf,staged.map(({id,series,...row})=>row));const rawRows=await readAll(marketDB,ROWS,"series",key);let rows=normalize(rawRows.map(({id,series,...r})=>r),tf),meta=await readOne(marketDB,META,key)||{};
+  if(meta.candleCount!==rows.length||meta.oldestTimestamp!==(rows[0]?.t??null)||meta.newestTimestamp!==(rows.at(-1)?.t??null)||rawRows.length!==rows.length){
+   await new Promise((resolve,reject)=>{let tx;try{tx=marketDB.transaction([ROWS,META],"readwrite")}catch(error){reject(error);return}const store=tx.objectStore(ROWS);for(const row of rawRows)if(!isValidCandle(row,tf))store.delete(row.id);tx.objectStore(META).put({...meta,id:key,candleCount:rows.length,oldestTimestamp:rows[0]?.t??null,newestTimestamp:rows.at(-1)?.t??null,updatedAt:Date.now(),metadataReconciledAt:Date.now()});tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error||new Error("K-line metadata reconciliation failed"))});
+   meta=await readOne(marketDB,META,key)||meta;
+  }
   if(Number.isFinite(task.historyCursor)&&rows.length&&rows[0].t>task.historyCursor)throw new Error("Persisted history is behind the saved backfill cursor");
   await stageAndMerge(backDB,marketDB,key,tf,[],{historyComplete:false,latestGapStatus:"pending",requestStatus:"backfill-running"});
   const latest=await fetchRows(contract,tf,abort.signal,undefined,undefined,rows.length?3:PAGE);
