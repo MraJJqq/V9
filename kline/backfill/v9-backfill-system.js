@@ -115,7 +115,7 @@ async function verifyTwoHourSources(plan,backDB,marketDB,emit,failed,onSeriesUpd
   }
   if(oneHourSourceVerified&&expected.length)removedUnpairedRows=await removeUnpairedTwoHourRows(marketDB,twoKey,expectedTimes);
   if(corrections.length||removedUnpairedRows){
-   const handoff=await onSeriesUpdated({contract,timeframe:"2H",key:twoKey,reason:"two-hour-source-correction"});
+   const handoff=await onSeriesUpdated({contract,timeframe:"2H",key:twoKey,reason:removedUnpairedRows?"two-hour-unpaired-cleanup":"two-hour-source-correction"});
    if(handoff?.emaUpdated===false)throw new Error("2H EMA cache failed verification after source correction");
   }
   const persisted=await readAll(marketDB,ROWS,"series",twoKey);
