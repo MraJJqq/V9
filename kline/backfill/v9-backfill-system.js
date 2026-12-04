@@ -194,9 +194,10 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
  }
  function stopPostClosePatrol(){if(patrolTimer){clearInterval(patrolTimer);patrolTimer=0}}
  async function isSeriesComplete(task,marketDB,prior){
-  if(prior?.status!=="completed")return false;
+  if(prior?.status!=="completed"&&prior?.status!=="failed")return false;
   const raw=await readAll(marketDB,ROWS,"series",task.key),rows=normalize(raw.map(({id,series,...row})=>row),task.timeframe),meta=await readOne(marketDB,META,task.key);
-  if(meta&&(meta.candleCount!==rows.length||meta.oldestTimestamp!==(rows[0]?.t??null)||meta.newestTimestamp!==(rows.at(-1)?.t??null))){
+  const metadataMismatch=!meta||meta.candleCount!==rows.length||meta.oldestTimestamp!==(rows[0]?.t??null)||meta.newestTimestamp!==(rows.at(-1)?.t??null);
+  if(raw.length!==rows.length||metadataMismatch){
    await new Promise((resolve,reject)=>{let tx;try{tx=marketDB.transaction([ROWS,META],"readwrite")}catch(error){reject(error);return}const store=tx.objectStore(ROWS);for(const row of raw)if(!isValidCandle(row,task.timeframe))store.delete(row.id);tx.objectStore(META).put({...meta,id:task.key,candleCount:rows.length,oldestTimestamp:rows[0]?.t??null,newestTimestamp:rows.at(-1)?.t??null,updatedAt:Date.now(),metadataReconciledAt:Date.now()});tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error||new Error("K-line metadata reconciliation failed"))});
   }
   return !!meta&&meta.historyComplete===true&&rows.length>0&&
@@ -288,12 +289,12 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
     async function worker(){while(canWork()){
       const task=queue.shift();if(!task)return;
       const prior=old.get(task.key);
-      if(prior?.status==="failed"&&prior.nextRetryAt>Date.now()){const local=normalize((await readAll(marketDB,ROWS,"series",task.key)).map(({id,series,...row})=>row),task.timeframe),meta=await readOne(marketDB,META,task.key)||{};failed.push(task.key);emit({status:"backfill-series-deferred",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,reason:"retry-backoff",localRows:local.length,gapCount:findCandleGaps(local,task.timeframe).length,latestCovered:local.length>0&&local.at(-1).t>=expectedLatestCandleTimestamp(task.timeframe),historyBoundaryReached:meta.historyBoundaryReached===true,nextRetryAt:prior.nextRetryAt});continue}
       if(await isSeriesComplete(task,marketDB,prior)){
-       await writeTask(backDB,{id:task.key,...task,...prior,status:"completed",updatedAt:Date.now()});
+       await writeTask(backDB,{id:task.key,...task,...prior,status:"completed",nextRetryAt:0,updatedAt:Date.now()});
        emit({status:"backfill-series-skipped",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,reason:"verified-complete-cache"});
        continue;
       }
+      if(prior?.status==="failed"&&prior.nextRetryAt>Date.now()){const local=normalize((await readAll(marketDB,ROWS,"series",task.key)).map(({id,series,...row})=>row),task.timeframe),meta=await readOne(marketDB,META,task.key)||{};failed.push(task.key);emit({status:"backfill-series-deferred",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,reason:"retry-backoff",localRows:local.length,gapCount:findCandleGaps(local,task.timeframe).length,latestCovered:local.length>0&&local.at(-1).t>=expectedLatestCandleTimestamp(task.timeframe),historyBoundaryReached:meta.historyBoundaryReached===true,nextRetryAt:prior.nextRetryAt});continue}
       await writeTask(backDB,{id:task.key,...task,status:"running",historyCursor:task.historyCursor??prior?.historyCursor??null,updatedAt:Date.now()});
       try{
        const result=await runTask(task,backDB,marketDB);
