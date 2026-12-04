@@ -107,19 +107,24 @@ async function verifyTwoHourSources(plan,backDB,marketDB,emit,failed,onSeriesUpd
    oneMeta.candleCount===hourly.length&&oneMeta.oldestTimestamp===(hourly[0]?.t??null)&&
    oneMeta.newestTimestamp===(hourly.at(-1)?.t??null)&&hourly.length>0&&
    hourly.at(-1).t>=expectedLatestCandleTimestamp("1H")&&findCandleGaps(hourly,"1H").length===0;
-  let removedUnpairedRows=0;
-  let actual=normalize(twoRaw.map(({id,series,...row})=>row),"2H");
+  let actual=normalize(twoRaw.map(({id,series,...row})=>row),"2H"),removedUnpairedRows=0;
   let byTime=new Map(actual.map(row=>[row.t,row]));
   const corrections=expected.filter(row=>!sameOHLCV(byTime.get(row.t),row));
-  if(oneHourSourceVerified&&expected.length&&corrections.length)await stageAndMerge(backDB,marketDB,twoKey,"2H",corrections,{latestGapStatus:"pending",requestStatus:"two-hour-source-correction"},true);
+  if(oneHourSourceVerified&&expected.length&&corrections.length){
+   await stageAndMerge(backDB,marketDB,twoKey,"2H",corrections,{latestGapStatus:"pending",requestStatus:"two-hour-source-correction"},true);
+  }
   if(oneHourSourceVerified&&expected.length)removedUnpairedRows=await removeUnpairedTwoHourRows(marketDB,twoKey,expectedTimes);
-  if(corrections.length||removedUnpairedRows){const handoff=await onSeriesUpdated({contract,timeframe:"2H",key:twoKey,reason:"two-hour-source-correction"});if(handoff?.emaUpdated===false)throw new Error("2H EMA cache failed verification after source correction");}
+  if(corrections.length||removedUnpairedRows){
+   const handoff=await onSeriesUpdated({contract,timeframe:"2H",key:twoKey,reason:"two-hour-source-correction"});
+   if(handoff?.emaUpdated===false)throw new Error("2H EMA cache failed verification after source correction");
+  }
   const persisted=await readAll(marketDB,ROWS,"series",twoKey);
   actual=normalize(persisted.map(({id,series,...row})=>row),"2H");byTime=new Map(actual.map(row=>[row.t,row]));
   let missingOrExtra=0,mismatches=0,checked=0;
   for(const row of expected){const found=byTime.get(row.t);if(!found){missingOrExtra++;continue}checked++;if(!sameOHLCV(found,row))mismatches++}
   for(const row of actual)if(!expectedTimes.has(row.t))missingOrExtra++;
-  const verified=oneHourSourceVerified&&expected.length>0&&checked>0&&actual.length===expected.length&&missingOrExtra===0&&mismatches===0,task=await readOne(backDB,TASKS,twoKey);
+  const verified=oneHourSourceVerified&&expected.length>0&&checked>0&&actual.length===expected.length&&missingOrExtra===0&&mismatches===0;
+  const task=await readOne(backDB,TASKS,twoKey);
   if(!verified){
    const sourceIncomplete=!oneHourSourceVerified||!expected.length,attempt=(task?.attempt||0)+(sourceIncomplete?0:1);
    const message=sourceIncomplete?"2H verification deferred: complete 1H source is not yet available":"2H/1H source mismatch: missingOrExtra="+missingOrExtra+", OHLCV="+mismatches;
@@ -128,6 +133,79 @@ async function verifyTwoHourSources(plan,backDB,marketDB,emit,failed,onSeriesUpd
    await stageAndMerge(backDB,marketDB,twoKey,"2H",[],{historyComplete:false,latestGapStatus:"pending",requestStatus:sourceIncomplete?"two-hour-source-verification-deferred":"two-hour-source-verification-failed",lastError:message});
   }
   emit({status:"backfill-two-hour-source-check",contract,verified,verificationStatus:!oneHourSourceVerified||!expected.length?"source-incomplete":(verified?"verified":"mismatch"),oneHourSourceVerified,oneHourRows:hourly.length,twoHourRows:actual.length,expectedRows:expected.length,correctedRows:corrections.length,removedUnpairedRows,checkedRows:checked,missingOrExtra,mismatches});
+ }
+}
+
+function sameOHLCV(a,b){return !!a&&!!b&&a.t===b.t&&a.o===b.o&&a.h===b.h&&a.l===b.l&&a.c===b.c&&a.v===b.v}
+function lockRequest(db,mode,work){return new Promise((resolve,reject)=>{let tx;try{tx=db.transaction([LOCKS],mode)}catch(e){reject(e);return}work(tx.objectStore(LOCKS));tx.oncomplete=()=>resolve(true);tx.onerror=tx.onabort=()=>reject(tx.error||new Error("Backfill lease transaction failed"))})}
+function acquireLease(db,owner,id="global"){return new Promise((resolve,reject)=>{let tx,acquired=false;try{tx=db.transaction([LOCKS],"readwrite")}catch(e){reject(e);return}const store=tx.objectStore(LOCKS),req=store.get(id);req.onsuccess=()=>{const current=req.result;if(current&&current.expiresAt>Date.now()&&current.owner!==owner)return;acquired=true;store.put({id,owner,expiresAt:Date.now()+60000})};req.onerror=()=>{try{tx.abort()}catch(_){}};tx.oncomplete=()=>resolve(acquired);tx.onerror=tx.onabort=()=>reject(tx.error||new Error("Backfill lease acquisition failed"))})}
+function renewLease(db,owner,id="global"){return new Promise((resolve,reject)=>{let tx,renewed=false;try{tx=db.transaction([LOCKS],"readwrite")}catch(e){reject(e);return}const store=tx.objectStore(LOCKS),req=store.get(id);req.onsuccess=()=>{if(req.result?.owner===owner){store.put({id,owner,expiresAt:Date.now()+60000});renewed=true}};req.onerror=()=>{try{tx.abort()}catch(_){}};tx.oncomplete=()=>resolve(renewed);tx.onerror=tx.onabort=()=>reject(tx.error||new Error("Backfill lease renewal failed"))})}
+function releaseLease(db,owner,id="global"){return lockRequest(db,"readwrite",store=>{const req=store.get(id);req.onsuccess=()=>{if(req.result?.owner===owner)store.delete(id)}})}
+function retryDelay(attempt){return Math.min(300000,30000*2**Math.min(4,Math.max(0,attempt||0)))}
+
+export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUpdated=()=>{},verifySeries=async()=>true,isHidden=()=>document.hidden}={}){
+ let stopped=false,running=false,paused=false,runPromise=null,abort=null,retryTimer=0,retryAt=0,lockTimer=0,leaseLost=false,engineAttempt=0;
+ const canSchedule=()=>!stopped&&!paused&&!isHidden();
+ function clearRetry(){if(retryTimer){clearTimeout(retryTimer);retryTimer=0}retryAt=0}
+ function scheduleRetry(delay){
+  if(!canSchedule())return;
+  const due=Date.now()+Math.max(0,delay);
+  if(retryTimer&&retryAt<=due)return;
+  clearRetry();
+  retryAt=due;
+  retryTimer=setTimeout(()=>{retryTimer=0;retryAt=0;if(canSchedule())void start()},Math.max(0,due-Date.now()));
+ }
+ const owner=globalThis.crypto?.randomUUID?.()||("v9-backfill-"+Date.now()+"-"+Math.random().toString(36).slice(2));
+ const emit=s=>{try{onState(s)}catch(_){}};
+ const canWork=()=>canSchedule()&&!leaseLost;
+ let patrolTimer=0,patrolBusy=false,patrolAbort=null,patrolLeaseTimer=0;
+ const checkedClosed=new Map();
+ async function runPostClosePatrol(){
+  if(!canSchedule()||patrolBusy)return;
+  patrolBusy=true;
+  const patrolOwner=owner+"-closed-candle-patrol";
+  let backDB=null,marketDB=null;
+  const signal=new AbortController();patrolAbort=signal;
+  try{
+   backDB=await openBackfillDB();marketDB=await openMarketDB();
+   const plan=buildPatrolPlan(instruments,"","4H"),patrolStartedAt=Date.now(),slotMs=postClosePatrolSlotMs(plan.length);let patrolSlotIndex=0;
+   for(const task of plan){
+    if(!canSchedule()||signal.signal.aborted)break;
+    const {contract,timeframe:tf,key}=task,target=expectedLatestCandleTimestamp(tf);
+    const priorCheck=checkedClosed.get(key);if(!shouldRecheckClosedCandle(priorCheck,target))continue;
+    const seriesOwner=patrolOwner+"|"+key;
+    let lease=false;
+    try{lease=await acquireLease(backDB,seriesOwner,key)}catch(error){emit({status:"post-close-series-lock-failed",key,error:String(error?.message||error)});continue}
+    if(!lease)continue;
+    try{await releaseLease(backDB,seriesOwner,key)}catch(error){emit({status:"post-close-series-unlock-failed",key,error:String(error?.message||error)});continue}
+    const slotAt=patrolStartedAt+patrolSlotIndex++*slotMs;await waitForPatrolSlot(signal.signal,slotAt);if(!canSchedule()||signal.signal.aborted)break;
+    try{lease=await acquireLease(backDB,seriesOwner,key)}catch(error){emit({status:"post-close-series-lock-failed",key,error:String(error?.message||error)});continue}
+    if(!lease)continue;
+    patrolLeaseTimer=setInterval(()=>{void renewLease(backDB,seriesOwner,key).then(ok=>{if(!ok){signal.abort("patrol-series-lease-lost");emit({status:"post-close-patrol-lease-lost",key})}}).catch(error=>{signal.abort("patrol-lease-error");emit({status:"post-close-patrol-lease-error",key,error:String(error?.message||error)})})},20000);
+    try{
+     const local=normalize((await readAll(marketDB,ROWS,"series",key)).map(({id,series,...row})=>row),tf);
+     const cached=local.find(row=>row.t===target);
+     const gateRows=await fetchRange(contract,tf,target,target,signal.signal);
+     if(gateRows.length!==1||gateRows[0].t!==target)throw new Error("Gate latest closed candle response mismatch");
+     const changed=!sameOHLCV(cached,gateRows[0]);
+     if(changed)await stageAndMerge(backDB,marketDB,key,tf,gateRows,{},true);
+     const persisted=normalize((await readAll(marketDB,ROWS,"series",key)).map(({id,series,...row})=>row),tf);
+     const actual=persisted.find(row=>row.t===target);
+     if(!sameOHLCV(actual,gateRows[0])){if(actual&&candleSourceWins(actual,gateRows[0])){emit({status:"post-close-reconciliation-superseded",symbol:task.symbol,contract,timeframe:tf,target,source:"newer-local-candle"});continue}throw new Error("Latest closed K-line persistence verification failed")}
+     if(changed)await onSeriesUpdated({contract,timeframe:tf,key,reason:"post-close-correction"});
+     checkedClosed.set(key,{target,checkedAt:Date.now()});
+     emit({status:"post-close-reconciliation",symbol:task.symbol,contract,timeframe:tf,target,corrected:changed?1:0,verified:true});
+    }catch(error){
+     emit({status:"post-close-reconciliation-failed",symbol:task.symbol,contract,timeframe:tf,target,error:String(error?.message||error)});
+    }finally{
+     if(patrolLeaseTimer){clearInterval(patrolLeaseTimer);patrolLeaseTimer=0}
+     try{await releaseLease(backDB,seriesOwner,key)}catch(_){}
+    }
+   }
+  }catch(error){emit({status:"post-close-patrol-failed",error:String(error?.message||error)})}
+  finally{
+   if(patrolLeaseTimer){clearInterval(patrolLeaseTimer);patrolLeaseTimer=0}
+   backDB?.close();marketDB?.close();patrolBusy=false;if(patrolAbort===signal)patrolAbort=null;
   }
  }
  function startPostClosePatrol(){
