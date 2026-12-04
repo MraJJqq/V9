@@ -64,8 +64,19 @@ async function stageAndMerge(backDB,marketDB,key,tf,rows,metaPatch={},overwrite=
  await new Promise((resolve,reject)=>{let tx;try{tx=backDB.transaction([STAGING],"readwrite")}catch(e){reject(e);return}const s=tx.objectStore(STAGING);for(const row of valid)s.put({id:key+"|"+row.t,series:key,...row});tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error||new Error("Backfill staging failed"))});
  let inserted=0;
  await new Promise((resolve,reject)=>{let tx;try{tx=marketDB.transaction([ROWS,META],"readwrite")}catch(e){reject(e);return}const store=tx.objectStore(ROWS),metaStore=tx.objectStore(META),metaReq=metaStore.get(key);let meta=null,ready=false,pending=valid.length,failed=false;
- const finish=()=>{if(!ready||pending||failed)return;const allReq=store.index("series").getAll(key);allReq.onsuccess=()=>{const all=allReq.result||[],valid=all.filter(row=>isValidCandle(row,tf)).sort((a,b)=>a.t-b.t);for(const row of all)if(!isValidCandle(row,tf))store.delete(row.id);metaStore.put({...meta,id:key,source:"Gate USDT perpetual",schemaVersion:3,updatedAt:Date.now(),candleCount:valid.length,oldestTimestamp:valid[0]?.t??null,newestTimestamp:valid.at(-1)?.t??null,cacheMode:"indexeddb",...metaPatch})};allReq.onerror=()=>{failed=true;try{tx.abort()}catch(_){}}};
- metaReq.onsuccess=()=>{meta=metaReq.result||{};ready=true;for(const row of valid){const id=key+"|"+row.t,req=store.get(id);req.onsuccess=()=>{if(overwrite||!req.result||!isValidCandle(req.result,tf)){store.put({id,series:key,...row});inserted++}pending--;finish()};req.onerror=()=>{failed=true;try{tx.abort()}catch(_){}}}if(!valid.length)finish()};metaReq.onerror=()=>{failed=true;try{tx.abort()}catch(_){}};tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error||new Error("K-line merge transaction failed"))});
+ const finish=()=>{if(!ready||pending||failed)return;
+  const count=Number(meta?.candleCount);
+  if(Number.isFinite(count)){
+   let oldest=Number.isFinite(meta.oldestTimestamp)?meta.oldestTimestamp:null,newest=Number.isFinite(meta.newestTimestamp)?meta.newestTimestamp:null;
+   for(const row of valid){oldest=oldest===null?row.t:Math.min(oldest,row.t);newest=newest===null?row.t:Math.max(newest,row.t)}
+   metaStore.put({...meta,id:key,source:"Gate USDT perpetual",schemaVersion:3,updatedAt:Date.now(),candleCount:Math.max(0,count+inserted),oldestTimestamp:oldest,newestTimestamp:newest,cacheMode:"indexeddb",...metaPatch});
+  }else{
+   const allReq=store.index("series").getAll(key);
+   allReq.onsuccess=()=>{const all=allReq.result||[],validRows=all.filter(row=>isValidCandle(row,tf)).sort((a,b)=>a.t-b.t);for(const row of all)if(!isValidCandle(row,tf))store.delete(row.id);metaStore.put({...meta,id:key,source:"Gate USDT perpetual",schemaVersion:3,updatedAt:Date.now(),candleCount:validRows.length,oldestTimestamp:validRows[0]?.t??null,newestTimestamp:validRows.at(-1)?.t??null,cacheMode:"indexeddb",...metaPatch})};
+   allReq.onerror=()=>{failed=true;try{tx.abort()}catch(_){}};
+  }
+ };
+ metaReq.onsuccess=()=>{meta=metaReq.result||{};ready=true;for(const row of valid){const id=key+"|"+row.t,req=store.get(id);req.onsuccess=()=>{if(overwrite||!req.result||!isValidCandle(req.result,tf)){store.put({id,series:key,...row});if(!req.result||!isValidCandle(req.result,tf))inserted++}pending--;finish()};req.onerror=()=>{failed=true;try{tx.abort()}catch(_){}}}if(!valid.length)finish()};metaReq.onerror=()=>{failed=true;try{tx.abort()}catch(_){}};tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error||new Error("K-line merge transaction failed"))});
  await new Promise((resolve,reject)=>{let tx;try{tx=backDB.transaction([STAGING],"readwrite")}catch(e){reject(e);return}const s=tx.objectStore(STAGING);for(const row of valid)s.delete(key+"|"+row.t);tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error||new Error("Staging cleanup failed"))});
  return inserted;
 }
@@ -126,7 +137,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
  const owner=globalThis.crypto?.randomUUID?.()||("v9-backfill-"+Date.now()+"-"+Math.random().toString(36).slice(2));
  const emit=s=>{try{onState(s)}catch(_){}};
  const canWork=()=>canSchedule()&&!leaseLost;
- let patrolTimer=0,patrolBusy=false,patrolAbort=null;
+ let patrolTimer=0,patrolBusy=false,patrolAbort=null,patrolLeaseTimer=0;
  const checkedClosed=new Map();
  async function runPostClosePatrol(){
   if(!canSchedule()||running||patrolBusy)return;
@@ -138,6 +149,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
    backDB=await openBackfillDB();marketDB=await openMarketDB();
    lease=await acquireLease(backDB,patrolOwner);
    if(!lease)return;
+   patrolLeaseTimer=setInterval(()=>{void renewLease(backDB,patrolOwner).then(ok=>{if(!ok){signal.abort("patrol-lease-lost");emit({status:"post-close-patrol-lease-lost"})}}).catch(error=>{signal.abort("patrol-lease-error");emit({status:"post-close-patrol-lease-error",error:String(error?.message||error)})})},20000);
    const plan=buildPatrolPlan(instruments,"","4H");
    for(const task of plan){
     if(!canSchedule()||signal.signal.aborted)break;
@@ -162,6 +174,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
    }
   }catch(error){emit({status:"post-close-patrol-failed",error:String(error?.message||error)})}
   finally{
+   if(patrolLeaseTimer){clearInterval(patrolLeaseTimer);patrolLeaseTimer=0}
    if(lease&&backDB)try{await releaseLease(backDB,patrolOwner)}catch(_){}
    backDB?.close();marketDB?.close();patrolBusy=false;if(patrolAbort===signal)patrolAbort=null;
   }
@@ -184,7 +197,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
   const {symbol,contract,timeframe:tf,key}=task;const staged=await readAll(backDB,STAGING,"series",key);if(staged.length)await stageAndMerge(backDB,marketDB,key,tf,staged.map(({id,series,...row})=>row));let rows=normalize((await readAll(marketDB,ROWS,"series",key)).map(({id,series,...r})=>r),tf),meta=await readOne(marketDB,META,key)||{};
   await stageAndMerge(backDB,marketDB,key,tf,[],{historyComplete:false,latestGapStatus:"pending",requestStatus:"backfill-running"});
   const latest=await fetchRows(contract,tf,abort.signal,undefined,undefined,rows.length?3:PAGE);
-  rows=mergePreserve(rows,latest,tf);await stageAndMerge(backDB,marketDB,key,tf,latest);
+  rows=merge(rows,latest);await stageAndMerge(backDB,marketDB,key,tf,latest,{},true);
   let gaps=findCandleGaps(rows,tf),guard=0;
   while(gaps.length&&canWork()&&guard++<10000){const g=gaps[0];if(g.misaligned||g.missingCount<1)throw new Error("Misaligned existing K-line timestamps");const added=await fetchRange(contract,tf,g.from,g.to,abort.signal);if(!added.length)throw new Error("Empty response for internal K-line gap");await stageAndMerge(backDB,marketDB,key,tf,added);rows=mergePreserve(rows,added,tf);gaps=findCandleGaps(rows,tf)}
   if(guard>=10000)throw new Error("Gap repair guard limit reached");
