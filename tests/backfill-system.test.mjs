@@ -28,7 +28,7 @@ async function readOne(store,key){
 }
 
 test("independent backfill scans all five periods, preserves valid rows, and never writes EMA", async()=>{
- const seeded=await seed(),oldFetch=globalThis.fetch,events=[];
+ const seeded=await seed(),oldFetch=globalThis.fetch,events=[],updated=[];
  const now=Date.now(),currentHour=Math.floor(now/3600000)*hour;
  const hourly=Array.from({length:12},(_,i)=>candle(currentHour-(11-i)*hour));
  globalThis.fetch=async input=>{
@@ -45,7 +45,7 @@ test("independent backfill scans all five periods, preserves valid rows, and nev
   const tf=interval==="4h"?"4H":interval==="8h"?"8H":"D",step=tf==="4H"?4*hour:tf==="8H"?8*hour:24*hour,expected=expectedLatestCandleTimestamp(tf,now);
   return response([candle(expected-2*step),candle(expected-step),candle(expected)]);
  };
- const system=createV9BackfillSystem({instruments:[{symbol:"SIM",gateContract:"SIM_USDT"}],isHidden:()=>false,onState:s=>events.push(s)});
+ const system=createV9BackfillSystem({instruments:[{symbol:"SIM",gateContract:"SIM_USDT"}],isHidden:()=>false,onSeriesUpdated:async detail=>updated.push(detail),onState:s=>events.push(s)});
  try{
   await system.start();
   const result=events.find(event=>event.status==="backfill-finished");
@@ -54,20 +54,13 @@ test("independent backfill scans all five periods, preserves valid rows, and nev
   assert.equal(result.failed,0,JSON.stringify(events.filter(x=>x.status.includes("failed"))));
   const preserved=await readOne("candleRows",seeded.key+"|"+seeded.t);
   assert.equal(preserved.c,101,"valid existing candle must be corrected to Gate OHLC data");
-  const correctedEma=await readOne("emaRows",seeded.key+"|"+seeded.t);
-  assert.equal(correctedEma?.sourceClose,101,"EMA cache must be rebuilt from the corrected close");
+  assert.equal(await readOne("emaRows",seeded.key+"|"+seeded.t),null,"backfill must not write EMA rows directly");
   const ema=await readOne("emaRows","sentinel");
-  assert.equal(ema.e12,777,"independent backfill must not touch EMA storage");
-  const market=await openMarketDB();
-  await new Promise((resolve,reject)=>{
-   const tx=market.transaction(["emaRows"],"readwrite"),store=tx.objectStore("emaRows"),req=store.get(seeded.key+"|"+seeded.t);
-   req.onsuccess=()=>{const row=req.result;assert.ok(row,"corrected EMA row must exist");row.e12=999999;store.put(row)};
-   req.onerror=()=>reject(req.error);tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error);
-  });
-  market.close();
+  assert.equal(ema.e12,777,"backfill must leave existing EMA storage untouched");
+  assert.equal(updated.length,5,"each repaired series must hand off through the controller callback");
   await system.start();
-  const repairedEma=await readOne("emaRows",seeded.key+"|"+seeded.t);
-  assert.notEqual(repairedEma.e12,999999,"EMA rows must be revalidated and rebuilt even when metadata matches");
+  assert.equal(events.filter(x=>x.status==="backfill-series-skipped").length,5,"verified completed series must be skipped on restart");
+  assert.equal(updated.length,5,"a no-op restart must not trigger EMA refresh callbacks");
   const sourceCheck=events.find(x=>x.status==="backfill-two-hour-source-check");
   assert.equal(sourceCheck.verified,true,JSON.stringify(sourceCheck));
   assert.equal(sourceCheck.removedUnpairedRows,1,"stale incomplete 2H candle must be removed after complete 1H source verification");
