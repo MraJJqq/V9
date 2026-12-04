@@ -65,9 +65,9 @@ test("independent backfill scans all five periods, preserves valid rows, and nev
   assert.ok(updated.length>=5,"completed and paged series must hand off through the controller callback");
   assert.ok(updated.some(item=>item.reason==="history-page-backfill"||item.reason==="history-gap-page-backfill"),"a successfully merged historical page must refresh its series EMA");
   assert.ok(updated.some(item=>item.reason==="two-hour-unpaired-cleanup"),"2H cleanup must refresh the 2H EMA series");
+  const callbacksAfterFirstRun=updated.length;
   await system.start();
   assert.equal(events.filter(x=>x.status==="backfill-series-skipped").length,5,"verified completed series must be skipped on restart");
-  const callbacksAfterFirstRun=updated.length;
   assert.equal(updated.length,callbacksAfterFirstRun,"a no-op restart must not trigger EMA refresh callbacks");
   const sourceCheck=events.find(x=>x.status==="backfill-two-hour-source-check");
   assert.equal(sourceCheck.verified,true,JSON.stringify(sourceCheck));
