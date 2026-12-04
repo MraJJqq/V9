@@ -30,11 +30,13 @@ async function readOne(store,key){
 test("independent backfill scans all five periods, preserves valid rows, and never writes EMA", async()=>{
  const seeded=await seed(),oldFetch=globalThis.fetch,events=[],updated=[];
  const now=Date.now(),currentHour=Math.floor(now/3600000)*hour;
+ let historical4hPageSent=false;
  const hourly=Array.from({length:12},(_,i)=>candle(currentHour-(11-i)*hour));
  globalThis.fetch=async input=>{
   const url=new URL(String(input)),interval=url.searchParams.get("interval");
   if(url.searchParams.has("from")){
    const from=Number(url.searchParams.get("from")),to=Number(url.searchParams.get("to"));
+   if(interval==="4h"&&!historical4hPageSent){historical4hPageSent=true;return response([candle(Math.floor(to/(4*hour))*4*hour)])}
    if(from<currentHour-100*hour)return response([]);
    if(interval==="1h"){const rows=[];for(let t=from;t<=to;t+=hour)rows.push(candle(t));return response(rows)}
    const tf=interval==="4h"?"4H":interval==="8h"?"8H":"D",step=tf==="4H"?4*hour:tf==="8H"?8*hour:24*hour,rows=[];
@@ -52,6 +54,9 @@ test("independent backfill scans all five periods, preserves valid rows, and nev
   assert.ok(result,JSON.stringify(events));
   assert.equal(result.total,5);
   assert.equal(result.failed,0,JSON.stringify(events.filter(x=>x.status.includes("failed"))));
+  const pageProgress=events.find(event=>event.status==="backfill-series-progress"&&event.timeframe==="4H");
+  assert.ok(pageProgress&&Number.isFinite(pageProgress.historyCursor),"multi-page history must persist a per-series cursor");
+  assert.ok(events.slice(0,events.indexOf(pageProgress)).some(event=>event.status==="backfill-series-completed"),"other periods must complete while a long history series yields between pages");
   const preserved=await readOne("candleRows",seeded.key+"|"+seeded.t);
   assert.equal(preserved.c,101,"valid existing candle must be corrected to Gate OHLC data");
   assert.equal(await readOne("emaRows",seeded.key+"|"+seeded.t),null,"backfill must not write EMA rows directly");
