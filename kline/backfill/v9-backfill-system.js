@@ -113,7 +113,13 @@ async function verifyTwoHourSources(plan,backDB,marketDB,emit,failed,onSeriesUpd
   for(const row of expected){const found=byTime.get(row.t);if(!found){missingOrExtra++;continue}if(found.o!==row.o||found.h!==row.h||found.l!==row.l||found.c!==row.c||found.v!==row.v)mismatches++}
   for(const row of actual)if(!expectedTimes.has(row.t))missingOrExtra++;
   const verified=oneHourSourceVerified&&hourly.length>0&&actual.length>0&&missingOrExtra===0&&mismatches===0,task=await readOne(backDB,TASKS,twoKey);
-  if(oneHourSourceVerified&&!verified&&task){const attempt=(task.attempt||0)+1,message="2H/1H source mismatch: missingOrExtra="+missingOrExtra+", OHLCV="+mismatches;await writeTask(backDB,{id:task.key,...task,status:"failed",attempt,nextRetryAt:Date.now()+retryDelay(attempt),lastError:message,updatedAt:Date.now()});failed.push(twoKey);await stageAndMerge(backDB,marketDB,twoKey,"2H",[],{historyComplete:false,latestGapStatus:"pending",requestStatus:"two-hour-source-verification-failed",lastError:message})}
+  if(!verified){
+   const sourceIncomplete=!oneHourSourceVerified,attempt=(task?.attempt||0)+(sourceIncomplete?0:1);
+   const message=sourceIncomplete?"2H verification deferred: complete 1H source is not yet available":"2H/1H source mismatch: missingOrExtra="+missingOrExtra+", OHLCV="+mismatches;
+   await writeTask(backDB,{id:twoKey,key:twoKey,contract,timeframe:"2H",symbol:plan.find(item=>item.contract===contract)?.symbol||task?.symbol||contract,status:sourceIncomplete?"pending":"failed",historyCursor:task?.historyCursor??null,attempt,nextRetryAt:sourceIncomplete?0:Date.now()+retryDelay(attempt),lastError:message,updatedAt:Date.now()});
+   if(!sourceIncomplete)failed.push(twoKey);
+   await stageAndMerge(backDB,marketDB,twoKey,"2H",[],{historyComplete:false,latestGapStatus:"pending",requestStatus:sourceIncomplete?"two-hour-source-verification-deferred":"two-hour-source-verification-failed",lastError:message});
+  }
   emit({status:"backfill-two-hour-source-check",contract,verified,verificationStatus:oneHourSourceVerified?(verified?"verified":"mismatch"):"source-incomplete",oneHourSourceVerified,oneHourRows:hourly.length,twoHourRows:actual.length,expectedRows:expected.length,removedUnpairedRows,missingOrExtra,mismatches});
  }
 }
@@ -204,8 +210,9 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
   }
   if(Number.isFinite(task.historyCursor)&&rows.length&&rows[0].t>task.historyCursor)throw new Error("Persisted history is behind the saved backfill cursor");
   await stageAndMerge(backDB,marketDB,key,tf,[],{historyComplete:false,latestGapStatus:"pending",requestStatus:"backfill-running"});
-  const latest=await fetchRows(contract,tf,abort.signal,undefined,undefined,rows.length?3:PAGE);
-  rows=merge(rows,latest);await stageAndMerge(backDB,marketDB,key,tf,latest,{},true);
+  const latestIsFresh=(meta.requestStatus==="latest-verified"||meta.requestStatus==="latest-data-updated-independent")&&Number.isFinite(meta.updatedAt)&&Date.now()-meta.updatedAt<60000&&rows.length>0&&rows.at(-1).t>=expectedLatestCandleTimestamp(tf);
+  const latest=latestIsFresh?[]:await fetchRows(contract,tf,abort.signal,undefined,undefined,rows.length?3:PAGE);
+  rows=merge(rows,latest);if(latest.length)await stageAndMerge(backDB,marketDB,key,tf,latest,{},true);
   let gaps=findCandleGaps(rows,tf);
   if(gaps.length){
    const g=gaps[0];

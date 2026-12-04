@@ -693,19 +693,15 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
  async function refresh(){if(stopped||!contract||!canWork())return false;const key=keyOf(contract,timeframe);if(backfillJobs.has(key)||(queueRunning&&!completed.has(key)))return true;return updateLatest(contract,timeframe,selection,true)}
  function suspend(){paused=true;if(historyRoundTimer){clearTimeout(historyRoundTimer);historyRoundTimer=0}if(historyRetryTimer){clearTimeout(historyRetryTimer);historyRetryTimer=0}if(cacheRetryTimer){clearTimeout(cacheRetryTimer);cacheRetryTimer=0}for(const controller of requestControllers)controller.abort("page-hidden");closeWS();void flushPendingWrites()}
  function resume(){
-  if(stopped||isHidden())return;
+  if(stopped||isHidden())return false;
   paused=false;forceLatestSweep=true;
   if(contract){
    const resumeSymbol=symbol,resumeContract=contract,resumeTimeframe=timeframe;
    const pending=latestJobs.get(keyOf(resumeContract,resumeTimeframe));
-   if(pending){
-    void pending.finally(()=>{
-     if(canWork()&&contract===resumeContract&&timeframe===resumeTimeframe)void select(resumeSymbol,resumeContract,resumeTimeframe,true);
-    });
-    return;
-   }
-   void select(resumeSymbol,resumeContract,resumeTimeframe,true);
-  }else startHistoryQueue(true);
+   if(pending)return pending.finally(()=>canWork()&&contract===resumeContract&&timeframe===resumeTimeframe?select(resumeSymbol,resumeContract,resumeTimeframe,true):false);
+   return select(resumeSymbol,resumeContract,resumeTimeframe,true);
+  }
+  return startHistoryQueue(true);
  }
  function destroy(){if(stopped)return;stopped=true;paused=true;if(historyRoundTimer){clearTimeout(historyRoundTimer);historyRoundTimer=0}if(historyRetryTimer){clearTimeout(historyRetryTimer);historyRetryTimer=0}if(cacheRetryTimer){clearTimeout(cacheRetryTimer);cacheRetryTimer=0}selection++;for(const controller of requestControllers)controller.abort("controller-destroyed");closeWS();void flushPendingWrites()}
 

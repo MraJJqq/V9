@@ -164,8 +164,10 @@ if "if(tf===\"D\")await updateEmaCache(key,merged);" not in delegated_block or d
 backfill_source = (ROOT / "kline/backfill/v9-backfill-system.js").read_text(encoding="utf-8")
 if "updateEmaCache" in backfill_source or "emaRows" in backfill_source[backfill_source.find("async function stageAndMerge"):backfill_source.find("function retryDelay")]:
     fail("independent backfill must not update EMA rows or EMA metadata")
-if "createV9BackfillSystem" not in runtime or "enableHistoryBackfill:false" not in runtime or "void backfill.start()" not in runtime:
-    fail("runtime must start the independent backfill engine and disable controller-owned history repair")
+if "createV9BackfillSystem" not in runtime or "enableHistoryBackfill:false" not in runtime or ".finally(()=>backfill.start())" not in runtime:
+    fail("runtime must start the independent backfill engine after the foreground latest-candle refresh and disable controller-owned history repair")
+if "Promise.resolve(controller.resume()).finally(()=>backfill.resume())" not in runtime:
+    fail("page resume must finish the foreground latest-candle refresh before restarting independent backfill")
 if "newestTimestamp:candles.at(-1)?.t" not in controller:
     fail("controller must expose the actual newest cached candle timestamp")
 if "PAGE=2000" not in controller:
