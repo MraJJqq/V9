@@ -1,10 +1,18 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import "fake-indexeddb/auto";
-import { createV9BackfillSystem } from "../kline/backfill/v9-backfill-system.js";
+import { createV9BackfillSystem, POST_CLOSE_RECHECK_MS, shouldRecheckClosedCandle } from "../kline/backfill/v9-backfill-system.js";
 import { expectedLatestCandleTimestamp } from "../kline/gate-kline-controller.js";
 
 const hour = 3600;
+test("post-close patrol rechecks the same closed candle periodically and immediately on a new close", () => {
+ const first={target:100,checkedAt:1000};
+ assert.equal(POST_CLOSE_RECHECK_MS,15*60*1000);
+ assert.equal(shouldRecheckClosedCandle(null,100,1000),true);
+ assert.equal(shouldRecheckClosedCandle(first,100,1000+POST_CLOSE_RECHECK_MS-1),false);
+ assert.equal(shouldRecheckClosedCandle(first,100,1000+POST_CLOSE_RECHECK_MS),true);
+ assert.equal(shouldRecheckClosedCandle(first,200,1001),true);
+});
 const candle = (t, close=101) => [t, 5, close, close+2, close-2, close-1];
 const response = rows => ({ok:true,status:200,headers:{get:()=>null},json:async()=>rows});
 async function openMarketDB(){

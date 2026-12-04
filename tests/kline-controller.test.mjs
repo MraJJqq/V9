@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import "fake-indexeddb/auto";
 
-const { aggregate2H, aggregate2HLive, buildPatrolPlan, createGateKlineController, expectedLatestCandleTimestamp, findCandleGaps, findMissingRangeTimestamps, isValidCandle, GATE_REQUEST_TIMEOUT_MS, hasLatestCoverage, historyRetryDelay, twoHourRangeWindows, mergePendingWriteRows, mergeCandleRows, isHistoryCacheConsistent, areCandleSeriesEqual, isHistorySnapshotVerified, isTwoHourSourceCheckVerified } = await import("../kline/gate-kline-controller.js");
+const { aggregate2H, aggregate2HLive, buildPatrolPlan, createGateKlineController, expectedLatestCandleTimestamp, findCandleGaps, findMissingRangeTimestamps, isValidCandle, GATE_REQUEST_TIMEOUT_MS, WS_CANDLE_STALE_MS, hasLatestCoverage, historyRetryDelay, twoHourRangeWindows, mergePendingWriteRows, mergeCandleRows, isHistoryCacheConsistent, areCandleSeriesEqual, isHistorySnapshotVerified, isTwoHourSourceCheckVerified, isWebSocketCandleStale } = await import("../kline/gate-kline-controller.js");
 const hour = 3600;
 const candle = (t, close = 100) => ({ t, o: close, h: close + 2, l: close - 2, c: close + 1, v: 1 });
 const utc = value => Math.floor(Date.parse(value) / 1000);
@@ -84,6 +84,21 @@ test("daily candles align to Beijing midnight rather than UTC midnight", () => {
   assert.equal(findCandleGaps([candle(utc("2026-11-20T00:00:00Z")), candle(utc("2026-11-21T00:00:00Z"))], "D").length, 1);
   assert.equal(expectedLatestCandleTimestamp("D", Date.parse("2026-11-21T16:05:00Z")), utc("2026-11-20T16:00:00Z"));
 });
+test("same-timestamp merge uses request-start provenance so a newer REST correction wins without allowing an older in-flight REST response to overwrite WS", () => {
+  const oldRest = { ...candle(100, 100), _restRequestedAt: 1000 };
+  const websocket = { ...candle(100, 150), _wsReceivedAt: 2000 };
+  const correctedRest = { ...candle(100, 170), _restRequestedAt: 3000 };
+  assert.equal(mergeCandleRows([websocket], [oldRest])[0].c, websocket.c);
+  assert.equal(mergeCandleRows([websocket], [correctedRest])[0].c, correctedRest.c);
+  assert.equal(mergeCandleRows([oldRest], [websocket])[0].c, websocket.c);
+});
+
+test("WebSocket candle freshness watchdog has a bounded threshold", () => {
+  assert.equal(WS_CANDLE_STALE_MS, 5 * 60 * 1000);
+  assert.equal(isWebSocketCandleStale(1000, 1000 + WS_CANDLE_STALE_MS - 1), false);
+  assert.equal(isWebSocketCandleStale(1000, 1000 + WS_CANDLE_STALE_MS), true);
+});
+
 test("same-timestamp merge keeps the newer WebSocket candle over a later stale REST response", () => {
   const rest = candle(100, 100);
   const websocket = { ...candle(100, 150), _wsReceivedAt: 2000 };
