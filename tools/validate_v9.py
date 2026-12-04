@@ -232,6 +232,7 @@ if "userRotationPaused" not in runtime_source:
 
 
 controller = (ROOT / "kline/gate-kline-controller.js").read_text(encoding="utf-8")
+backfill = (ROOT / "kline/backfill/v9-backfill-system.js").read_text(encoding="utf-8")
 if "start+7200<=currentHour" not in controller or "items.length===2" not in controller:
     fail("historical 2H buckets must require both aligned 1H candles")
 if "twoHourRangeWindows" not in controller or "twoHourRangeWindows(from,to)" not in controller:
