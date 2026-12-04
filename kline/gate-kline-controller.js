@@ -355,6 +355,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    if(!canWork())throw new Error("History request paused");
    const controller=new AbortController();
    requestControllers.add(controller);
+   const requestStartedAt=Date.now();
    const timeout=setTimeout(()=>controller.abort("gate-request-timeout"),Math.max(1,Number(requestTimeoutMs)||GATE_REQUEST_TIMEOUT_MS));
    try{
     const res=await fetch(url,{headers:{Accept:"application/json"},cache:"no-store",signal:controller.signal});
@@ -362,7 +363,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     if(!res.ok)throw new Error("Gate HTTP "+res.status);
     const body=await res.json();
     if(!Array.isArray(body))throw new Error("Gate returned non-array candlesticks");
-    const requestedAt=Date.now(),rows=normalize(body,tf).map(row=>({...row,_restRequestedAt:requestedAt}));if(body.length&&!rows.length)throw new Error("Gate returned no valid candlesticks");return rows;
+    const rows=normalize(body,tf).map(row=>({...row,_restRequestedAt:requestStartedAt}));if(body.length&&!rows.length)throw new Error("Gate returned no valid candlesticks");return rows;
    }catch(error){
     lastError=error;
     const timedOut=controller.signal.aborted&&controller.signal.reason==="gate-request-timeout";
