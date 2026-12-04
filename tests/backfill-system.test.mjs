@@ -141,7 +141,7 @@ test("2H completed state is revoked until the 1H source is fully verified", asyn
 test("post-close patrol progresses on unlocked series while historical backfill is still running", async () => {
  const oldFetch=globalThis.fetch,oldSetInterval=globalThis.setInterval;
  const pending=[],states=[];let patrolTick=null;
- globalThis.setInterval=(fn,delay,...args)=>{const handle=oldSetInterval(fn,delay,...args);if(delay===60000)patrolTick=fn;return handle};
+ globalThis.setInterval=(fn,delay,...args)=>{const handle=oldSetInterval(fn,delay,...args);if(delay===5000)patrolTick=fn;return handle};
  globalThis.fetch=async input=>{
   const url=new URL(String(input)),interval=url.searchParams.get("interval");
   if(!url.searchParams.has("from")&&(interval==="4h"||interval==="1h")){
