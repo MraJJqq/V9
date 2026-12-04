@@ -62,10 +62,12 @@ test("independent backfill scans all five periods, preserves valid rows, and nev
   assert.equal(await readOne("emaRows",seeded.key+"|"+seeded.t),null,"backfill must not write EMA rows directly");
   const ema=await readOne("emaRows","sentinel");
   assert.equal(ema.e12,777,"backfill must leave existing EMA storage untouched");
-  assert.equal(updated.length,5,"each repaired series must hand off through the controller callback");
+  assert.ok(updated.length>=5,"completed and paged series must hand off through the controller callback");
+  assert.ok(updated.some(item=>item.reason==="two-hour-unpaired-cleanup"),"2H cleanup must refresh the 2H EMA series");
+  const callbacksAfterFirstRun=updated.length;
   await system.start();
   assert.equal(events.filter(x=>x.status==="backfill-series-skipped").length,5,"verified completed series must be skipped on restart");
-  assert.equal(updated.length,5,"a no-op restart must not trigger EMA refresh callbacks");
+  assert.equal(updated.length,callbacksAfterFirstRun,"a no-op restart must not trigger EMA refresh callbacks");
   const sourceCheck=events.find(x=>x.status==="backfill-two-hour-source-check");
   assert.equal(sourceCheck.verified,true,JSON.stringify(sourceCheck));
   assert.equal(sourceCheck.removedUnpairedRows,1,"stale incomplete 2H candle must be removed after complete 1H source verification");
