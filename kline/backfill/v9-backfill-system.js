@@ -216,7 +216,6 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
    gaps=findCandleGaps(rows,tf);
    if(gaps.length){
     await stageAndMerge(backDB,marketDB,key,tf,[],{historyComplete:false,latestGapStatus:"pending",requestStatus:"gap-page-saved"});
-    await onSeriesUpdated({contract,timeframe:tf,key,reason:"history-gap-page-backfill"});
     return {more:true,historyCursor:rows[0].t,symbol,contract,timeframe:tf,count:rows.length,gapCount:gaps.length};
    }
   }
@@ -257,7 +256,6 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
   if(rows.some(row=>!persistedTimes.has(row.t))||findCandleGaps(persisted,tf).length||persisted.at(-1).t<expected)throw new Error("Persisted K-line merge verification failed");
   if(!boundary){
    await stageAndMerge(backDB,marketDB,key,tf,[],{historyBoundaryReached:false,historyComplete:false,historyBoundaryStatus:meta.historyBoundaryStatus||"not-yet-confirmed",latestGapStatus:"clear",requestStatus:"history-page-saved",lastError:null});
-   await onSeriesUpdated({contract,timeframe:tf,key,reason:"history-page-backfill"});
    return {more:true,historyCursor:rows[0].t,symbol,contract,timeframe:tf,count:rows.length};
   }
   const patch={historyBoundaryReached:true,historyBoundaryStatus:boundaryStatus,historyComplete:true,latestGapStatus:"clear",requestStatus:"history-complete-verified",lastError:null};
