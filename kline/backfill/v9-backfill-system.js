@@ -270,10 +270,10 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
        emit({status:"backfill-series-skipped",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,reason:"verified-complete-cache"});
        continue;
       }
-      await writeTask(backDB,{id:task.key,...task,status:"running",historyCursor:prior?.historyCursor??null,updatedAt:Date.now()});
+      await writeTask(backDB,{id:task.key,...task,status:"running",historyCursor:task.historyCursor??prior?.historyCursor??null,updatedAt:Date.now()});
       try{
        const result=await runTask(task,backDB,marketDB);
-       if(result?.interrupted){await writeTask(backDB,{id:task.key,...task,status:"pending",historyCursor:prior?.historyCursor??null,updatedAt:Date.now()});return}
+       if(result?.interrupted){await writeTask(backDB,{id:task.key,...task,status:"pending",historyCursor:task.historyCursor??prior?.historyCursor??null,updatedAt:Date.now()});return}
        if(result?.more){
         await writeTask(backDB,{id:task.key,...task,status:"pending",historyCursor:result.historyCursor,attempt:prior?.attempt||0,nextRetryAt:0,updatedAt:Date.now()});
         task.historyCursor=result.historyCursor;
