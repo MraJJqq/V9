@@ -199,9 +199,19 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
   await stageAndMerge(backDB,marketDB,key,tf,[],{historyComplete:false,latestGapStatus:"pending",requestStatus:"backfill-running"});
   const latest=await fetchRows(contract,tf,abort.signal,undefined,undefined,rows.length?3:PAGE);
   rows=merge(rows,latest);await stageAndMerge(backDB,marketDB,key,tf,latest,{},true);
-  let gaps=findCandleGaps(rows,tf),guard=0;
-  while(gaps.length&&canWork()&&guard++<10000){const g=gaps[0];if(g.misaligned||g.missingCount<1)throw new Error("Misaligned existing K-line timestamps");const added=await fetchRange(contract,tf,g.from,g.to,abort.signal);if(!added.length)throw new Error("Empty response for internal K-line gap");await stageAndMerge(backDB,marketDB,key,tf,added);rows=mergePreserve(rows,added,tf);gaps=findCandleGaps(rows,tf)}
-  if(guard>=10000)throw new Error("Gap repair guard limit reached");
+  let gaps=findCandleGaps(rows,tf);
+  if(gaps.length){
+   const g=gaps[0];
+   if(g.misaligned||g.missingCount<1)throw new Error("Misaligned existing K-line timestamps");
+   const added=await fetchRange(contract,tf,g.from,g.to,abort.signal);
+   if(!added.length)throw new Error("Empty response for internal K-line gap");
+   await stageAndMerge(backDB,marketDB,key,tf,added);rows=mergePreserve(rows,added,tf);
+   gaps=findCandleGaps(rows,tf);
+   if(gaps.length){
+    await stageAndMerge(backDB,marketDB,key,tf,[],{historyComplete:false,latestGapStatus:"pending",requestStatus:"gap-page-saved"});
+    return {more:true,historyCursor:rows[0].t,symbol,contract,timeframe:tf,count:rows.length,gapCount:gaps.length};
+   }
+  }
   const expected=expectedLatestCandleTimestamp(tf),step=STEP[tf],last=rows.at(-1)?.t;
   if(last===undefined)throw new Error("Gate returned no candles for "+contract+" "+tf);
   if(last<expected){const tail=await fetchRange(contract,tf,last+step,expected,abort.signal);await stageAndMerge(backDB,marketDB,key,tf,tail);rows=mergePreserve(rows,tail,tf)}
