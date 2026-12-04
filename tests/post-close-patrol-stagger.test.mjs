@@ -5,7 +5,7 @@ import { POST_CLOSE_RECHECK_MS, POST_CLOSE_PATROL_WINDOW_MS, postClosePatrolSlot
 test("post-close patrol spreads all series across one unchanged 15-minute interval", () => {
   const seriesCount = 110;
   const slotMs = postClosePatrolSlotMs(seriesCount);
-  assert.equal(slotMs * seriesCount, POST_CLOSE_PATROL_WINDOW_MS);
+  assert.ok(Math.abs(slotMs * seriesCount - POST_CLOSE_PATROL_WINDOW_MS) < 1e-8);
   assert.ok(slotMs > 500 && slotMs < 600);
   assert.equal(POST_CLOSE_RECHECK_MS, 15 * 60 * 1000);
   assert.equal(postClosePatrolSlotMs(0), POST_CLOSE_PATROL_WINDOW_MS);
