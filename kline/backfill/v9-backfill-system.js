@@ -165,9 +165,12 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
     if(!canSchedule()||signal.signal.aborted)break;
     const {contract,timeframe:tf,key}=task,target=expectedLatestCandleTimestamp(tf);
     const priorCheck=checkedClosed.get(key);if(!shouldRecheckClosedCandle(priorCheck,target))continue;
-    const slotAt=patrolStartedAt+patrolSlotIndex++*slotMs;await waitForPatrolSlot(signal.signal,slotAt);if(!canSchedule()||signal.signal.aborted)break;
     const seriesOwner=patrolOwner+"|"+key;
     let lease=false;
+    try{lease=await acquireLease(backDB,seriesOwner,key)}catch(error){emit({status:"post-close-series-lock-failed",key,error:String(error?.message||error)});continue}
+    if(!lease)continue;
+    try{await releaseLease(backDB,seriesOwner,key)}catch(error){emit({status:"post-close-series-unlock-failed",key,error:String(error?.message||error)});continue}
+    const slotAt=patrolStartedAt+patrolSlotIndex++*slotMs;await waitForPatrolSlot(signal.signal,slotAt);if(!canSchedule()||signal.signal.aborted)break;
     try{lease=await acquireLease(backDB,seriesOwner,key)}catch(error){emit({status:"post-close-series-lock-failed",key,error:String(error?.message||error)});continue}
     if(!lease)continue;
     patrolLeaseTimer=setInterval(()=>{void renewLease(backDB,seriesOwner,key).then(ok=>{if(!ok){signal.abort("patrol-series-lease-lost");emit({status:"post-close-patrol-lease-lost",key})}}).catch(error=>{signal.abort("patrol-lease-error");emit({status:"post-close-patrol-lease-error",key,error:String(error?.message||error)})})},20000);
