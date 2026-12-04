@@ -653,6 +653,16 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   })().catch(async error=>{const message=String(error?.message||error);try{const snapshot=await read(key);await write(key,snapshot.candles,false,"failed",message)}catch(_){}if(isActive(c,tf)&&current(token))onState({symbol,contract:c,timeframe:tf,status:"latest-refresh-failed",error:message});return false}).finally(()=>latestJobs.delete(key));
   latestJobs.set(key,job);return job;
  }
+ async function reconcileBackfillUpdate(nextContract,tf){
+  if(!nextContract||!TIMEFRAMES.includes(tf))throw new Error("Invalid backfill cache handoff");
+  const key=keyOf(nextContract,tf),snapshot=await read(key),rows=merge(snapshot.candles||[]);
+  const emaValues=rows.length?await updateEmaCache(key,rows,true):null;
+  if(contract===nextContract&&timeframe===tf){
+   candles=rows;loadedKey=key;complete=snapshot.historyComplete===true;
+   render(rows,selection,tf,emaValues);
+  }
+  return {key,count:rows.length,emaUpdated:!!emaValues};
+ }
  async function select(nextSymbol,nextContract,tf=timeframe,forceLatest=false){
   if(stopped)return false;
   if(!TIMEFRAMES.includes(tf))throw new Error("Unsupported timeframe: "+tf);
@@ -796,5 +806,5 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    series
   };
  }
- return Object.freeze({select,refresh,resume,suspend,destroy,exportDiagnostics,get state(){const key=keyOf(contract,timeframe);return Object.freeze({symbol,contract,timeframe,count:candles.length,oldestTimestamp:candles[0]?.t??null,newestTimestamp:candles.at(-1)?.t??null,dataReady:loadedKey===key,historyComplete:complete,historyQueue:Object.freeze({running:queueRunning,completed:completed.size,total:instruments.length*TIMEFRAMES.length,failed:Object.fromEntries(failed)})})}});
+ return Object.freeze({select,refresh,reconcileBackfillUpdate,resume,suspend,destroy,exportDiagnostics,get state(){const key=keyOf(contract,timeframe);return Object.freeze({symbol,contract,timeframe,count:candles.length,oldestTimestamp:candles[0]?.t??null,newestTimestamp:candles.at(-1)?.t??null,dataReady:loadedKey===key,historyComplete:complete,historyQueue:Object.freeze({running:queueRunning,completed:completed.size,total:instruments.length*TIMEFRAMES.length,failed:Object.fromEntries(failed)})})}});
 }
