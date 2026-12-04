@@ -284,7 +284,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
        await writeTask(backDB,{id:task.key,...task,status:"completed",historyCursor:null,attempt:0,nextRetryAt:0,updatedAt:Date.now(),result});
        emit({status:"backfill-series-completed",...result});
       }catch(error){
-       if(!canWork()||abort?.signal.aborted){await writeTask(backDB,{id:task.key,...task,status:"pending",historyCursor:prior?.historyCursor??null,updatedAt:Date.now()});return}
+       if(!canWork()||abort?.signal.aborted){await writeTask(backDB,{id:task.key,...task,status:"pending",historyCursor:task.historyCursor??prior?.historyCursor??null,updatedAt:Date.now()});return}
        const attempt=(prior?.attempt||0)+1,message=String(error?.message||error),nextRetryAt=Date.now()+retryDelay(attempt);
        failed.push(task.key);await writeTask(backDB,{id:task.key,...task,status:"failed",attempt,nextRetryAt,lastError:message,updatedAt:Date.now()});
        emit({status:"backfill-series-failed",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,error:message});
