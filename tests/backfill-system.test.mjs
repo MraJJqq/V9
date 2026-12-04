@@ -58,7 +58,7 @@ async function seedIncompleteOneHourWithCompletedTwoHour(){
 async function seed(){
  const db=await openMarketDB(),tx=db.transaction(["candleRows","emaRows"],"readwrite");
  const now=Date.now(),expected=expectedLatestCandleTimestamp("4H",now),t=expected-2*4*hour,key="gate-usdt:SIM_USDT:4H",currentHour=Math.floor(now/3600000)*hour,partial2H=Math.floor(currentHour/(2*hour))*2*hour,partial2HKey="gate-usdt:SIM_USDT:2H";
- tx.objectStore("candleRows").put({id:key+"|"+t,series:key,t,o:776,h:779,l:775,c:777,v:1});
+ tx.objectStore("candleRows").put({id:key+"|"+t,series:key,t,o:776,h:779,l:775,c:777,v:1,_wsReceivedAt:Date.now()-1000});
  tx.objectStore("candleRows").put({id:partial2HKey+"|"+partial2H,series:partial2HKey,t:partial2H,o:800,h:805,l:795,c:802,v:2});
  tx.objectStore("emaRows").put({id:"sentinel",series:"sentinel",t:1,e12:777});
  await new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error)});
@@ -100,6 +100,7 @@ test("independent backfill scans all five periods, preserves valid rows, and nev
   assert.ok(events.slice(0,events.indexOf(pageProgress)).some(event=>event.status==="backfill-series-completed"),"other periods must complete while a long history series yields between pages");
   const preserved=await readOne("candleRows",seeded.key+"|"+seeded.t);
   assert.equal(preserved.c,101,"valid existing candle must be corrected to Gate OHLC data");
+  assert.ok(preserved._restRequestedAt>preserved._wsReceivedAt,"the independent backfill REST request timestamp must survive normalization, 2H-capable staging, and persistence");
   assert.equal(await readOne("emaRows",seeded.key+"|"+seeded.t),null,"backfill must not write EMA rows directly");
   const ema=await readOne("emaRows","sentinel");
   assert.equal(ema.e12,777,"backfill must leave existing EMA storage untouched");
