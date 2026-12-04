@@ -177,7 +177,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
      if(changed)await stageAndMerge(backDB,marketDB,key,tf,gateRows,{},true);
      const persisted=normalize((await readAll(marketDB,ROWS,"series",key)).map(({id,series,...row})=>row),tf);
      const actual=persisted.find(row=>row.t===target);
-     if(!sameOHLCV(actual,gateRows[0]))throw new Error("Latest closed K-line persistence verification failed");
+     if(!sameOHLCV(actual,gateRows[0])){if(actual&&candleSourceWins(actual,gateRows[0])){emit({status:"post-close-reconciliation-superseded",symbol:task.symbol,contract,timeframe:tf,target,source:"newer-local-candle"});continue}throw new Error("Latest closed K-line persistence verification failed")}
      if(changed)await onSeriesUpdated({contract,timeframe:tf,key,reason:"post-close-correction"});
      checkedClosed.set(key,{target,checkedAt:Date.now()});
      emit({status:"post-close-reconciliation",symbol:task.symbol,contract,timeframe:tf,target,corrected:changed?1:0,verified:true});
