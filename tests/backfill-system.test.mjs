@@ -14,6 +14,27 @@ async function openMarketDB(){
   req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);
  });
 }
+async function openBackfillDB(){
+ return new Promise((resolve,reject)=>{
+  const req=indexedDB.open("vegas-v9-backfill",2);
+  req.onupgradeneeded=()=>{const db=req.result;if(!db.objectStoreNames.contains("tasks"))db.createObjectStore("tasks",{keyPath:"id"});if(!db.objectStoreNames.contains("staging")){const s=db.createObjectStore("staging",{keyPath:"id"});s.createIndex("series","series",{unique:false})}if(!db.objectStoreNames.contains("locks"))db.createObjectStore("locks",{keyPath:"id"})};
+  req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);
+ });
+}
+async function seedIncompleteOneHourWithCompletedTwoHour(){
+ const market=await openMarketDB(),back=await openBackfillDB(),now=Date.now(),t=expectedLatestCandleTimestamp("2H",now),contract="SIM_USDT";
+ const marketTx=market.transaction(["candleRows","seriesMeta"],"readwrite"),key="gate-usdt:"+contract+":2H";
+ marketTx.objectStore("candleRows").put({id:key+"|"+t,series:key,...{t,o:101,h:103,l:99,c:102,v:5}});
+ marketTx.objectStore("seriesMeta").put({id:key,historyComplete:true,historyBoundaryReached:true,candleCount:1,oldestTimestamp:t,newestTimestamp:t,requestStatus:"history-complete-verified"});
+ await new Promise((resolve,reject)=>{marketTx.oncomplete=resolve;marketTx.onerror=marketTx.onabort=()=>reject(marketTx.error)});
+ const backTx=back.transaction(["tasks"],"readwrite"),store=backTx.objectStore("tasks");
+ for(const tf of ["1H","2H","4H","8H","D"]){
+  const id="gate-usdt:"+contract+":"+tf;
+  store.put({id,key:id,symbol:"SIM",contract,timeframe:tf,status:tf==="2H"?"completed":"failed",attempt:1,nextRetryAt:Date.now()+60000,historyCursor:null,updatedAt:Date.now()});
+ }
+ await new Promise((resolve,reject)=>{backTx.oncomplete=resolve;backTx.onerror=backTx.onabort=()=>reject(backTx.error)});
+ market.close();back.close();return {twoHourKey:key};
+}
 async function seed(){
  const db=await openMarketDB(),tx=db.transaction(["candleRows","emaRows"],"readwrite");
  const now=Date.now(),expected=expectedLatestCandleTimestamp("4H",now),t=expected-2*4*hour,key="gate-usdt:SIM_USDT:4H",currentHour=Math.floor(now/3600000)*hour,partial2H=Math.floor(currentHour/(2*hour))*2*hour,partial2HKey="gate-usdt:SIM_USDT:2H";
@@ -80,6 +101,22 @@ test("independent backfill scans all five periods, preserves valid rows, and nev
  }
 });
 
+
+test("2H completed state is revoked until the 1H source is fully verified", async()=>{
+ const seeded=await seedIncompleteOneHourWithCompletedTwoHour(),events=[];
+ const system=createV9BackfillSystem({instruments:[{symbol:"SIM",gateContract:"SIM_USDT"}],isHidden:()=>false,onState:s=>events.push(s)});
+ try{
+  await system.start();
+  const back=await openBackfillDB(),market=await openMarketDB();
+  try{
+   const task=await new Promise((resolve,reject)=>{const tx=back.transaction(["tasks"],"readonly"),req=tx.objectStore("tasks").get(seeded.twoHourKey);req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error)});
+   const meta=await new Promise((resolve,reject)=>{const tx=market.transaction(["seriesMeta"],"readonly"),req=tx.objectStore("seriesMeta").get(seeded.twoHourKey);req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error)});
+   assert.equal(task.status,"pending","2H must not remain completed while 1H source is incomplete");
+   assert.equal(meta.historyComplete,false,"2H market metadata must also be marked incomplete");
+   assert.ok(events.some(event=>event.status==="backfill-two-hour-source-check"&&event.verificationStatus==="source-incomplete"));
+  }finally{back.close();market.close()}
+ }finally{system.destroy()}
+});
 
 test("engine startup failure is retried after IndexedDB becomes available", async()=>{
  const events=[],system=createV9BackfillSystem({instruments:[],isHidden:()=>false,onState:s=>events.push(s)});
