@@ -266,3 +266,35 @@ test("lease renewal failure aborts the current scan and automatically reacquires
   system.destroy();
  }
 });
+
+
+test("failed tasks revalidate local cache before honoring retry backoff", async()=>{
+ const market=await openMarketDB(),back=await openBackfillDB(),now=Date.now(),t=expectedLatestCandleTimestamp("4H",now);
+ const completeKey="gate-usdt:SIM_USDT:4H",deferredKey="gate-usdt:SIM_USDT:8H",retryAt=Date.now()+120000;
+ const marketTx=market.transaction(["candleRows","seriesMeta"],"readwrite");
+ marketTx.objectStore("candleRows").put({id:completeKey+"|"+t,series:completeKey,t,o:100,h:103,l:99,c:101,v:5});
+ marketTx.objectStore("candleRows").put({id:completeKey+"|"+(t+1),series:completeKey,t:t+1,o:100,h:103,l:99,c:101,v:5});
+ marketTx.objectStore("seriesMeta").put({id:completeKey,historyComplete:true,historyBoundaryReached:true,candleCount:1,oldestTimestamp:t,newestTimestamp:t,requestStatus:"history-complete-verified"});
+ await new Promise((resolve,reject)=>{marketTx.oncomplete=resolve;marketTx.onerror=marketTx.onabort=()=>reject(marketTx.error)});
+ const taskTx=back.transaction(["tasks"],"readwrite");
+ taskTx.objectStore("tasks").put({id:completeKey,key:completeKey,symbol:"SIM",contract:"SIM_USDT",timeframe:"4H",status:"failed",attempt:2,nextRetryAt:retryAt,historyCursor:null});
+ taskTx.objectStore("tasks").put({id:deferredKey,key:deferredKey,symbol:"SIM",contract:"SIM_USDT",timeframe:"8H",status:"failed",attempt:2,nextRetryAt:retryAt,historyCursor:null});
+ await new Promise((resolve,reject)=>{taskTx.oncomplete=resolve;taskTx.onerror=taskTx.onabort=()=>reject(taskTx.error)});
+ market.close();back.close();
+ const events=[],requests=[],oldFetch=globalThis.fetch;
+ globalThis.fetch=async input=>{requests.push(String(input));return response([])};
+ const system=createV9BackfillSystem({instruments:[{symbol:"SIM",gateContract:"SIM_USDT"}],isHidden:()=>false,onState:s=>events.push(s)});
+ try{
+  await system.start();
+  assert.ok(events.some(event=>event.status==="backfill-series-skipped"&&event.timeframe==="4H"),"a previously failed task with a verified complete local cache must be promoted to completed");
+  assert.ok(!events.some(event=>event.status==="backfill-series-deferred"&&event.timeframe==="4H"));
+  assert.ok(events.some(event=>event.status==="backfill-series-deferred"&&event.timeframe==="8H"),"an incomplete failed cache must still respect its retry backoff");
+  assert.ok(!requests.some(url=>url.includes("interval=4h")||url.includes("interval=8h")),"verified or deferred series must not issue redundant Gate history requests");
+  assert.equal((await readOne("candleRows",completeKey+"|"+(t+1))),null,"invalid cached rows must be removed during cache revalidation");
+  const backDB=await openBackfillDB();
+  const task=await new Promise((resolve,reject)=>{const tx=backDB.transaction(["tasks"],"readonly"),req=tx.objectStore("tasks").get(completeKey);req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error)});
+  backDB.close();
+  assert.equal(task.status,"completed");
+  assert.equal(task.nextRetryAt,0);
+ }finally{system.destroy();globalThis.fetch=oldFetch}
+});
