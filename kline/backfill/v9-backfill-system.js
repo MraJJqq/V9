@@ -6,7 +6,8 @@ const API="https://api.gateio.ws/api/v4/futures/usdt", PAGE=2000, CONCURRENCY=2;
 const TF=Object.freeze(["1H","2H","4H","8H","D"]);
 export const POST_CLOSE_RECHECK_MS=15*60*1000;
 export function shouldRecheckClosedCandle(previous,target,now=Date.now(),interval=POST_CLOSE_RECHECK_MS){return !previous||previous.target!==target||now-(Number(previous.checkedAt)||0)>=interval;}
-export function postClosePatrolSlotMs(seriesCount,interval=POST_CLOSE_RECHECK_MS){return interval/Math.max(1,Number(seriesCount)||1)}
+export const POST_CLOSE_PATROL_WINDOW_MS=60*1000;
+export function postClosePatrolSlotMs(seriesCount,interval=POST_CLOSE_RECHECK_MS){return Math.min(interval,POST_CLOSE_PATROL_WINDOW_MS)/Math.max(1,Number(seriesCount)||1)}
 function waitForPatrolSlot(signal,dueAt){const delay=Math.max(0,dueAt-Date.now());if(!delay)return Promise.resolve();return new Promise(resolve=>{let timer;const done=()=>{clearTimeout(timer);signal.removeEventListener("abort",done);resolve()};timer=setTimeout(done,delay);signal.addEventListener("abort",done,{once:true})})}
 const STEP=Object.freeze({"1H":3600,"2H":7200,"4H":14400,"8H":28800,"D":86400});
 const INTERVAL=Object.freeze({"1H":"1h","2H":"1h","4H":"4h","8H":"8h","D":"1d"});
