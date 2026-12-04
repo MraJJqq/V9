@@ -913,6 +913,9 @@ test("requires Gate candle volume and verifies 2H volume aggregation", () => {
 test("2H source mismatch prevents diagnostic series verification", () => {
   assert.equal(isTwoHourSourceCheckVerified({
     missingOrExtraPairs: 0, ohlcvMismatches: 0, volumeVerification: "verified"
+  }), false, "empty source counters must not be treated as verified");
+  assert.equal(isTwoHourSourceCheckVerified({
+    hourlySourceRows: 4, checkedRows: 2, missingOrExtraPairs: 0, ohlcvMismatches: 0, volumeVerification: "verified"
   }), true);
   assert.equal(isTwoHourSourceCheckVerified({
     missingOrExtraPairs: 1, ohlcvMismatches: 0, volumeVerification: "failed"

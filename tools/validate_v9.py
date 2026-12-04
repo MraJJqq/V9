@@ -232,6 +232,7 @@ if "userRotationPaused" not in runtime_source:
 
 
 controller = (ROOT / "kline/gate-kline-controller.js").read_text(encoding="utf-8")
+backfill = (ROOT / "kline/backfill/v9-backfill-system.js").read_text(encoding="utf-8")
 if "start+7200<=currentHour" not in controller or "items.length===2" not in controller:
     fail("historical 2H buckets must require both aligned 1H candles")
 if "twoHourRangeWindows" not in controller or "twoHourRangeWindows(from,to)" not in controller:
@@ -247,8 +248,8 @@ if 'let page=await older(c,tf,rows[0].t);' not in controller or 'older(c,tf,rows
     fail("historical boundary must be confirmed by probing the complete earlier range")
 if "Number.isFinite(v)" not in controller or "v:first.v+second.v" not in controller:
     fail("Gate volume must be retained and aggregated into 2H candles")
-if "ohlcvMismatches" not in controller or "volumeVerification:missingPairs===0&&mismatches===0" not in controller:
-    fail("2H source verification must include volume")
+if "ohlcvMismatches" not in controller or "sameOHLCV(found,row)" not in backfill or "volumeVerification:hourly.length===0||checked===0?" not in controller:
+    fail("2H source verification must compare persisted OHLCV and reject empty source checks")
 if "history-page-saved" not in controller or "historyRoundTimer" not in controller:
     fail("historical pagination must rotate fairly across all series")
 if "independent recalculation mismatch" not in controller or "const recalculatedEma=calculateEmaRows(rows)" not in controller:

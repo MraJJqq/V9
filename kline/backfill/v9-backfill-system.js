@@ -81,7 +81,7 @@ async function stageAndMerge(backDB,marketDB,key,tf,rows,metaPatch={},overwrite=
    allReq.onerror=()=>{failed=true;try{tx.abort()}catch(_){}};
   }
  };
- metaReq.onsuccess=()=>{meta=metaReq.result||{};ready=true;for(const row of valid){const id=key+"|"+row.t,req=store.get(id);req.onsuccess=()=>{if(!req.result||!isValidCandle(req.result,tf)||(overwrite&&candleSourceWins(row,req.result))){store.put({id,series:key,...row});if(!req.result||!isValidCandle(req.result,tf))inserted++}pending--;finish()};req.onerror=()=>{failed=true;try{tx.abort()}catch(_){}}}if(!valid.length)finish()};metaReq.onerror=()=>{failed=true;try{tx.abort()}catch(_){}};tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error||new Error("K-line merge transaction failed"))});
+ metaReq.onsuccess=()=>{meta=metaReq.result||{};ready=true;for(const row of valid){const id=key+"|"+row.t,req=store.get(id);req.onsuccess=()=>{if(overwrite||!req.result||!isValidCandle(req.result,tf)||candleSourceWins(row,req.result)){store.put({id,series:key,...row});if(!req.result||!isValidCandle(req.result,tf))inserted++}pending--;finish()};req.onerror=()=>{failed=true;try{tx.abort()}catch(_){}}}if(!valid.length)finish()};metaReq.onerror=()=>{failed=true;try{tx.abort()}catch(_){}};tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error||new Error("K-line merge transaction failed"))});
  await new Promise((resolve,reject)=>{let tx;try{tx=backDB.transaction([STAGING],"readwrite")}catch(e){reject(e);return}const s=tx.objectStore(STAGING);for(const row of valid)s.delete(key+"|"+row.t);tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error||new Error("Staging cleanup failed"))});
  return inserted;
 }
@@ -107,25 +107,32 @@ async function verifyTwoHourSources(plan,backDB,marketDB,emit,failed,onSeriesUpd
    oneMeta.candleCount===hourly.length&&oneMeta.oldestTimestamp===(hourly[0]?.t??null)&&
    oneMeta.newestTimestamp===(hourly.at(-1)?.t??null)&&hourly.length>0&&
    hourly.at(-1).t>=expectedLatestCandleTimestamp("1H")&&findCandleGaps(hourly,"1H").length===0;
-  let removedUnpairedRows=0;
-  if(oneHourSourceVerified){
-   removedUnpairedRows=await removeUnpairedTwoHourRows(marketDB,twoKey,expectedTimes);
-   if(removedUnpairedRows)await onSeriesUpdated({contract,timeframe:"2H",key:twoKey,reason:"two-hour-unpaired-cleanup"});
+  let actual=normalize(twoRaw.map(({id,series,...row})=>row),"2H"),removedUnpairedRows=0;
+  let byTime=new Map(actual.map(row=>[row.t,row]));
+  const corrections=expected.filter(row=>!sameOHLCV(byTime.get(row.t),row));
+  if(oneHourSourceVerified&&expected.length&&corrections.length){
+   await stageAndMerge(backDB,marketDB,twoKey,"2H",corrections,{latestGapStatus:"pending",requestStatus:"two-hour-source-correction"},true);
   }
-  const twoRows=removedUnpairedRows?await readAll(marketDB,ROWS,"series",twoKey):twoRaw;
-  const actual=normalize(twoRows.map(({id,series,...row})=>row),"2H");
-  const byTime=new Map(actual.map(row=>[row.t,row]));let missingOrExtra=0,mismatches=0;
-  for(const row of expected){const found=byTime.get(row.t);if(!found){missingOrExtra++;continue}if(found.o!==row.o||found.h!==row.h||found.l!==row.l||found.c!==row.c||found.v!==row.v)mismatches++}
+  if(oneHourSourceVerified&&expected.length)removedUnpairedRows=await removeUnpairedTwoHourRows(marketDB,twoKey,expectedTimes);
+  if(corrections.length||removedUnpairedRows){
+   const handoff=await onSeriesUpdated({contract,timeframe:"2H",key:twoKey,reason:removedUnpairedRows?"two-hour-unpaired-cleanup":"two-hour-source-correction"});
+   if(handoff?.emaUpdated===false)throw new Error("2H EMA cache failed verification after source correction");
+  }
+  const persisted=await readAll(marketDB,ROWS,"series",twoKey);
+  actual=normalize(persisted.map(({id,series,...row})=>row),"2H");byTime=new Map(actual.map(row=>[row.t,row]));
+  let missingOrExtra=0,mismatches=0,checked=0;
+  for(const row of expected){const found=byTime.get(row.t);if(!found){missingOrExtra++;continue}checked++;if(!sameOHLCV(found,row))mismatches++}
   for(const row of actual)if(!expectedTimes.has(row.t))missingOrExtra++;
-  const verified=oneHourSourceVerified&&hourly.length>0&&actual.length>0&&missingOrExtra===0&&mismatches===0,task=await readOne(backDB,TASKS,twoKey);
+  const verified=oneHourSourceVerified&&expected.length>0&&checked>0&&actual.length===expected.length&&missingOrExtra===0&&mismatches===0;
+  const task=await readOne(backDB,TASKS,twoKey);
   if(!verified){
-   const sourceIncomplete=!oneHourSourceVerified,attempt=(task?.attempt||0)+(sourceIncomplete?0:1);
+   const sourceIncomplete=!oneHourSourceVerified||!expected.length,attempt=(task?.attempt||0)+(sourceIncomplete?0:1);
    const message=sourceIncomplete?"2H verification deferred: complete 1H source is not yet available":"2H/1H source mismatch: missingOrExtra="+missingOrExtra+", OHLCV="+mismatches;
    await writeTask(backDB,{id:twoKey,key:twoKey,contract,timeframe:"2H",symbol:plan.find(item=>item.contract===contract)?.symbol||task?.symbol||contract,status:sourceIncomplete?"pending":"failed",historyCursor:task?.historyCursor??null,attempt,nextRetryAt:sourceIncomplete?0:Date.now()+retryDelay(attempt),lastError:message,updatedAt:Date.now()});
    if(!sourceIncomplete)failed.push(twoKey);
    await stageAndMerge(backDB,marketDB,twoKey,"2H",[],{historyComplete:false,latestGapStatus:"pending",requestStatus:sourceIncomplete?"two-hour-source-verification-deferred":"two-hour-source-verification-failed",lastError:message});
   }
-  emit({status:"backfill-two-hour-source-check",contract,verified,verificationStatus:oneHourSourceVerified?(verified?"verified":"mismatch"):"source-incomplete",oneHourSourceVerified,oneHourRows:hourly.length,twoHourRows:actual.length,expectedRows:expected.length,removedUnpairedRows,missingOrExtra,mismatches});
+  emit({status:"backfill-two-hour-source-check",contract,verified,verificationStatus:!oneHourSourceVerified||!expected.length?"source-incomplete":(verified?"verified":"mismatch"),oneHourSourceVerified,oneHourRows:hourly.length,twoHourRows:actual.length,expectedRows:expected.length,correctedRows:corrections.length,removedUnpairedRows,checkedRows:checked,missingOrExtra,mismatches});
  }
 }
 
@@ -136,7 +143,7 @@ function renewLease(db,owner,id="global"){return new Promise((resolve,reject)=>{
 function releaseLease(db,owner,id="global"){return lockRequest(db,"readwrite",store=>{const req=store.get(id);req.onsuccess=()=>{if(req.result?.owner===owner)store.delete(id)}})}
 function retryDelay(attempt){return Math.min(300000,30000*2**Math.min(4,Math.max(0,attempt||0)))}
 
-export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUpdated=()=>{},isHidden=()=>document.hidden}={}){
+export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUpdated=()=>{},verifySeries=async()=>true,isHidden=()=>document.hidden}={}){
  let stopped=false,running=false,paused=false,runPromise=null,abort=null,retryTimer=0,retryAt=0,lockTimer=0,leaseLost=false,engineAttempt=0;
  const canSchedule=()=>!stopped&&!paused&&!isHidden();
  function clearRetry(){if(retryTimer){clearTimeout(retryTimer);retryTimer=0}retryAt=0}
@@ -281,7 +288,8 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
   }
   const patch={historyBoundaryReached:true,historyBoundaryStatus:boundaryStatus,historyComplete:true,latestGapStatus:"clear",requestStatus:"history-complete-verified",lastError:null};
   await stageAndMerge(backDB,marketDB,key,tf,[],patch);
-  await onSeriesUpdated({contract,timeframe:tf,key,reason:"history-backfill"});
+  const handoff=await onSeriesUpdated({contract,timeframe:tf,key,reason:"history-backfill"});
+  if(handoff?.emaUpdated===false)throw new Error("EMA cache update or independent verification failed after K-line backfill");
   return {symbol,contract,timeframe:tf,count:rows.length,boundaryReached:true};
  }
  async function runTaskWithSeriesLease(task,backDB,marketDB){
@@ -316,9 +324,13 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
       const task=queue.shift();if(!task)return;
       const prior=old.get(task.key);
       if(await isSeriesComplete(task,marketDB,prior)){
-       await writeTask(backDB,{id:task.key,...task,...prior,status:"completed",nextRetryAt:0,updatedAt:Date.now()});
-       emit({status:"backfill-series-skipped",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,reason:"verified-complete-cache"});
-       continue;
+       let cacheVerified=false;
+       try{cacheVerified=await verifySeries(task)!==false}catch(error){emit({status:"backfill-series-cache-verification-failed",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,error:String(error?.message||error)})}
+       if(cacheVerified){
+        await writeTask(backDB,{id:task.key,...task,...prior,status:"completed",nextRetryAt:0,updatedAt:Date.now()});
+        emit({status:"backfill-series-skipped",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,reason:"verified-complete-cache-and-ema"});
+        continue;
+       }
       }
       if(prior?.status==="failed"&&prior.nextRetryAt>Date.now()){const local=normalize((await readAll(marketDB,ROWS,"series",task.key)).map(({id,series,...row})=>row),task.timeframe),meta=await readOne(marketDB,META,task.key)||{};failed.push(task.key);emit({status:"backfill-series-deferred",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,reason:"retry-backoff",localRows:local.length,gapCount:findCandleGaps(local,task.timeframe).length,latestCovered:local.length>0&&local.at(-1).t>=expectedLatestCandleTimestamp(task.timeframe),historyBoundaryReached:meta.historyBoundaryReached===true,nextRetryAt:prior.nextRetryAt});continue}
       await writeTask(backDB,{id:task.key,...task,status:"running",historyCursor:task.historyCursor??prior?.historyCursor??null,updatedAt:Date.now()});

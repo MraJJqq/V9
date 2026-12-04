@@ -71,7 +71,7 @@ export function areCandleSeriesEqual(actualRows,expectedRows,tf){
  });
 }
 export function historyRetryDelay(attempt){return Math.min(300000,30000*2**Math.min(Math.max(0,Number(attempt)||0),4));}
-export function isTwoHourSourceCheckVerified(check){return !!check&&check.missingOrExtraPairs===0&&check.ohlcvMismatches===0&&check.volumeVerification==="verified";}
+export function isTwoHourSourceCheckVerified(check){return !!check&&Number(check.hourlySourceRows)>0&&Number(check.checkedRows)>0&&check.missingOrExtraPairs===0&&check.ohlcvMismatches===0&&check.volumeVerification==="verified";}
 const keyOf=(contract,tf)=>"gate-usdt:"+contract+":"+tf;
 export function buildPatrolPlan(instruments=[],activeSymbol="",activeTimeframe="4H"){
  const active=instruments.find(item=>item.symbol===activeSymbol);
@@ -665,11 +665,13 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   if(!nextContract||!TIMEFRAMES.includes(tf))throw new Error("Invalid backfill cache handoff");
   const key=keyOf(nextContract,tf),snapshot=await read(key),rows=merge(snapshot.candles||[]);
   const emaValues=rows.length?await updateEmaCache(key,rows,true):null;
+  const verifiedEma=rows.length?await readEmaSeries(key,rows,await getDB()):null;
+  if(rows.length&&!verifiedEma)throw new Error("Backfill handoff EMA cache failed independent verification for "+key);
   if(contract===nextContract&&timeframe===tf){
    candles=rows;loadedKey=key;complete=snapshot.historyComplete===true;
    render(rows,selection,tf,emaValues);
   }
-  return {key,count:rows.length,emaUpdated:!!emaValues};
+  return {key,count:rows.length,emaUpdated:!!verifiedEma,emaVerified:!!verifiedEma};
  }
  async function select(nextSymbol,nextContract,tf=timeframe,forceLatest=false){
   if(stopped)return false;
@@ -799,7 +801,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     if(row.o!==pair.o||row.h!==pair.h||row.l!==pair.l||row.c!==pair.c||row.v!==pair.v)mismatches++;
    }
    for(const row of actualRowsResult)if(!expectedByTime.has(row.t))missingPairs++;
-   actual.twoHourSourceCheck={hourlySourceRows:hourly.length,checkedRows:checked,missingOrExtraPairs:missingPairs,ohlcvMismatches:mismatches,volumeVerification:missingPairs===0&&mismatches===0?"verified":"failed"};
+   actual.twoHourSourceCheck={hourlySourceRows:hourly.length,checkedRows:checked,missingOrExtraPairs:missingPairs,ohlcvMismatches:mismatches,volumeVerification:hourly.length===0||checked===0?"source-incomplete":(missingPairs===0&&mismatches===0?"verified":"failed")};
    actual.fullyVerified=actual.fullyVerified&&isTwoHourSourceCheckVerified(actual.twoHourSourceCheck);
   }
   const complete=series.filter(item=>item.fullyVerified).length;
