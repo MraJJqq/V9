@@ -206,34 +206,41 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
   if(last<expected){const tail=await fetchRange(contract,tf,last+step,expected,abort.signal);await stageAndMerge(backDB,marketDB,key,tf,tail);rows=mergePreserve(rows,tail,tf)}
   if(findCandleGaps(rows,tf).length||rows.at(-1).t<expected)throw new Error("Latest/internal gap verification failed");
   let boundary=meta.historyBoundaryReached===true,boundaryStatus=meta.historyBoundaryStatus||"not-yet-confirmed";
-  while(!boundary&&canWork()){
+  if(!boundary&&canWork()){
    const oldest=rows[0].t;
-   if(oldest<=offset(tf)){boundary=true;boundaryStatus="epoch-floor-reached";break}
-   let older;
-   if(tf==="2H"){
-    const from=Math.max(0,oldest-PAGE*STEP["1H"]),to=oldest-1;older=await fetchRows(contract,tf,abort.signal,from,to);
-   }else{
-    const from=Math.max(0,oldest-PAGE*step),to=oldest-1;older=await fetchRows(contract,tf,abort.signal,from,to);
+   if(oldest<=offset(tf)){boundary=true;boundaryStatus="epoch-floor-reached"}
+   else{
+    let older;
+    if(tf==="2H"){
+     const from=Math.max(0,oldest-PAGE*STEP["1H"]),to=oldest-1;older=await fetchRows(contract,tf,abort.signal,from,to);
+    }else{
+     const from=Math.max(0,oldest-PAGE*step),to=oldest-1;older=await fetchRows(contract,tf,abort.signal,from,to);
+    }
+    if(!older.length){
+     const probeFrom=tf==="2H"?Math.max(0,oldest-100*STEP["1H"]):Math.max(0,oldest-100*step);
+     const probe=await fetchRows(contract,tf,abort.signal,probeFrom,oldest-1);
+     if(probe.length){if(probe[0].t>=oldest)throw new Error("Historical pagination did not move backward");await stageAndMerge(backDB,marketDB,key,tf,probe);rows=mergePreserve(rows,probe,tf)}
+     else{boundary=true;boundaryStatus="gate-api-empty-page-confirmed"}
+    }else{
+     if(older[0].t>=oldest)throw new Error("Historical pagination did not move backward");
+     await stageAndMerge(backDB,marketDB,key,tf,older);rows=mergePreserve(rows,older,tf);
+    }
+    const inner=findCandleGaps(rows,tf);
+    for(const g of inner){if(g.misaligned||g.missingCount<1)throw new Error("Misaligned historical page");const patch=await fetchRange(contract,tf,g.from,g.to,abort.signal);await stageAndMerge(backDB,marketDB,key,tf,patch);rows=mergePreserve(rows,patch,tf)}
    }
-   if(!older.length){
-    const probeFrom=tf==="2H"?Math.max(0,oldest-PAGE*STEP["1H"]):0;
-    const probe=await fetchRows(contract,tf,abort.signal,probeFrom,oldest-1);
-    if(probe.length){if(probe[0].t>=oldest)throw new Error("Historical pagination did not move backward");await stageAndMerge(backDB,marketDB,key,tf,probe);rows=mergePreserve(rows,probe,tf);continue}
-    boundary=true;boundaryStatus="gate-api-empty-page-confirmed";break;
-   }
-   if(older[0].t>=oldest)throw new Error("Historical pagination did not move backward");
-   await stageAndMerge(backDB,marketDB,key,tf,older);rows=mergePreserve(rows,older,tf);
-   const inner=findCandleGaps(rows,tf);
-   for(const g of inner){if(g.misaligned||g.missingCount<1)throw new Error("Misaligned historical page");const patch=await fetchRange(contract,tf,g.from,g.to,abort.signal);await stageAndMerge(backDB,marketDB,key,tf,patch);rows=mergePreserve(rows,patch,tf)}
   }
   if(!canWork())return {interrupted:true};
   if(findCandleGaps(rows,tf).length||rows.at(-1).t<expected)throw new Error("Final continuity/latest verification failed");
   const persisted=normalize((await readAll(marketDB,ROWS,"series",key)).map(({id,series,...row})=>row),tf),persistedTimes=new Set(persisted.map(row=>row.t));
   if(rows.some(row=>!persistedTimes.has(row.t))||findCandleGaps(persisted,tf).length||persisted.at(-1).t<expected)throw new Error("Persisted K-line merge verification failed");
-  const patch={historyBoundaryReached:boundary,historyBoundaryStatus:boundary?boundaryStatus:(meta.historyBoundaryStatus||"not-yet-confirmed"),historyComplete:boundary,latestGapStatus:"clear",requestStatus:boundary?"history-complete-verified":"continuity-verified",lastError:null};
+  if(!boundary){
+   await stageAndMerge(backDB,marketDB,key,tf,[],{historyBoundaryReached:false,historyComplete:false,historyBoundaryStatus:meta.historyBoundaryStatus||"not-yet-confirmed",latestGapStatus:"clear",requestStatus:"history-page-saved",lastError:null});
+   return {more:true,historyCursor:rows[0].t,symbol,contract,timeframe:tf,count:rows.length};
+  }
+  const patch={historyBoundaryReached:true,historyBoundaryStatus:boundaryStatus,historyComplete:true,latestGapStatus:"clear",requestStatus:"history-complete-verified",lastError:null};
   await stageAndMerge(backDB,marketDB,key,tf,[],patch);
   await onSeriesUpdated({contract,timeframe:tf,key,reason:"history-backfill"});
-  return {symbol,contract,timeframe:tf,count:rows.length,boundaryReached:boundary};
+  return {symbol,contract,timeframe:tf,count:rows.length,boundaryReached:true};
  }
  async function start(){
   if(!canSchedule()||running)return runPromise;
@@ -247,18 +254,36 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
     leaseLost=false;lockTimer=setInterval(()=>{void renewLease(backDB,owner).then(ok=>{if(!ok){leaseLost=true;abort?.abort("lease-lost");emit({status:"backfill-lease-lost"})}}).catch(error=>{leaseLost=true;abort?.abort("lease-error");emit({status:"backfill-lease-error",error:String(error?.message||error)})})},20000);
     const plan=buildPatrolPlan(instruments,"","4H"),existing=await readAll(backDB,TASKS,null);
     const old=new Map(existing.map(t=>[t.id,t]));
-    for(const task of plan){const prev=old.get(task.key),waiting=prev?.status==="failed"&&prev.nextRetryAt>Date.now();await writeTask(backDB,{id:task.key,...task,status:waiting?"failed":"pending",attempt:prev?.attempt||0,nextRetryAt:waiting?prev.nextRetryAt:0,updatedAt:Date.now()})}
+    for(const task of plan){const prev=old.get(task.key),waiting=prev?.status==="failed"&&prev.nextRetryAt>Date.now();await writeTask(backDB,{id:task.key,...task,status:waiting?"failed":"pending",attempt:prev?.attempt||0,historyCursor:prev?.historyCursor??null,nextRetryAt:waiting?prev.nextRetryAt:0,updatedAt:Date.now()})}
     const failed=[];
-    let cursor=0;
-    async function worker(){while(canWork()){const i=cursor++;if(i>=plan.length)return;const task=plan[i],prior=old.get(task.key);if(prior?.status==="failed"&&prior.nextRetryAt>Date.now()){const local=normalize((await readAll(marketDB,ROWS,"series",task.key)).map(({id,series,...row})=>row),task.timeframe),meta=await readOne(marketDB,META,task.key)||{};failed.push(task.key);emit({status:"backfill-series-deferred",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,reason:"retry-backoff",localRows:local.length,gapCount:findCandleGaps(local,task.timeframe).length,latestCovered:local.length>0&&local.at(-1).t>=expectedLatestCandleTimestamp(task.timeframe),historyBoundaryReached:meta.historyBoundaryReached===true,nextRetryAt:prior.nextRetryAt});continue}
+    const queue=[...plan];
+    async function worker(){while(canWork()){
+      const task=queue.shift();if(!task)return;
+      const prior=old.get(task.key);
+      if(prior?.status==="failed"&&prior.nextRetryAt>Date.now()){const local=normalize((await readAll(marketDB,ROWS,"series",task.key)).map(({id,series,...row})=>row),task.timeframe),meta=await readOne(marketDB,META,task.key)||{};failed.push(task.key);emit({status:"backfill-series-deferred",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,reason:"retry-backoff",localRows:local.length,gapCount:findCandleGaps(local,task.timeframe).length,latestCovered:local.length>0&&local.at(-1).t>=expectedLatestCandleTimestamp(task.timeframe),historyBoundaryReached:meta.historyBoundaryReached===true,nextRetryAt:prior.nextRetryAt});continue}
       if(await isSeriesComplete(task,marketDB,prior)){
        await writeTask(backDB,{id:task.key,...task,...prior,status:"completed",updatedAt:Date.now()});
        emit({status:"backfill-series-skipped",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,reason:"verified-complete-cache"});
        continue;
       }
-      await writeTask(backDB,{id:task.key,...task,status:"running",updatedAt:Date.now()});
-      try{const result=await runTask(task,backDB,marketDB);if(result?.interrupted){await writeTask(backDB,{id:task.key,...task,status:"pending",updatedAt:Date.now()});return}await writeTask(backDB,{id:task.key,...task,status:"completed",attempt:0,nextRetryAt:0,updatedAt:Date.now(),result});emit({status:"backfill-series-completed",...result})}
-      catch(error){if(!canWork()||abort?.signal.aborted){await writeTask(backDB,{id:task.key,...task,status:"pending",updatedAt:Date.now()});return}const attempt=(prior?.attempt||0)+1,message=String(error?.message||error),nextRetryAt=Date.now()+retryDelay(attempt);failed.push(task.key);await writeTask(backDB,{id:task.key,...task,status:"failed",attempt,nextRetryAt,lastError:message,updatedAt:Date.now()});emit({status:"backfill-series-failed",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,error:message})}
+      await writeTask(backDB,{id:task.key,...task,status:"running",historyCursor:prior?.historyCursor??null,updatedAt:Date.now()});
+      try{
+       const result=await runTask(task,backDB,marketDB);
+       if(result?.interrupted){await writeTask(backDB,{id:task.key,...task,status:"pending",historyCursor:prior?.historyCursor??null,updatedAt:Date.now()});return}
+       if(result?.more){
+        await writeTask(backDB,{id:task.key,...task,status:"pending",historyCursor:result.historyCursor,attempt:prior?.attempt||0,nextRetryAt:0,updatedAt:Date.now()});
+        queue.push(task);
+        emit({status:"backfill-series-progress",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,count:result.count,historyCursor:result.historyCursor});
+        continue;
+       }
+       await writeTask(backDB,{id:task.key,...task,status:"completed",historyCursor:null,attempt:0,nextRetryAt:0,updatedAt:Date.now(),result});
+       emit({status:"backfill-series-completed",...result});
+      }catch(error){
+       if(!canWork()||abort?.signal.aborted){await writeTask(backDB,{id:task.key,...task,status:"pending",historyCursor:prior?.historyCursor??null,updatedAt:Date.now()});return}
+       const attempt=(prior?.attempt||0)+1,message=String(error?.message||error),nextRetryAt=Date.now()+retryDelay(attempt);
+       failed.push(task.key);await writeTask(backDB,{id:task.key,...task,status:"failed",attempt,nextRetryAt,lastError:message,updatedAt:Date.now()});
+       emit({status:"backfill-series-failed",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,error:message});
+      }
     }}
     emit({status:"backfill-started",total:plan.length,concurrency:CONCURRENCY});
     await Promise.all(Array.from({length:CONCURRENCY},worker));
