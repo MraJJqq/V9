@@ -188,7 +188,8 @@ test("engine retry uses increasing capped backoff across consecutive startup fai
    }
    assert.equal(events.filter(s=>s.status==="backfill-engine-failed").length,i+1);
    const scheduled=delays[0];
-   assert.equal(scheduled?.delay,[60000,120000,240000,300000][i]);
+   const expectedDelay=[60000,120000,240000,300000][i];
+   assert.ok(scheduled?.delay<=expectedDelay&&scheduled?.delay>expectedDelay-1000,"retry delay should match the capped backoff within timer scheduling precision");
   }
  }finally{
   indexedDB.open=originalOpen;globalThis.setTimeout=originalSetTimeout;system.destroy();
