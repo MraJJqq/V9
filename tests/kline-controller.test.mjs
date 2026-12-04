@@ -99,6 +99,41 @@ test("WebSocket candle freshness watchdog has a bounded threshold", () => {
   assert.equal(isWebSocketCandleStale(1000, 1000 + WS_CANDLE_STALE_MS), true);
 });
 
+test("switching symbols resets the WebSocket candle freshness baseline", async () => {
+  const oldNow = Date.now, oldFetch = globalThis.fetch, oldSetInterval = globalThis.setInterval;
+  let now = oldNow();
+  const watchdogs = [], states = [];
+  Date.now = () => now;
+  globalThis.setInterval = (fn, delay, ...args) => {
+    const handle = oldSetInterval(fn, delay, ...args);
+    if (delay === 20000) watchdogs.push(fn);
+    return handle;
+  };
+  globalThis.fetch = async () => {
+    const current = Math.floor(now / 3600000) * 3600;
+    return response([candle(current - 2 * hour), candle(current - hour), candle(current)]);
+  };
+  const controller = createGateKlineController({ instruments: [], isHidden: () => false, enableHistoryBackfill: false, onState: state => states.push(state) });
+  try {
+    await controller.select("SIM_FRESH_A", "SIM_FRESH_A_USDT", "1H");
+    const socket = TestWebSocket.instances.at(-1);
+    socket.open();
+    socket.message({ channel: "futures.candlesticks", event: "subscribe", result: { status: "success" } });
+    now += WS_CANDLE_STALE_MS + 1000;
+    await controller.select("SIM_FRESH_B", "SIM_FRESH_B_USDT", "1H");
+    socket.message({ channel: "futures.candlesticks", event: "subscribe", result: { status: "success" } });
+    socket.message({ channel: "futures.pong", event: "pong" });
+    assert.ok(watchdogs.length >= 2, "WebSocket heartbeat and freshness watchdog must be installed");
+    watchdogs.at(-1)();
+    assert.equal(states.some(state => state.status === "websocket-candle-stale"), false, "the new subscription must not inherit the previous symbol's stale timer");
+  } finally {
+    controller.destroy();
+    Date.now = oldNow;
+    globalThis.fetch = oldFetch;
+    globalThis.setInterval = oldSetInterval;
+  }
+});
+
 test("same-timestamp merge keeps the newer WebSocket candle over a later stale REST response", () => {
   const rest = candle(100, 100);
   const websocket = { ...candle(100, 150), _wsReceivedAt: 2000 };
