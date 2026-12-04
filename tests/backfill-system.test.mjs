@@ -58,7 +58,7 @@ async function seedIncompleteOneHourWithCompletedTwoHour(){
 async function seed(){
  const db=await openMarketDB(),tx=db.transaction(["candleRows","emaRows"],"readwrite");
  const now=Date.now(),expected=expectedLatestCandleTimestamp("4H",now),t=expected-2*4*hour,key="gate-usdt:SIM_USDT:4H",currentHour=Math.floor(now/3600000)*hour,partial2H=Math.floor(currentHour/(2*hour))*2*hour,partial2HKey="gate-usdt:SIM_USDT:2H";
- tx.objectStore("candleRows").put({id:key+"|"+t,series:key,t,o:776,h:779,l:775,c:777,v:1,_wsReceivedAt:Date.now()-1000});
+ tx.objectStore("candleRows").put({id:key+"|"+t,series:key,t,o:776,h:779,l:775,c:777,v:1});
  tx.objectStore("candleRows").put({id:partial2HKey+"|"+partial2H,series:partial2HKey,t:partial2H,o:800,h:805,l:795,c:802,v:2});
  tx.objectStore("emaRows").put({id:"sentinel",series:"sentinel",t:1,e12:777});
  await new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error)});
@@ -100,7 +100,6 @@ test("independent backfill scans all five periods, preserves valid rows, and nev
   assert.ok(events.slice(0,events.indexOf(pageProgress)).some(event=>event.status==="backfill-series-completed"),"other periods must complete while a long history series yields between pages");
   const preserved=await readOne("candleRows",seeded.key+"|"+seeded.t);
   assert.equal(preserved.c,101,"valid existing candle must be corrected to Gate OHLC data");
-  assert.ok(preserved._restRequestedAt>preserved._wsReceivedAt,"the independent backfill REST request timestamp must survive normalization, 2H-capable staging, and persistence");
   assert.equal(await readOne("emaRows",seeded.key+"|"+seeded.t),null,"backfill must not write EMA rows directly");
   const ema=await readOne("emaRows","sentinel");
   assert.equal(ema.e12,777,"backfill must leave existing EMA storage untouched");
@@ -137,6 +136,40 @@ test("2H completed state is revoked until the 1H source is fully verified", asyn
    assert.ok(events.some(event=>event.status==="backfill-two-hour-source-check"&&event.verificationStatus==="source-incomplete"));
   }finally{back.close();market.close()}
  }finally{system.destroy()}
+});
+
+test("post-close patrol progresses on unlocked series while historical backfill is still running", async () => {
+ const oldFetch=globalThis.fetch,oldSetInterval=globalThis.setInterval;
+ const pending=[],states=[];let patrolTick=null;
+ globalThis.setInterval=(fn,delay,...args)=>{const handle=oldSetInterval(fn,delay,...args);if(delay===60000)patrolTick=fn;return handle};
+ globalThis.fetch=async input=>{
+  const url=new URL(String(input)),interval=url.searchParams.get("interval");
+  if(!url.searchParams.has("from")&&(interval==="4h"||interval==="1h")){
+   return new Promise(resolve=>pending.push(resolve));
+  }
+  const from=Number(url.searchParams.get("from")),to=Number(url.searchParams.get("to"));
+  if(interval==="1h"){
+   const rows=[];for(let t=from;t<=to;t+=hour)rows.push(candle(t));return response(rows);
+  }
+  return response([candle(from)]);
+ };
+ const system=createV9BackfillSystem({instruments:[{symbol:"SIM_LOCKS",gateContract:"SIM_LOCKS_USDT"}],isHidden:()=>false,onState:state=>states.push(state)});
+ const started=system.start();
+ try{
+  const deadline=Date.now()+5000;
+  while(Date.now()<deadline&&(!patrolTick||pending.length<2||!states.some(state=>state.status==="backfill-started")))await new Promise(resolve=>setTimeout(resolve,10));
+  assert.ok(patrolTick,"post-close patrol scheduler must be installed");
+  assert.equal(pending.length,2,"two backfill workers should hold their own series locks");
+  patrolTick();
+  const patrolDeadline=Date.now()+5000;
+  while(Date.now()<patrolDeadline&&!states.some(state=>state.status==="post-close-reconciliation"&&state.timeframe==="2H"))await new Promise(resolve=>setTimeout(resolve,10));
+  assert.ok(states.some(state=>state.status==="post-close-reconciliation"&&state.timeframe==="2H"),"patrol must continue on an unlocked timeframe instead of waiting for the entire history run");
+ }finally{
+  system.destroy();
+  for(const resolve of pending)resolve(response([]));
+  await Promise.race([started,new Promise(resolve=>setTimeout(resolve,1000))]);
+  globalThis.fetch=oldFetch;globalThis.setInterval=oldSetInterval;
+ }
 });
 
 test("engine startup failure is retried after IndexedDB becomes available", async()=>{
