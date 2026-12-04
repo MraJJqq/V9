@@ -111,9 +111,9 @@ async function verifyTwoHourSources(plan,backDB,marketDB,emit,failed,onSeriesUpd
   let actual=normalize(twoRaw.map(({id,series,...row})=>row),"2H");
   let byTime=new Map(actual.map(row=>[row.t,row]));
   const corrections=expected.filter(row=>!sameOHLCV(byTime.get(row.t),row));
-  if(oneHourSourceVerified&&expected.length&&corrections.length)await stageAndMerge(backDB,marketDB,twoKey,"2H",corrections,{historyComplete:false,latestGapStatus:"pending",requestStatus:"two-hour-source-correction"},true);
+  if(oneHourSourceVerified&&expected.length&&corrections.length)await stageAndMerge(backDB,marketDB,twoKey,"2H",corrections,{latestGapStatus:"pending",requestStatus:"two-hour-source-correction"},true);
   if(oneHourSourceVerified&&expected.length)removedUnpairedRows=await removeUnpairedTwoHourRows(marketDB,twoKey,expectedTimes);
-  if(corrections.length||removedUnpairedRows)await onSeriesUpdated({contract,timeframe:"2H",key:twoKey,reason:"two-hour-source-correction"});
+  if(corrections.length||removedUnpairedRows){const handoff=await onSeriesUpdated({contract,timeframe:"2H",key:twoKey,reason:"two-hour-source-correction"});if(handoff?.emaUpdated===false)throw new Error("2H EMA cache failed verification after source correction");}
   const persisted=await readAll(marketDB,ROWS,"series",twoKey);
   actual=normalize(persisted.map(({id,series,...row})=>row),"2H");byTime=new Map(actual.map(row=>[row.t,row]));
   let missingOrExtra=0,mismatches=0,checked=0;
