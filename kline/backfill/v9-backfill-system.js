@@ -195,6 +195,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
  }
  async function runTask(task,backDB,marketDB){
   const {symbol,contract,timeframe:tf,key}=task;const staged=await readAll(backDB,STAGING,"series",key);if(staged.length)await stageAndMerge(backDB,marketDB,key,tf,staged.map(({id,series,...row})=>row));let rows=normalize((await readAll(marketDB,ROWS,"series",key)).map(({id,series,...r})=>r),tf),meta=await readOne(marketDB,META,key)||{};
+  if(Number.isFinite(task.historyCursor)&&rows.length&&rows[0].t>task.historyCursor)throw new Error("Persisted history is behind the saved backfill cursor");
   await stageAndMerge(backDB,marketDB,key,tf,[],{historyComplete:false,latestGapStatus:"pending",requestStatus:"backfill-running"});
   const latest=await fetchRows(contract,tf,abort.signal,undefined,undefined,rows.length?3:PAGE);
   rows=merge(rows,latest);await stageAndMerge(backDB,marketDB,key,tf,latest,{},true);
@@ -217,10 +218,13 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
      const from=Math.max(0,oldest-PAGE*step),to=oldest-1;older=await fetchRows(contract,tf,abort.signal,from,to);
     }
     if(!older.length){
-     const probeFrom=tf==="2H"?Math.max(0,oldest-100*STEP["1H"]):Math.max(0,oldest-100*step);
+     const probeSpan=100*(tf==="2H"?STEP["1H"]:step),probeFrom=Math.max(0,oldest-probeSpan);
      const probe=await fetchRows(contract,tf,abort.signal,probeFrom,oldest-1);
-     if(probe.length){if(probe[0].t>=oldest)throw new Error("Historical pagination did not move backward");await stageAndMerge(backDB,marketDB,key,tf,probe);rows=mergePreserve(rows,probe,tf)}
-     else{boundary=true;boundaryStatus="gate-api-empty-page-confirmed"}
+     const probe2To=probeFrom-1,probe2From=Math.max(0,probe2To-probeSpan+1);
+     const probe2=probe2To>=probe2From?await fetchRows(contract,tf,abort.signal,probe2From,probe2To):[];
+     const confirmed=merge(probe,probe2);
+     if(confirmed.length){if(confirmed.at(-1).t>=oldest)throw new Error("Historical pagination did not move backward");await stageAndMerge(backDB,marketDB,key,tf,confirmed);rows=mergePreserve(rows,confirmed,tf)}
+     else{boundary=true;boundaryStatus="gate-api-empty-multi-window-confirmed"}
     }else{
      if(older[0].t>=oldest)throw new Error("Historical pagination did not move backward");
      await stageAndMerge(backDB,marketDB,key,tf,older);rows=mergePreserve(rows,older,tf);
@@ -256,7 +260,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
     const old=new Map(existing.map(t=>[t.id,t]));
     for(const task of plan){const prev=old.get(task.key),waiting=prev?.status==="failed"&&prev.nextRetryAt>Date.now();await writeTask(backDB,{id:task.key,...task,status:waiting?"failed":"pending",attempt:prev?.attempt||0,historyCursor:prev?.historyCursor??null,nextRetryAt:waiting?prev.nextRetryAt:0,updatedAt:Date.now()})}
     const failed=[];
-    const queue=[...plan];
+    const queue=plan.map(task=>({...task,historyCursor:old.get(task.key)?.historyCursor??null}));
     async function worker(){while(canWork()){
       const task=queue.shift();if(!task)return;
       const prior=old.get(task.key);
@@ -272,6 +276,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
        if(result?.interrupted){await writeTask(backDB,{id:task.key,...task,status:"pending",historyCursor:prior?.historyCursor??null,updatedAt:Date.now()});return}
        if(result?.more){
         await writeTask(backDB,{id:task.key,...task,status:"pending",historyCursor:result.historyCursor,attempt:prior?.attempt||0,nextRetryAt:0,updatedAt:Date.now()});
+        task.historyCursor=result.historyCursor;
         queue.push(task);
         emit({status:"backfill-series-progress",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,count:result.count,historyCursor:result.historyCursor});
         continue;
@@ -311,7 +316,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
   const db=await openBackfillDB();try{
    const [tasks,staged,lease]=await Promise.all([readAll(db,TASKS,null),readAll(db,STAGING,null),readOne(db,LOCKS,"global")]);
    const statusCounts={pending:0,running:0,completed:0,failed:0};for(const task of tasks)statusCounts[task.status]=(statusCounts[task.status]||0)+1;
-   return {generatedAt:new Date().toISOString(),database:BACKFILL_DB,databaseVersion:BACKFILL_VERSION,expectedSeries:instruments.length*TF.length,totalTasks:tasks.length,statusCounts,stagedRows:staged.length,activeLease:!!lease&&lease.expiresAt>Date.now(),leaseExpiresAt:lease?.expiresAt??null,tasks:tasks.map(task=>({symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,status:task.status,attempt:task.attempt||0,nextRetryAt:task.nextRetryAt||0,lastError:task.lastError||null,result:task.result||null}))};
+   return {generatedAt:new Date().toISOString(),database:BACKFILL_DB,databaseVersion:BACKFILL_VERSION,expectedSeries:instruments.length*TF.length,totalTasks:tasks.length,statusCounts,stagedRows:staged.length,activeLease:!!lease&&lease.expiresAt>Date.now(),leaseExpiresAt:lease?.expiresAt??null,tasks:tasks.map(task=>({symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,status:task.status,historyCursor:task.historyCursor??null,attempt:task.attempt||0,nextRetryAt:task.nextRetryAt||0,lastError:task.lastError||null,result:task.result||null}))};
   }finally{db.close()}
  }
  function suspend(){paused=true;stopPostClosePatrol();patrolAbort?.abort("page-hidden");abort?.abort("page-hidden");clearRetry()}
