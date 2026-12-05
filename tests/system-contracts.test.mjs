@@ -359,7 +359,7 @@ test("each foreground K-line refresh triggers a full-history cache audit without
   const html = await source("index.html");
   assert.match(html, /modules\/v9-runtime\.js\?v=v9-20261205-13/);
   const timer = runtime.slice(runtime.indexOf("function startForegroundTimers()"), runtime.indexOf("function stopForegroundTimers()"));
-  assert.match(timer, /Promise\.resolve\(controller\.refreshAll\(\)\)\.finally\(\(\)=>\{if\(!destroyed&&!isRuntimeHidden\(\)\)void backfill\.start\(\)\}\)/);
+  assert.match(timer, /Promise\.resolve\(controller\.refreshAll\(\)\)\.finally\(\(\)=>\{if\(!destroyed&&!isRuntimeHidden\(\)\)void backfill\.requestFullScan\(\)\}\)/);
   const completeCheck = backfill.slice(backfill.indexOf("async function isSeriesComplete"), backfill.indexOf("async function runTask"));
   assert.match(completeCheck, /readAll\(marketDB,ROWS,"series",task\.key\)/);
   assert.match(completeCheck, /findCandleGaps\(rows,task\.timeframe\)/);
