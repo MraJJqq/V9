@@ -142,6 +142,10 @@ function acquireLease(db,owner,id="global"){return new Promise((resolve,reject)=
 function renewLease(db,owner,id="global"){return new Promise((resolve,reject)=>{let tx,renewed=false;try{tx=db.transaction([LOCKS],"readwrite")}catch(e){reject(e);return}const store=tx.objectStore(LOCKS),req=store.get(id);req.onsuccess=()=>{if(req.result?.owner===owner){store.put({id,owner,expiresAt:Date.now()+60000});renewed=true}};req.onerror=()=>{try{tx.abort()}catch(_){}};tx.oncomplete=()=>resolve(renewed);tx.onerror=tx.onabort=()=>reject(tx.error||new Error("Backfill lease renewal failed"))})}
 function releaseLease(db,owner,id="global"){return lockRequest(db,"readwrite",store=>{const req=store.get(id);req.onsuccess=()=>{if(req.result?.owner===owner)store.delete(id)}})}
 function retryDelay(attempt){return Math.min(300000,30000*2**Math.min(4,Math.max(0,attempt||0)))}
+export function isVerifiedHistoryBoundary(meta){
+ return meta?.historyBoundaryReached===true&&
+  (meta.historyBoundaryStatus==="epoch-floor-reached"||meta.historyBoundaryStatus==="gate-api-empty-multi-window-confirmed");
+}
 
 export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUpdated=()=>{},verifySeries=async()=>true,isHidden=()=>document.hidden}={}){
  let stopped=false,running=false,paused=false,runPromise=null,abort=null,retryTimer=0,retryAt=0,lockTimer=0,leaseLost=false,engineAttempt=0;
@@ -220,7 +224,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
   if(raw.length!==rows.length||metadataMismatch){
    await new Promise((resolve,reject)=>{let tx;try{tx=marketDB.transaction([ROWS,META],"readwrite")}catch(error){reject(error);return}const store=tx.objectStore(ROWS);for(const row of raw)if(!isValidCandle(row,task.timeframe))store.delete(row.id);tx.objectStore(META).put({...meta,id:task.key,candleCount:rows.length,oldestTimestamp:rows[0]?.t??null,newestTimestamp:rows.at(-1)?.t??null,updatedAt:Date.now(),metadataReconciledAt:Date.now()});tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error||new Error("K-line metadata reconciliation failed"))});
   }
-  return !!meta&&meta.historyComplete===true&&rows.length>0&&
+  return !!meta&&meta.historyComplete===true&&isVerifiedHistoryBoundary(meta)&&rows.length>0&&
    rows.at(-1).t>=expectedLatestCandleTimestamp(task.timeframe)&&findCandleGaps(rows,task.timeframe).length===0;
  }
  async function runTask(task,backDB,marketDB){
@@ -251,7 +255,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
   if(last===undefined)throw new Error("Gate returned no candles for "+contract+" "+tf);
   if(last<expected){const tail=await fetchRange(contract,tf,last+step,expected,abort.signal);await stageAndMerge(backDB,marketDB,key,tf,tail);rows=mergePreserve(rows,tail,tf)}
   if(findCandleGaps(rows,tf).length||rows.at(-1).t<expected)throw new Error("Latest/internal gap verification failed");
-  let boundary=meta.historyBoundaryReached===true,boundaryStatus=meta.historyBoundaryStatus||"not-yet-confirmed";
+  let boundary=isVerifiedHistoryBoundary(meta),boundaryStatus=boundary?meta.historyBoundaryStatus:"not-yet-confirmed";
   if(!boundary&&canWork()){
    const oldest=rows[0].t;
    if(oldest<=offset(tf)){boundary=true;boundaryStatus="epoch-floor-reached"}
