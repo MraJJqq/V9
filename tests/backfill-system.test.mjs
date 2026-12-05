@@ -96,7 +96,7 @@ test("latest-open reconciliation verifies all 110 series, bounds requests, and h
    const expected=expectedLatestCandleTimestamp(tf,now);
    return response([candle(expected-2*step),candle(expected-step),candle(expected)].filter(row=>row[0]>=from&&row[0]<=to));
   }
-  if(interval==="1h")return response(hourly.slice(-Math.max(1,limit)));
+  if(interval==="1h"){if(limit>=8){const twoHourStart=expected2H-6*hour;return response(Array.from({length:8},(_,index)=>candle(twoHourStart+index*hour,130+index)))}return response(hourly.slice(-Math.max(1,limit)));}
   const tf=interval==="4h"?"4H":interval==="8h"?"8H":"D",step=tf==="4H"?4*hour:tf==="8H"?8*hour:24*hour;
   const expected=expectedLatestCandleTimestamp(tf,now);
   return response([candle(expected-2*step),candle(expected-step),candle(expected)]);
@@ -127,9 +127,10 @@ test("latest-open reconciliation can be restarted after a transient series failu
   const count=(requests.get(interval)||0)+1;requests.set(interval,count);
   if(interval==="4h"&&count===1)return response([]);
   if(interval==="1h"){
+   const limit=Number(url.searchParams.get("limit")||0);
+   if(limit>=8){const start=expectedLatestCandleTimestamp("2H",now)-6*hour;return response(Array.from({length:8},(_,i)=>candle(start+i*hour)))}
    const end=expectedLatestCandleTimestamp("1H",now);
-   const start=expectedLatestCandleTimestamp("1H",now)-13*hour;
-   return response(Array.from({length:14},(_,i)=>candle(start+i*hour)));
+   return response(Array.from({length:3},(_,i)=>candle(end-2*hour+i*hour)));
   }
   const tf=interval==="4h"?"4H":interval==="8h"?"8H":"D",duration=tf==="4H"?4*hour:tf==="8H"?8*hour:24*hour;
   const latest=expectedLatestCandleTimestamp(tf,now);
