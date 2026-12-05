@@ -209,7 +209,7 @@ function initializeCards(){
  return ready;
 }
 if(!initializeCards()&&document.readyState!=="complete")lifecycle.listen(window,"load",initializeCards,{once:true});
-void Promise.resolve(selectSymbol(sessionQueue[logoIndex].symbol,true)).finally(()=>controller.refreshAll()).finally(()=>backfill.start());sendTimeframeState();startSymbolRotation();refreshCardQuotes();startForegroundTimers();
+void Promise.resolve(selectSymbol(sessionQueue[logoIndex].symbol,true)).finally(()=>controller.refreshAll()).finally(()=>backfill.requestFullScan());sendTimeframeState();startSymbolRotation();refreshCardQuotes();startForegroundTimers();
 window.V9Kline=Object.freeze({select:selectSymbol,setTimeframe:switchTimeframe,refresh:()=>controller.refresh(),exportDiagnostics:async()=>({market:await controller.exportDiagnostics(),backfill:await backfill.exportDiagnostics()}),get state(){return controller.state;}});
 let diagnosticsButton=null;
 if(new URLSearchParams(location.search).get("v9diagnostics")==="1"){
