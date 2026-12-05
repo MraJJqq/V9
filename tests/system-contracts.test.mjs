@@ -342,3 +342,15 @@ test("backfill in-memory merges also preserve the freshest Gate/WebSocket source
   assert.match(backfill, /const mergePreserve=.*candleSourceWins\(row,old\)/);
   assert.match(backfill, /withKlineSeriesLock\(key,\(\)=>stageAndMergeUnlocked/);
 });
+
+
+test("each foreground K-line refresh triggers a full-history cache audit without overlapping the update", async () => {
+  const runtime = await source("modules/v9-runtime.js");
+  const backfill = await source("kline/backfill/v9-backfill-system.js");
+  const timer = runtime.slice(runtime.indexOf("function startForegroundTimers()"), runtime.indexOf("function stopForegroundTimers()"));
+  assert.match(timer, /Promise\.resolve\(controller\.refresh\(\)\)\.finally\(\(\)=>\{if\(!destroyed&&!isRuntimeHidden\(\)\)void backfill\.start\(\)\}\)/);
+  const completeCheck = backfill.slice(backfill.indexOf("async function isSeriesComplete"), backfill.indexOf("async function runTask"));
+  assert.match(completeCheck, /readAll\(marketDB,ROWS,"series",task\.key\)/);
+  assert.match(completeCheck, /findCandleGaps\(rows,task\.timeframe\)/);
+  assert.match(backfill, /if\(!canSchedule\(\)\|\|running\)return runPromise/);
+});
