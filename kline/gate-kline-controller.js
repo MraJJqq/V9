@@ -201,6 +201,34 @@ async function readEmaSeries(key,rows,db){
   tx.onabort=tx.onerror=()=>{if(!finished){finished=true;resolve(null)}};
  });
 }
+async function verifyLatestEma(key,rows,db){
+ if(!Array.isArray(rows)||!rows.length||!db)return false;
+ const last=rows[rows.length-1],signature=emaSourceSignature(rows);
+ return new Promise(resolve=>{
+  let tx,metaReady=false,rowReady=false,meta=null,record=null,finished=false;
+  const done=()=>{
+   if(finished||!metaReady||!rowReady)return;
+   finished=true;
+   if(!meta||meta.version!==EMA_VERSION||meta.candleCount!==rows.length||
+      meta.oldestTimestamp!==rows[0].t||meta.newestTimestamp!==last.t||
+      meta.newestClose!==last.c||meta.sourceSignature!==signature||
+      !record||record.id!==key+"|"+last.t||record.series!==key||
+      record.t!==last.t||record.sourceClose!==last.c){resolve(false);return}
+   for(const period of EMA_PERIODS){
+    const value=record["e"+period];
+    if(rows.length>=period?!(Number.isFinite(value)&&value>0):value!==null){resolve(false);return}
+   }
+   resolve(true);
+  };
+  try{tx=db.transaction([EMA_STORE,META_STORE],"readonly")}catch(_){resolve(false);return}
+  const metaReq=tx.objectStore(META_STORE).get("ema|"+key);
+  const rowReq=tx.objectStore(EMA_STORE).get(key+"|"+last.t);
+  metaReq.onsuccess=()=>{meta=metaReq.result||null;metaReady=true;done()};
+  rowReq.onsuccess=()=>{record=rowReq.result||null;rowReady=true;done()};
+  metaReq.onerror=rowReq.onerror=()=>{if(!finished){finished=true;resolve(false)}};
+  tx.onerror=tx.onabort=()=>{if(!finished){finished=true;resolve(false)}};
+ });
+}
 async function updateLatestEma(key,rows,db){
  if(!Array.isArray(rows)||!rows.length||!db)return false;
  return new Promise((resolve,reject)=>{
@@ -642,13 +670,13 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
      const repaired=await repairGaps(c,tf,merged);
      if(!canWork())return true;
      if(!hasLatestCoverage(repaired,tf)||findCandleGaps(repaired,tf).length)throw new Error("Latest Gate candle continuity verification failed");
-     await write(key,repaired,cached.historyBoundaryReached===true,"latest-verified");
+     await write(key,[],cached.historyBoundaryReached===true,"latest-verified");
      const persisted=await read(key),persistedRows=normalize(persisted.candles,tf);
      if(!hasLatestCoverage(persistedRows,tf)||findCandleGaps(persistedRows,tf).length||!areCandleSeriesEqual(persistedRows,repaired,tf)){
       throw new Error("Persisted latest K-line verification failed");
      }
      const emaUpdated=await updateEmaCache(key,persistedRows);
-     const db=await getDB(),verifiedEma=db?await readEmaSeries(key,persistedRows,db):null;
+     const db=await getDB(),verifiedEma=db?await verifyLatestEma(key,persistedRows,db):false;
      if(!emaUpdated||!verifiedEma)throw new Error("Latest REST K-line EMA cache verification failed");
      if(isActive(c,tf)&&current(token)){
       candles=persistedRows;loadedKey=key;complete=persisted.historyComplete===true;
@@ -661,7 +689,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
      if(isActive(c,tf)&&current(token))onState({symbol,contract:c,timeframe:tf,status:"latest-refresh-failed",error:message});
      return false;
     }
-    onState({symbol,contract:c,timeframe:tf,count:merged.length,historyComplete:complete,status:"latest-gap-check-delegated"});
+    onState({symbol,contract:c,timeframe:tf,count:merged.length,historyComplete:complete,status:"history-backfill-delegated"});
     return true;
    }
    try{
@@ -675,7 +703,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
      await write(key,repaired,cached.historyBoundaryReached===true,"latest-verified");
     }
     const emaUpdated=await updateEmaCache(key,repaired);
-    const emaDB=await getDB(),verifiedEma=emaDB?await readEmaSeries(key,repaired,emaDB):null;
+    const emaDB=await getDB(),verifiedEma=emaDB?await verifyLatestEma(key,repaired,emaDB):false;
     if(!emaUpdated||!verifiedEma)throw new Error("Latest REST K-line EMA cache verification failed");
     if(isActive(c,tf)&&current(token))render(repaired,token,tf,verifiedEma);
     let clearedLatestTask=false;
