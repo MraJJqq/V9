@@ -925,24 +925,25 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   const auditStart=(historicalAuditBatch*22)%Math.max(1,plan.length),auditKeys=new Set(plan.slice(auditStart,auditStart+22).map(task=>task.key));
   const auditCycle=historicalAuditBatch;historicalAuditBatch=(historicalAuditBatch+1)%Math.max(1,Math.ceil(plan.length/22));
   const job=(async()=>{
-   let cursor=0,processed=0,updated=0,failed=0,audited=0,auditMismatches=0,auditFailures=0;
+   let cursor=0,processed=0,updated=0,failed=0,audited=0,auditMismatches=0,auditFailures=0;const finishedIndexes=new Set();
    onState({status:"latest-patrol-started",total:plan.length,concurrency:2,historicalAuditBatch:auditCycle,auditSeries:auditKeys.size});
    const worker=async()=>{
     while(cursor<plan.length&&canWork()&&!stopped){
-     const task=plan[cursor++];
+     const taskIndex=cursor++,task=plan[taskIndex];
      let ok=false;
      try{
       ok=Date.now()-(latestCheckedAt.get(task.key)||0)<60000?true:await updateLatest(task.contract,task.timeframe,null,true);
      }catch(error){ok=false;onState({status:"latest-patrol-series-failed",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,error:String(error?.message||error)})}
      if(ok&&auditKeys.has(task.key)){try{const audit=await auditHistoricalSample(task,auditCycle);if(audit.checked)audited++;if(audit.corrected)auditMismatches++;}catch(error){auditFailures++;onState({status:"historical-sample-failed",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,error:String(error?.message||error)})}}
      if(ok)updated++;else failed++;
-     if(canWork())processed++;
+     if(canWork()){processed++;finishedIndexes.add(taskIndex)}
      onState({status:"latest-patrol-progress",symbol:task.symbol,timeframe:task.timeframe,completed:processed,total:plan.length,updated,failed,audited,auditMismatches,auditFailures});
     }
    };
    await Promise.all(Array.from({length:Math.min(2,plan.length)},worker));
-   latestPatrolOffset=(offset+processed)%Math.max(1,basePlan.length);
-   const result={total:plan.length,updated,failed,audited,auditMismatches,auditFailures,interrupted:processed<plan.length||!canWork()};
+   let completedPrefix=0;while(finishedIndexes.has(completedPrefix))completedPrefix++;
+   latestPatrolOffset=(offset+completedPrefix)%Math.max(1,basePlan.length);
+   const result={total:plan.length,updated,failed,audited,auditMismatches,auditFailures,interrupted:completedPrefix<plan.length||!canWork()};
    onState({status:"latest-patrol-finished",...result});
    return result;
   })().finally(()=>{if(allSeriesRefreshPromise===job)allSeriesRefreshPromise=null;if(refreshAllRequested&&canWork()&&!stopped){refreshAllRequested=false;queueMicrotask(()=>{if(canWork()&&!stopped)void refreshAll()})}});
