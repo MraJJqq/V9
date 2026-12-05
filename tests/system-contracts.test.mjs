@@ -225,6 +225,7 @@ test("WebSocket reconnect performs one REST recovery after subscription acknowle
   assert.match(controller, /updateLatest\(recoveryContract,recoveryTimeframe,recoverySelection,true\)/);
   assert.match(controller, /websocket-reconnect-rest-recovery-completed/);
   assert.match(controller, /websocket-reconnect-rest-recovery-failed/);
+  assert.match(controller, /void updateLatest\(c,tf,token,true\);wsRecoveryPending=true;closeWS\(\)/);
 });
 
 test("Gate quotes retain bounded foreground refresh and failure handling", async () => {
