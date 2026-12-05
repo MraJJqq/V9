@@ -314,7 +314,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
  function markDBUnavailable(error){
   dbRetryAt=Date.now()+15000;const pending=dbp;dbp=null;
   if(pending)void pending.then(db=>db?.close()).catch(()=>{});
-  if(!cacheRetryTimer)cacheRetryTimer=setTimeout(()=>{cacheRetryTimer=0;startHistoryQueue(true)},15000);
+  if(!cacheRetryTimer)cacheRetryTimer=setTimeout(()=>{cacheRetryTimer=0;if(contract&&timeframe&&canWork())void updateLatest(contract,timeframe,selection,true);startHistoryQueue(true)},15000);
   onState({status:"cache-unavailable",mode:"memory-fallback",retryInMs:15000,error:String(error?.message||error)});
  }
  async function updateEmaCache(key,rows,full=false){
@@ -459,7 +459,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
  }
  async function write(key,rows,done,status="ok",error=null){return withKlineSeriesLock(key,()=>writeUnlocked(key,rows,done,status,error))}
  function scheduleWrite(key,rows,done,status="ok",error=null){pendingWrites.set(key,mergePendingWriteRows(pendingWrites.get(key),{rows:rows.slice(),done,status,error}));if(!writeTimer)writeTimer=setTimeout(()=>{void flushPendingWrites()},750)}
- async function flushPendingWrites(){if(writeTimer){clearTimeout(writeTimer);writeTimer=0}const jobs=[...pendingWrites.entries()];pendingWrites.clear();await Promise.all(jobs.map(async([key,p])=>{try{await write(key,p.rows,p.done,p.status,p.error,true);const snapshot=await read(key);await updateEmaCache(key,snapshot.candles)}catch(error){onState({status:"cache-write-failed",key,error:String(error?.message||error)})}}))}
+ async function flushPendingWrites(){if(writeTimer){clearTimeout(writeTimer);writeTimer=0}const jobs=[...pendingWrites.entries()];pendingWrites.clear();await Promise.all(jobs.map(async([key,p])=>{try{await write(key,p.rows,p.done,p.status,p.error,true);const snapshot=await read(key),emaUpdated=await updateEmaCache(key,snapshot.candles);if(!emaUpdated)throw new Error("EMA persistence returned false after K-line write");const db=await getDB();if(!db||!await readEmaSeries(key,snapshot.candles,db))throw new Error("EMA persistence failed independent read-back verification");onState({status:"realtime-write-verified",key,candleCount:snapshot.candles.length,emaVerified:true})}catch(error){const message=String(error?.message||error);onState({status:"realtime-write-verification-failed",key,error:message,repairRequired:true});if(!cacheRetryTimer)markDBUnavailable(error)}}))}
  function mergeLive(rows,incoming){const merged=merge(rows,incoming);rows.splice(0,rows.length,...merged);return rows}
  async function request(url,tf){
   let lastError;
@@ -776,6 +776,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
      await write(key,repaired,cached.historyBoundaryReached===true,"latest-verified");
     }
     const emaUpdated=await updateEmaCache(key,repaired);
+    if(!emaUpdated)throw new Error("Latest K-line was saved but EMA persistence failed");
     if(emaUpdated){
      const emaDB=await getDB(),verifiedEma=emaDB?await verifyLatestEma(key,repaired,emaDB):false;
      if(!verifiedEma)throw new Error("Latest REST K-line EMA cache verification failed");
@@ -839,28 +840,50 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   }catch(e){if(current(token))onState({symbol,contract,timeframe,count:candles.length,historyComplete:complete,status:"cache-read-failed",error:String(e?.message||e)});return false}
  }
  async function refresh(){if(stopped||!contract||!canWork())return false;const key=keyOf(contract,timeframe);if(backfillJobs.has(key)||(queueRunning&&!completed.has(key)))return true;return updateLatest(contract,timeframe,selection,true)}
- let allSeriesRefreshPromise=null;
+ let allSeriesRefreshPromise=null,refreshAllRequested=false,latestPatrolOffset=0,historicalAuditBatch=0;
+ async function auditHistoricalSample(task,cycle){
+  const snapshot=await read(task.key),rows=normalize(snapshot.candles||[],task.timeframe);
+  if(rows.length<6)return {checked:false,reason:"insufficient-history"};
+  const fraction=.15+.175*(cycle%5),index=Math.min(rows.length-2,Math.max(1,Math.floor((rows.length-1)*fraction))),cached=rows[index],step=MS[task.timeframe]/1000;
+  const gateRows=await range(task.contract,task.timeframe,cached.t,cached.t+step-1),gate=gateRows.find(row=>row.t===cached.t);
+  if(!gate)return {checked:false,reason:"exchange-sample-unavailable"};
+  if(areCandleSeriesEqual([cached],[gate],task.timeframe)){onState({status:"historical-sample-verified",key:task.key,timeframe:task.timeframe,timestamp:cached.t,cycle});return {checked:true,corrected:false}}
+  await write(task.key,[gate],snapshot.historyBoundaryReached===true,"historical-source-correction");
+  const after=await read(task.key),persisted=normalize(after.candles||[],task.timeframe),db=await getDB();
+  if(!db||!areCandleSeriesEqual([persisted.find(row=>row.t===gate.t)],[gate],task.timeframe))throw new Error("Historical Gate correction failed persisted read-back verification");
+  if(!await updateEmaCache(task.key,persisted,true))throw new Error("Historical Gate correction EMA rebuild failed");
+  if(!await readEmaSeries(task.key,persisted,db))throw new Error("Historical Gate correction EMA verification failed");
+  onState({status:"historical-source-corrected",key:task.key,timeframe:task.timeframe,timestamp:gate.t,emaVerified:true});
+  return {checked:true,corrected:true};
+ }
  async function refreshAll(){
   if(stopped||!canWork())return {total:0,updated:0,failed:0,skipped:true};
-  if(allSeriesRefreshPromise)return allSeriesRefreshPromise.then(result=>result?.interrupted&&!stopped&&canWork()?refreshAll():result);
-  const plan=buildPatrolPlan(instruments,symbol,timeframe);
+  if(allSeriesRefreshPromise){refreshAllRequested=true;return allSeriesRefreshPromise;}
+  const basePlan=buildPatrolPlan(instruments,symbol,timeframe),offset=basePlan.length?latestPatrolOffset%basePlan.length:0;
+  const plan=basePlan.slice(offset).concat(basePlan.slice(0,offset));
+  const auditStart=(historicalAuditBatch*22)%Math.max(1,plan.length),auditKeys=new Set(plan.slice(auditStart,auditStart+22).map(task=>task.key));
+  const auditCycle=historicalAuditBatch;historicalAuditBatch=(historicalAuditBatch+1)%Math.max(1,Math.ceil(plan.length/22));
   const job=(async()=>{
-   let cursor=0,updated=0,failed=0;
-   onState({status:"latest-patrol-started",total:plan.length,concurrency:2});
+   let cursor=0,updated=0,failed=0,audited=0,auditMismatches=0;
+   onState({status:"latest-patrol-started",total:plan.length,concurrency:2,historicalAuditBatch:auditCycle,auditSeries:auditKeys.size});
    const worker=async()=>{
     while(cursor<plan.length&&canWork()&&!stopped){
      const task=plan[cursor++];
      let ok=false;
-     try{ok=Date.now()-(latestCheckedAt.get(task.key)||0)<60000?true:await updateLatest(task.contract,task.timeframe,null,true)}catch(error){ok=false;onState({status:"latest-patrol-series-failed",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,error:String(error?.message||error)})}
+     try{
+      ok=Date.now()-(latestCheckedAt.get(task.key)||0)<60000?true:await updateLatest(task.contract,task.timeframe,null,true);
+      if(ok&&auditKeys.has(task.key)){const audit=await auditHistoricalSample(task,auditCycle);if(audit.checked)audited++;if(audit.corrected)auditMismatches++;}
+     }catch(error){ok=false;onState({status:"latest-patrol-series-failed",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,error:String(error?.message||error)})}
      if(ok)updated++;else failed++;
-     onState({status:"latest-patrol-progress",symbol:task.symbol,timeframe:task.timeframe,completed:updated+failed,total:plan.length,updated,failed});
+     onState({status:"latest-patrol-progress",symbol:task.symbol,timeframe:task.timeframe,completed:updated+failed,total:plan.length,updated,failed,audited,auditMismatches});
     }
    };
    await Promise.all(Array.from({length:Math.min(2,plan.length)},worker));
-   const result={total:plan.length,updated,failed,interrupted:cursor<plan.length};
+   latestPatrolOffset=(offset+cursor)%Math.max(1,basePlan.length);
+   const result={total:plan.length,updated,failed,audited,auditMismatches,interrupted:cursor<plan.length};
    onState({status:"latest-patrol-finished",...result});
    return result;
-  })().finally(()=>{if(allSeriesRefreshPromise===job)allSeriesRefreshPromise=null});
+  })().finally(()=>{if(allSeriesRefreshPromise===job)allSeriesRefreshPromise=null;if(refreshAllRequested&&canWork()&&!stopped){refreshAllRequested=false;queueMicrotask(()=>{if(canWork()&&!stopped)void refreshAll()})}});
   allSeriesRefreshPromise=job;
   return job;
  }
