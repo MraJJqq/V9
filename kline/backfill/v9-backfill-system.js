@@ -384,7 +384,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
  }
  async function reconcileLatest(){
   if(!canSchedule())return false;
-  if(latestSweepPromise)return latestSweepPromise;
+  if(latestSweepPromise){if(!latestSweepAbort?.signal.aborted)return latestSweepPromise;return latestSweepPromise.finally(()=>canSchedule()?reconcileLatest():false)}
   const signal=new AbortController();latestSweepAbort=signal;
   latestSweepPromise=(async()=>{
    let backDB=null,marketDB=null,globalLease=false,leaseTimer=0;
