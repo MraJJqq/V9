@@ -335,11 +335,11 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
    lease=await acquireLease(backDB,seriesOwner,seriesLeaseKey);
    if(!lease)await new Promise(resolve=>setTimeout(resolve,100));
   }
-  if(!lease)return {interrupted:true};
+  if(!lease){emit({status:"latest-open-series-interrupted",symbol,contract,timeframe:tf,key,reason:signal.signal.aborted?"aborted":!canSchedule()?"paused-or-hidden":"lease-not-acquired"});return {interrupted:true}}
   renewTimer=setInterval(()=>{void renewLease(backDB,seriesOwner,seriesLeaseKey).then(ok=>{if(!ok){signal.abort("latest-series-lease-lost");emit({status:"latest-series-lease-lost",key})}}).catch(error=>{signal.abort("latest-series-lease-error");emit({status:"latest-series-lease-error",key,error:String(error?.message||error)})})},20000);
   try{
    const local=normalize((await readAll(marketDB,ROWS,"series",key)).map(({id,series,...row})=>row),tf);
-   if(!canSchedule()||signal.signal.aborted)return {interrupted:true};
+   if(!canSchedule()||signal.signal.aborted){emit({status:"latest-open-series-interrupted",symbol,contract,timeframe:tf,key,reason:signal.signal.aborted?"aborted":"paused-or-hidden"});return {interrupted:true}}
    const expected=expectedLatestCandleTimestamp(tf),step=STEP[tf];
    let incoming=await fetchRows(contract,tf,signal.signal,undefined,undefined,3);
    if(!incoming.length||incoming.at(-1).t<expected)throw new Error("Gate latest response is stale or empty");
