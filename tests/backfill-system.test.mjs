@@ -80,15 +80,15 @@ async function readOne(store,key){
 }
 
 
-test("latest-open reconciliation checks every local timeframe without historical pagination", async()=>{
- const contract="SIM_LATEST_OPEN_USDT",symbol="SIM_LATEST_OPEN",now=Date.now();
- const expected1H=expectedLatestCandleTimestamp("1H",now),expected2H=expectedLatestCandleTimestamp("2H",now);
+test("latest-open reconciliation verifies all 110 series, bounds requests, and hands off EMA updates", async()=>{
+ const now=Date.now(),expected1H=expectedLatestCandleTimestamp("1H",now),expected2H=expectedLatestCandleTimestamp("2H",now);
  const start=Math.floor((Math.min(expected1H,expected2H)-4*hour)/(2*hour))*(2*hour);
  const hourly=Array.from({length:14},(_,index)=>candle(start+index*hour,110+index));
- const requests=[],events=[],oldFetch=globalThis.fetch;
+ const instruments=Array.from({length:22},(_,index)=>({symbol:"SIM_"+String(index).padStart(2,"0"),gateContract:"SIM_"+String(index).padStart(2,"0")+"_USDT"}));
+ const requests=[],events=[],updated=[],oldFetch=globalThis.fetch;
  globalThis.fetch=async input=>{
-  const url=new URL(String(input)),interval=url.searchParams.get("interval");
-  requests.push({interval,from:url.searchParams.get("from")});
+  const url=new URL(String(input)),interval=url.searchParams.get("interval"),limit=Number(url.searchParams.get("limit")||0);
+  requests.push({contract:url.searchParams.get("contract"),interval,limit,from:url.searchParams.get("from")});
   if(url.searchParams.has("from")){
    const from=Number(url.searchParams.get("from")),to=Number(url.searchParams.get("to"));
    if(interval==="1h")return response(hourly.filter(row=>row[0]>=from&&row[0]<=to));
@@ -96,26 +96,54 @@ test("latest-open reconciliation checks every local timeframe without historical
    const expected=expectedLatestCandleTimestamp(tf,now);
    return response([candle(expected-2*step),candle(expected-step),candle(expected)].filter(row=>row[0]>=from&&row[0]<=to));
   }
-  if(interval==="1h")return response(hourly);
+  if(interval==="1h")return response(hourly.slice(-Math.max(1,limit)));
   const tf=interval==="4h"?"4H":interval==="8h"?"8H":"D",step=tf==="4H"?4*hour:tf==="8H"?8*hour:24*hour;
   const expected=expectedLatestCandleTimestamp(tf,now);
   return response([candle(expected-2*step),candle(expected-step),candle(expected)]);
  };
- const system=createV9BackfillSystem({
-  instruments:[{symbol,gateContract:contract}],isHidden:()=>false,
-  onState:state=>events.push(state)
- });
+ const system=createV9BackfillSystem({instruments,isHidden:()=>false,onSeriesUpdated:async detail=>updated.push(detail),onState:state=>events.push(state)});
  try{
   const result=await system.reconcileLatest();
-  assert.equal(result.total,5);
-  assert.equal(result.verified,5,JSON.stringify(events.filter(item=>item.status==="latest-open-series-failed")));
+  assert.equal(result.total,110);
+  assert.equal(result.verified,110,JSON.stringify(events.filter(item=>item.status==="latest-open-series-failed")));
   assert.equal(result.failed,0);
-  assert.ok(requests.some(item=>item.interval==="1h"));
-  assert.ok(requests.some(item=>item.interval==="4h"));
-  assert.ok(requests.some(item=>item.interval==="8h"));
-  assert.ok(requests.some(item=>item.interval==="1d"));
-  assert.equal(requests.some(item=>item.from!==null),false,"latest-only reconciliation must not paginate historical ranges when local cache is empty");
-  assert.ok(events.some(item=>item.status==="latest-open-sweep-finished"&&item.verified===5));
+  assert.equal(requests.length,110,"every symbol/timeframe must make one latest-only request");
+  assert.equal(new Set(requests.map(item=>item.contract+"|"+item.interval)).size,110);
+  assert.ok(requests.every(item=>item.from===null),"latest-only sweep must not request historical ranges for empty caches");
+  assert.ok(requests.every(item=>item.limit>0&&item.limit<=8),"empty-cache requests must be bounded to three candles (eight hourly bars for 2H aggregation)");
+  assert.equal(updated.length,110,"all changed series must hand off to the existing EMA update chain");
+  assert.equal(new Set(updated.map(item=>item.key)).size,110);
+  assert.ok(events.some(item=>item.status==="latest-open-sweep-finished"&&item.verified===110&&item.failed===0));
+ } finally {
+  system.suspend();system.destroy();globalThis.fetch=oldFetch;
+ }
+});
+
+test("latest-open reconciliation can be restarted after a transient series failure", async()=>{
+ const now=Date.now(),contract="SIM_RETRY_USDT",symbol="SIM_RETRY";
+ const requests=new Map(),events=[],oldFetch=globalThis.fetch;
+ globalThis.fetch=async input=>{
+  const url=new URL(String(input)),interval=url.searchParams.get("interval");
+  const count=(requests.get(interval)||0)+1;requests.set(interval,count);
+  if(interval==="4h"&&count===1)return response([]);
+  if(interval==="1h"){
+   const end=expectedLatestCandleTimestamp("1H",now);
+   const start=Math.floor((expectedLatestCandleTimestamp("2H",now)-4*hour)/(2*hour))*(2*hour);
+   return response(Array.from({length:14},(_,i)=>candle(start+i*hour)));
+  }
+  const tf=interval==="4h"?"4H":interval==="8h"?"8H":"D",duration=tf==="4H"?4*hour:tf==="8H"?8*hour:24*hour;
+  const latest=expectedLatestCandleTimestamp(tf,now);
+  return response([candle(latest-2*duration),candle(latest-duration),candle(latest)]);
+ };
+ const system=createV9BackfillSystem({instruments:[{symbol,gateContract:contract}],isHidden:()=>false,onState:state=>events.push(state)});
+ try{
+  const first=await system.reconcileLatest();
+  assert.equal(first.failed,1);
+  assert.ok(events.some(item=>item.status==="latest-open-series-failed"&&item.timeframe==="4H"));
+  const second=await system.reconcileLatest();
+  assert.equal(second.failed,0);
+  assert.equal(second.verified,5);
+  assert.ok(requests.get("4h")>=2,"failed series must be eligible for another latest-data attempt");
  } finally {
   system.suspend();system.destroy();globalThis.fetch=oldFetch;
  }
