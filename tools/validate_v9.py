@@ -204,7 +204,7 @@ if "discardedLegacyArray" not in controller:
 
 # All static CSS/JS entry resources use one cache-busting release token.
 STATIC_ASSET_VERSION = "v9-static-20261203-20"
-KLINE_SYNC_VERSION = "v9-local-kline-20261205-1"
+KLINE_SYNC_VERSION = "v9-local-kline-20261205-2"
 APP_UPDATE_VERSION = "v9-20261205-6"
 static_versions = set()
 static_version_sources = {}
