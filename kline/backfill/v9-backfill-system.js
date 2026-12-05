@@ -24,8 +24,8 @@ const normalize=(rows,tf)=>{
  }
  return [...map.values()].sort((a,b)=>a.t-b.t);
 };
-const merge=(...groups)=>{const m=new Map();for(const rows of groups)for(const r of rows||[])m.set(r.t,r);return [...m.values()].sort((a,b)=>a.t-b.t)};
-const mergePreserve=(existing,incoming,tf)=>{const map=new Map(normalize(existing,tf).map(row=>[row.t,row]));for(const row of normalize(incoming,tf))if(!map.has(row.t))map.set(row.t,row);return [...map.values()].sort((a,b)=>a.t-b.t)};
+const merge=(...groups)=>{const m=new Map();for(const rows of groups)for(const r of rows||[]){const old=m.get(r.t);if(!old||candleSourceWins(r,old))m.set(r.t,r)}return [...m.values()].sort((a,b)=>a.t-b.t)};
+const mergePreserve=(existing,incoming,tf)=>{const map=new Map(normalize(existing,tf).map(row=>[row.t,row]));for(const row of normalize(incoming,tf)){const old=map.get(row.t);if(!old||candleSourceWins(row,old))map.set(row.t,row)}return [...map.values()].sort((a,b)=>a.t-b.t)};
 const aggregateComplete2H=rows=>aggregate2H(rows);
 
 const openDB=(name,version,upgrade)=>new Promise((resolve,reject)=>{let settled=false;const fail=error=>{if(settled)return;settled=true;reject(error)};const req=indexedDB.open(name,version);req.onupgradeneeded=()=>{try{upgrade(req.result)}catch(error){try{req.transaction?.abort()}catch(_){}fail(error)}};req.onsuccess=()=>{const db=req.result;db.onversionchange=()=>db.close();if(settled){db.close();return}settled=true;resolve(db)};req.onerror=()=>fail(req.error||new Error(name+" open failed"));req.onblocked=()=>fail(new Error(name+" upgrade blocked"))});
@@ -99,7 +99,7 @@ async function invalidateEmaCache(marketDB,key,reason){
 async function stageAndMerge(backDB,marketDB,key,tf,rows,metaPatch={},overwrite=false){
  return withKlineSeriesLock(key,()=>stageAndMergeUnlocked(backDB,marketDB,key,tf,rows,metaPatch,overwrite));
 }
-async function removeUnpairedTwoHourRows(marketDB,key,validTimes){
+async function removeUnpairedTwoHourRowsUnlocked(marketDB,key,validTimes){
  let removed=0;
  await new Promise((resolve,reject)=>{let tx;try{tx=marketDB.transaction([ROWS,META],"readwrite")}catch(e){reject(e);return}
   const store=tx.objectStore(ROWS),metaStore=tx.objectStore(META),rowsReq=store.index("series").getAll(key),metaReq=metaStore.get(key);
@@ -111,6 +111,7 @@ async function removeUnpairedTwoHourRows(marketDB,key,validTimes){
  });
  return removed;
 }
+async function removeUnpairedTwoHourRows(marketDB,key,validTimes){return withKlineSeriesLock(key,()=>removeUnpairedTwoHourRowsUnlocked(marketDB,key,validTimes))}
 async function verifyTwoHourSources(plan,backDB,marketDB,emit,failed,onSeriesUpdated){
  const contracts=[...new Set(plan.map(task=>task.contract))];
  for(const contract of contracts){
