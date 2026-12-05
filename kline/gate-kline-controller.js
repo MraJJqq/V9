@@ -102,7 +102,7 @@ const normalize=(rows,tf="1H")=>{
  return [...unique.values()].sort((a,b)=>a.t-b.t);
 };
 
-export function inspectCandleCacheIntegrity(rawRows=[],legacyRows=[],meta=null,tf="1H",key=null){
+export function inspectCandleCacheIntegrity(rawRows=[],legacyRows=[],meta=null,tf="1H",key=null,requireBoundaryProof=false){
  const candidates=[...(Array.isArray(rawRows)?rawRows:[]).map(({id,series,...row})=>row),...(Array.isArray(legacyRows)?legacyRows:[])];
  const byTime=new Map(),issues=[];
  let invalidRows=0,duplicateTimestamps=0,ohlcvConflicts=0,rowKeyMismatches=0;
@@ -127,7 +127,7 @@ export function inspectCandleCacheIntegrity(rawRows=[],legacyRows=[],meta=null,t
  const oldest=rows[0]?.t??null,newest=rows.at(-1)?.t??null;
  const boundsMismatch=(has("oldestTimestamp")&&meta.oldestTimestamp!==oldest)||(has("newestTimestamp")&&meta.newestTimestamp!==newest);
  const missingMetadata=rows.length>0&&(!meta||!["candleCount","oldestTimestamp","newestTimestamp"].some(has));
- const boundaryMismatch=meta?.historyBoundaryReached===true&&!isHistoryCacheConsistent(meta,rows,tf);
+ const boundaryMismatch=meta?.historyBoundaryReached===true&&((requireBoundaryProof&&!meta.historyBoundaryProof)||(!!meta.historyBoundaryProof&&!isHistoryCacheConsistent(meta,rows,tf)));
  if(countMismatch)issues.push("metadata-count-mismatch");
  if(boundsMismatch)issues.push("metadata-bounds-mismatch");
  if(missingMetadata)issues.push("metadata-missing");
@@ -360,7 +360,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    const finish=()=>{
     if(++ready!==3)return;
     const tf=key.slice(key.lastIndexOf(":")+1),legacyRows=Array.isArray(legacy?.candles)?legacy.candles:[],{candles:discardedLegacyArray,...legacyMeta}=legacy||{},baseMeta={...legacyMeta,...(meta||{})};
-    const integrity=inspectCandleCacheIntegrity(rawRows,legacyRows,baseMeta,tf,key);
+    const integrity=inspectCandleCacheIntegrity(rawRows,legacyRows,baseMeta,tf,key,!enableHistoryBackfill);
     const persistedRows=integrity.rows,volatile=memoryCache.get(key);
     if(legacy){
      for(const row of normalize(legacyRows,tf)){
