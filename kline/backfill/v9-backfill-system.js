@@ -407,7 +407,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
     globalLease=await acquireLease(backDB,owner+"-latest-open-sweep","latest-open-sweep");
     if(!globalLease){emit({status:"latest-open-sweep-already-running"});return false}
     leaseTimer=setInterval(()=>{void renewLease(backDB,owner+"-latest-open-sweep","latest-open-sweep").then(ok=>{if(!ok){signal.abort("latest-open-lease-lost");emit({status:"latest-open-lease-lost"})}}).catch(error=>{signal.abort("latest-open-lease-error");emit({status:"latest-open-lease-error",error:String(error?.message||error)})})},20000);
-    startPostClosePatrol();
+    
     const plan=buildPatrolPlan(instruments,"","4H");
     let cursor=0,verified=0,updated=0;const failed=[];
     emit({status:"latest-open-sweep-started",total:plan.length,concurrency:CONCURRENCY});
@@ -452,7 +452,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
 
  async function start(){
   if(!canSchedule()||running)return runPromise;
-  startPostClosePatrol();
+  
   paused=false;leaseLost=false;running=true;abort=new AbortController();
   runPromise=(async()=>{
    let backDB,marketDB,lease=false;try{
