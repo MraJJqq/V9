@@ -168,7 +168,7 @@ if ("const repaired=await repairGaps(c,tf,merged);" not in delegated_block or
 backfill_source = (ROOT / "kline/backfill/v9-backfill-system.js").read_text(encoding="utf-8")
 if "updateEmaCache" in backfill_source or "emaRows" in backfill_source[backfill_source.find("async function stageAndMerge"):backfill_source.find("function retryDelay")]:
     fail("independent backfill must not update EMA rows or EMA metadata")
-if "createV9BackfillSystem" not in runtime or "enableHistoryBackfill:false" not in runtime or ".finally(()=>backfill.requestFullScan())" not in runtime:
+if "createV9BackfillSystem" not in runtime or "enableHistoryBackfill:false" not in runtime or "controller.refreshAll()).finally(()=>{if(!destroyed&&!isRuntimeHidden())void backfill.requestFullScan()})" not in runtime:
     fail("runtime must start the independent full-history local-cache patrol after the foreground refresh")
 if "Promise.resolve(controller.resume()).finally(()=>controller.refreshAll()).finally(()=>backfill.resume())" not in runtime:
     fail("page resume must finish the foreground refresh before resuming the independent full-history backfill")
@@ -192,7 +192,7 @@ if "memoryCacheIncomplete" not in controller or "while(memoryCache.size>8)" not 
     fail("V9 volatile fallback must preserve each retained series in full and mark evicted series incomplete")
 if "truncated:" in controller or "cache-memory-limit" in controller:
     fail("V9 volatile fallback still truncates candle history")
-if 'createIndex("series","series"' not in controller or 'rowsStore.put({id:key+"|"+c.t,series:key,...c})' not in controller and 'rowsStore.put({id,series:key,...row})' not in controller or 'const id=key+"|"+row.t' not in controller:
+if 'createIndex("series","series"' not in controller or not ('rowsStore.put({id:key+"|"+c.t,series:key,...c})' in controller or 'rowsStore.put({id,series:key,...row})' in controller) or 'const id=key+"|"+row.t' not in controller:
     fail("V9 per-candle IndexedDB storage is missing")
 if "navigator.storage?.estimate" not in controller or "cache-storage-pressure" not in controller:
     fail("V9 browser storage pressure monitoring is missing")
