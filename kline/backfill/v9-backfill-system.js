@@ -173,7 +173,7 @@ export function isVerifiedHistoryBoundary(meta,key=null,rows=null,tf=null){
 }
 
 export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUpdated=()=>{},verifySeries=async()=>true,isHidden=()=>document.hidden}={}){
- let stopped=false,running=false,paused=false,runPromise=null,abort=null,retryTimer=0,retryAt=0,lockTimer=0,leaseLost=false,engineAttempt=0;
+ let stopped=false,running=false,paused=false,runPromise=null,abort=null,retryTimer=0,retryAt=0,lockTimer=0,leaseLost=false,engineAttempt=0,rerunRequested=false;
  const canSchedule=()=>!stopped&&!paused&&!isHidden();
  function clearRetry(){if(retryTimer){clearTimeout(retryTimer);retryTimer=0}retryAt=0}
  function scheduleRetry(delay){
@@ -361,10 +361,12 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
       if(lockTimer){clearInterval(lockTimer);lockTimer=0}
       if(lease&&backDB)try{await releaseLease(backDB,owner)}catch(_){}
       backDB?.close();marketDB?.close();running=false;abort=null;runPromise=null;
+      if(rerunRequested&&canSchedule()){rerunRequested=false;queueMicrotask(()=>{if(canSchedule())void start()})}
       if(leaseLost&&canSchedule())scheduleRetry(30000);
      }
   })();return runPromise;
  }
+ function requestFullScan(){if(!canSchedule())return runPromise;if(running){rerunRequested=true;return runPromise}return start()}
  async function exportDiagnostics(){
   const db=await openBackfillDB();try{
    const [tasks,staged,lease]=await Promise.all([readAll(db,TASKS,null),readAll(db,STAGING,null),readOne(db,LOCKS,"global")]);
@@ -375,5 +377,5 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
  function suspend(){paused=true;abort?.abort("page-hidden");clearRetry()}
  function resume(){if(stopped||isHidden())return;paused=false;if(running){void runPromise?.finally(()=>{if(canSchedule())void start()});return}void start()}
  function destroy(){stopped=true;paused=true;abort?.abort("destroyed");clearRetry()}
- return Object.freeze({start,suspend,resume,destroy,exportDiagnostics,get state(){return Object.freeze({running,paused,stopped})}});
+ return Object.freeze({start,requestFullScan,suspend,resume,destroy,exportDiagnostics,get state(){return Object.freeze({running,paused,stopped})}});
 }
