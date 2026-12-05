@@ -82,7 +82,7 @@ async function readOne(store,key){
 
 test("latest-open reconciliation verifies all 110 series, bounds requests, and hands off EMA updates", async()=>{
  const now=Date.now(),expected1H=expectedLatestCandleTimestamp("1H",now),expected2H=expectedLatestCandleTimestamp("2H",now);
- const start=Math.floor((Math.min(expected1H,expected2H)-4*hour)/(2*hour))*(2*hour);
+ const start=expected1H-13*hour;
  const hourly=Array.from({length:14},(_,index)=>candle(start+index*hour,110+index));
  const instruments=Array.from({length:22},(_,index)=>({symbol:"SIM_"+String(index).padStart(2,"0"),gateContract:"SIM_"+String(index).padStart(2,"0")+"_USDT"}));
  const requests=[],events=[],updated=[],oldFetch=globalThis.fetch;
@@ -128,7 +128,7 @@ test("latest-open reconciliation can be restarted after a transient series failu
   if(interval==="4h"&&count===1)return response([]);
   if(interval==="1h"){
    const end=expectedLatestCandleTimestamp("1H",now);
-   const start=Math.floor((expectedLatestCandleTimestamp("2H",now)-4*hour)/(2*hour))*(2*hour);
+   const start=expectedLatestCandleTimestamp("1H",now)-13*hour;
    return response(Array.from({length:14},(_,i)=>candle(start+i*hour)));
   }
   const tf=interval==="4h"?"4H":interval==="8h"?"8H":"D",duration=tf==="4H"?4*hour:tf==="8H"?8*hour:24*hour;
