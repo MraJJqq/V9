@@ -366,7 +366,7 @@ test("five-minute Gate latest patrol checks all 22 instruments across all five p
   assert.match(controller, /updateLatest\(task\.contract,task\.timeframe,null,true\)/);
   assert.match(controller, /Math\.min\(2,plan\.length\)/);
   assert.match(controller, /latest-patrol-finished/);
-  assert.match(runtime, /controller\.refreshAll\(\)/);
+  assert.match(runtime, /controller\.refreshAll\(\)/);\n  assert.match(runtime, /selectSymbol\(sessionQueue\[logoIndex\]\.symbol,true\)\)\.finally\(\(\)=>controller\.refreshAll\(\)\)/);
   assert.match(controller, /const TIMEFRAMES=Object\.freeze\(\["1H","2H","4H","8H","D"\]\)/);
-  assert.match(controller, /if\(INSTRUMENTS\.length!==22/);
+  assert.match(runtime, /if\(INSTRUMENTS\.length!==22/);
 });
