@@ -1,10 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import "fake-indexeddb/auto";
-import { createV9BackfillSystem, POST_CLOSE_RECHECK_MS, shouldRecheckClosedCandle } from "../kline/backfill/v9-backfill-system.js";
+import { createV9BackfillSystem, isVerifiedHistoryBoundary, POST_CLOSE_RECHECK_MS, shouldRecheckClosedCandle } from "../kline/backfill/v9-backfill-system.js";
 import { expectedLatestCandleTimestamp } from "../kline/gate-kline-controller.js";
 
 const hour = 3600;
+test("historical completion requires a recognized, verified exchange boundary", () => {
+ assert.equal(isVerifiedHistoryBoundary({historyBoundaryReached:true,historyBoundaryStatus:"epoch-floor-reached"}),true);
+ assert.equal(isVerifiedHistoryBoundary({historyBoundaryReached:true,historyBoundaryStatus:"gate-api-empty-multi-window-confirmed"}),true);
+ assert.equal(isVerifiedHistoryBoundary({historyBoundaryReached:true,historyBoundaryStatus:"not-yet-confirmed"}),false);
+ assert.equal(isVerifiedHistoryBoundary({historyBoundaryReached:true}),false);
+ assert.equal(isVerifiedHistoryBoundary({historyBoundaryReached:false,historyBoundaryStatus:"epoch-floor-reached"}),false);
+});
 test("post-close patrol rechecks the same closed candle periodically and immediately on a new close", () => {
  const first={target:100,checkedAt:1000};
  assert.equal(POST_CLOSE_RECHECK_MS,15*60*1000);
