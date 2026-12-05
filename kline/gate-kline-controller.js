@@ -314,7 +314,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
  function markDBUnavailable(error){
   dbRetryAt=Date.now()+15000;const pending=dbp;dbp=null;
   if(pending)void pending.then(db=>db?.close()).catch(()=>{});
-  if(!cacheRetryTimer)cacheRetryTimer=setTimeout(()=>{cacheRetryTimer=0;if(contract&&timeframe&&canWork())void updateLatest(contract,timeframe,selection,true);startHistoryQueue(true)},15000);
+  if(!cacheRetryTimer)cacheRetryTimer=setTimeout(()=>{cacheRetryTimer=0;if(contract&&timeframe&&canWork())void updateLatest(contract,timeframe,selection,true);void restoreEmaRepairTasks().then(()=>scheduleEmaRepair(0)).catch(error=>onState({status:"ema-repair-task-recovery-failed",error:String(error?.message||error)}));startHistoryQueue(true)},15000);
   onState({status:"cache-unavailable",mode:"memory-fallback",retryInMs:15000,error:String(error?.message||error)});
  }
  async function updateEmaCache(key,rows,full=false){
@@ -908,8 +908,10 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   await write(task.key,[gate],snapshot.historyBoundaryReached===true,"historical-source-correction");
   const after=await read(task.key),persisted=normalize(after.candles||[],task.timeframe),db=await getDB();
   if(!db||!areCandleSeriesEqual([persisted.find(row=>row.t===gate.t)],[gate],task.timeframe))throw new Error("Historical Gate correction failed persisted read-back verification");
-  if(!await updateEmaCache(task.key,persisted,true))throw new Error("Historical Gate correction EMA rebuild failed");
+  const emaValues=await updateEmaCache(task.key,persisted,true);
+  if(!emaValues)throw new Error("Historical Gate correction EMA rebuild failed");
   if(!await readEmaSeries(task.key,persisted,db))throw new Error("Historical Gate correction EMA verification failed");
+  if(isActive(task.contract,task.timeframe)){candles=persisted;loadedKey=task.key;complete=after.historyComplete===true;render(persisted,selection,task.timeframe,emaValues)}
   onState({status:"historical-source-corrected",key:task.key,timeframe:task.timeframe,timestamp:gate.t,emaVerified:true});
   return {checked:true,corrected:true};
  }
@@ -921,7 +923,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   const auditStart=(historicalAuditBatch*22)%Math.max(1,plan.length),auditKeys=new Set(plan.slice(auditStart,auditStart+22).map(task=>task.key));
   const auditCycle=historicalAuditBatch;historicalAuditBatch=(historicalAuditBatch+1)%Math.max(1,Math.ceil(plan.length/22));
   const job=(async()=>{
-   let cursor=0,updated=0,failed=0,audited=0,auditMismatches=0,auditFailures=0;
+   let cursor=0,processed=0,updated=0,failed=0,audited=0,auditMismatches=0,auditFailures=0;
    onState({status:"latest-patrol-started",total:plan.length,concurrency:2,historicalAuditBatch:auditCycle,auditSeries:auditKeys.size});
    const worker=async()=>{
     while(cursor<plan.length&&canWork()&&!stopped){
@@ -932,19 +934,20 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
      }catch(error){ok=false;onState({status:"latest-patrol-series-failed",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,error:String(error?.message||error)})}
      if(ok&&auditKeys.has(task.key)){try{const audit=await auditHistoricalSample(task,auditCycle);if(audit.checked)audited++;if(audit.corrected)auditMismatches++;}catch(error){auditFailures++;onState({status:"historical-sample-failed",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,error:String(error?.message||error)})}}
      if(ok)updated++;else failed++;
-     onState({status:"latest-patrol-progress",symbol:task.symbol,timeframe:task.timeframe,completed:updated+failed,total:plan.length,updated,failed,audited,auditMismatches,auditFailures});
+     if(canWork())processed++;
+     onState({status:"latest-patrol-progress",symbol:task.symbol,timeframe:task.timeframe,completed:processed,total:plan.length,updated,failed,audited,auditMismatches,auditFailures});
     }
    };
    await Promise.all(Array.from({length:Math.min(2,plan.length)},worker));
-   latestPatrolOffset=(offset+cursor)%Math.max(1,basePlan.length);
-   const result={total:plan.length,updated,failed,audited,auditMismatches,auditFailures,interrupted:cursor<plan.length};
+   latestPatrolOffset=(offset+processed)%Math.max(1,basePlan.length);
+   const result={total:plan.length,updated,failed,audited,auditMismatches,auditFailures,interrupted:processed<plan.length||!canWork()};
    onState({status:"latest-patrol-finished",...result});
    return result;
   })().finally(()=>{if(allSeriesRefreshPromise===job)allSeriesRefreshPromise=null;if(refreshAllRequested&&canWork()&&!stopped){refreshAllRequested=false;queueMicrotask(()=>{if(canWork()&&!stopped)void refreshAll()})}});
   allSeriesRefreshPromise=job;
   return job;
  }
- function suspend(){paused=true;if(emaRepairTimer){clearTimeout(emaRepairTimer);emaRepairTimer=0}if(ws)wsRecoveryPending=true;if(wsRecoveryRetryTimer){clearTimeout(wsRecoveryRetryTimer);wsRecoveryRetryTimer=0}if(historyRoundTimer){clearTimeout(historyRoundTimer);historyRoundTimer=0}if(historyRetryTimer){clearTimeout(historyRetryTimer);historyRetryTimer=0}if(cacheRetryTimer){clearTimeout(cacheRetryTimer);cacheRetryTimer=0}for(const controller of requestControllers)controller.abort("page-hidden");closeWS();void flushPendingWrites()}
+ function suspend(){paused=true;refreshAllRequested=false;if(emaRepairTimer){clearTimeout(emaRepairTimer);emaRepairTimer=0}if(ws)wsRecoveryPending=true;if(wsRecoveryRetryTimer){clearTimeout(wsRecoveryRetryTimer);wsRecoveryRetryTimer=0}if(historyRoundTimer){clearTimeout(historyRoundTimer);historyRoundTimer=0}if(historyRetryTimer){clearTimeout(historyRetryTimer);historyRetryTimer=0}if(cacheRetryTimer){clearTimeout(cacheRetryTimer);cacheRetryTimer=0}for(const controller of requestControllers)controller.abort("page-hidden");closeWS();void flushPendingWrites()}
  function resume(){
   if(stopped||isHidden())return false;
   paused=false;forceLatestSweep=true;
