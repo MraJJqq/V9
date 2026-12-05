@@ -182,7 +182,10 @@ test("debounced websocket writes merge distinct candle timestamps", () => {
 });
 test("invalidates a completed-history marker when persisted candle count or boundaries disagree", () => {
   const rows = [candle(hour), candle(2 * hour)];
-  const meta = { historyBoundaryReached: true, candleCount: 3, oldestTimestamp: hour, newestTimestamp: 3 * hour };
+  const key = "gate-usdt:SIM_USDT:1H";
+  const meta = { id:key, historyBoundaryReached: true, historyBoundaryStatus:"gate-api-empty-multi-window-confirmed",
+    historyBoundaryProof:{version:1,seriesKey:key,timeframe:"1H",oldestTimestamp:hour,method:"gate-api-empty-multi-window-confirmed",verifiedAt:Date.now(),probeWindows:[{from:3400,to:3599},{from:3200,to:3399}],emptyWindows:2},
+    candleCount: 3, oldestTimestamp: hour, newestTimestamp: 3 * hour };
   assert.equal(isHistoryCacheConsistent(meta, rows, "1H"), false);
   assert.equal(isHistoryCacheConsistent({ ...meta, candleCount: 2, newestTimestamp: 2 * hour }, rows, "1H"), true);
   assert.equal(isHistoryCacheConsistent({ ...meta, historyBoundaryReached: false }, rows, "1H"), true);
