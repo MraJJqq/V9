@@ -289,7 +289,7 @@ test("V9 startup checks the local cache once and symbol rotation never owns the 
   const runtime = await source("modules/v9-runtime.js");
   const backfill = await source("kline/backfill/v9-backfill-system.js");
   const startup = runtime.slice(runtime.indexOf("void Promise.resolve(selectSymbol(sessionQueue[logoIndex].symbol,true))"), runtime.indexOf("sendTimeframeState();startSymbolRotation()"));
-  assert.match(startup, /\.finally\(\(\)=>backfill\.start\(\)\)/);
+  assert.match(startup, /\.finally\(\(\)=>backfill\.requestFullScan\(\)\)/);
   const rotation = runtime.slice(runtime.indexOf("function beginTransition("), runtime.indexOf("function requestTransition("));
   assert.match(rotation, /controller\.select\(/);
   assert.doesNotMatch(rotation, /backfill\.(start|suspend|resume|destroy)\(/);
