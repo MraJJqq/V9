@@ -121,9 +121,14 @@ test("latest-open reconciliation verifies all 110 series, bounds requests, and h
  }
 });
 
-test("latest-open reconciliation can be restarted after a transient series failure", async()=>{
+test("latest-open reconciliation automatically retries a transient series failure", async()=>{
  const now=Date.now(),contract="SIM_RETRY_USDT",symbol="SIM_RETRY";
- const requests=new Map(),events=[],oldFetch=globalThis.fetch;
+ const requests=new Map(),events=[],oldFetch=globalThis.fetch,oldSetTimeout=globalThis.setTimeout;
+ let retry=null;
+ globalThis.setTimeout=(fn,delay,...args)=>{
+  if(delay>=30000){retry={fn,delay,args};return 887766}
+  return oldSetTimeout(fn,delay,...args);
+ };
  globalThis.fetch=async input=>{
   const url=new URL(String(input)),interval=url.searchParams.get("interval");
   const count=(requests.get(interval)||0)+1;requests.set(interval,count);
@@ -143,12 +148,16 @@ test("latest-open reconciliation can be restarted after a transient series failu
   const first=await system.reconcileLatest();
   assert.equal(first.failed,1);
   assert.ok(events.some(item=>item.status==="latest-open-series-failed"&&item.timeframe==="4H"));
-  const second=await system.reconcileLatest();
-  assert.equal(second.failed,0);
-  assert.equal(second.verified,5);
-  assert.ok(requests.get("4h")>=2,"failed series must be eligible for another latest-data attempt");
+  assert.ok(retry&&retry.delay===30000,"a failed latest sweep must schedule automatic retry with the first backoff interval");
+  globalThis.setTimeout=oldSetTimeout;
+  retry.fn(...retry.args);
+  for(let i=0;i<200&&!events.some(item=>item.status==="latest-open-sweep-finished"&&item.failed===0);i++)await new Promise(resolve=>oldSetTimeout(resolve,5));
+  const second=events.filter(item=>item.status==="latest-open-sweep-finished").at(-1);
+  assert.ok(second&&second.verified===5&&second.failed===0,"scheduled retry must verify every timeframe");
+  assert.ok(requests.get("4h")>=2,"failed series must be fetched again by the scheduled retry");
  } finally {
-  system.suspend();system.destroy();globalThis.fetch=oldFetch;
+  globalThis.fetch=oldFetch;globalThis.setTimeout=oldSetTimeout;
+  system.suspend();system.destroy();
  }
 });
 
