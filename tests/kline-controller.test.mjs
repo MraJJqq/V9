@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import "fake-indexeddb/auto";
 
-const { aggregate2H, aggregate2HLive, buildPatrolPlan, createGateKlineController, expectedLatestCandleTimestamp, findCandleGaps, findMissingRangeTimestamps, isValidCandle, GATE_REQUEST_TIMEOUT_MS, WS_CANDLE_STALE_MS, hasLatestCoverage, historyRetryDelay, twoHourRangeWindows, mergePendingWriteRows, mergeCandleRows, isHistoryCacheConsistent, areCandleSeriesEqual, isHistorySnapshotVerified, isTwoHourSourceCheckVerified, isWebSocketCandleStale } = await import("../kline/gate-kline-controller.js");
+const { aggregate2H, aggregate2HLive, buildPatrolPlan, createGateKlineController, expectedLatestCandleTimestamp, findCandleGaps, findMissingRangeTimestamps, isValidCandle, GATE_REQUEST_TIMEOUT_MS, WS_CANDLE_STALE_MS, hasLatestCoverage, historyRetryDelay, twoHourRangeWindows, mergePendingWriteRows, mergeCandleRows, isHistoryCacheConsistent, areCandleSeriesEqual, isHistorySnapshotVerified, isTwoHourSourceCheckVerified, isWebSocketCandleStale, inspectCandleCacheIntegrity } = await import("../kline/gate-kline-controller.js");
 const hour = 3600;
 const candle = (t, close = 100) => ({ t, o: close, h: close + 2, l: close - 2, c: close + 1, v: 1 });
 const utc = value => Math.floor(Date.parse(value) / 1000);
@@ -64,6 +64,25 @@ function readStore(storeName, key) {
   });
 }
 
+test("full cache inspection detects duplicate conflicts, gaps, invalid rows and metadata zero values before normalization", () => {
+ const key="gate-usdt:SIM_USDT:1H",first=candle(3600),second=candle(7200),later=candle(14400);
+ const validMeta={id:key,candleCount:2,oldestTimestamp:3600,newestTimestamp:7200,historyBoundaryReached:false};
+ const clean=inspectCandleCacheIntegrity([{id:key+"|3600",series:key,...first},{id:key+"|7200",series:key,...second}],[],validMeta,"1H",key);
+ assert.equal(clean.mismatch,false);
+ assert.equal(clean.rows.length,2);
+ const conflict=inspectCandleCacheIntegrity([{id:key+"|3600",series:key,...first},{id:key+"|3600",series:key,...candle(3600,150)}],[],{...validMeta,candleCount:1,newestTimestamp:3600},"1H",key);
+ assert.ok(conflict.issues.includes("duplicate-timestamps"));
+ assert.ok(conflict.issues.includes("ohlcv-conflicts"));
+ const gap=inspectCandleCacheIntegrity([{id:key+"|3600",series:key,...first},{id:key+"|7200",series:key,...second},{id:key+"|14400",series:key,...later}],[],{...validMeta,candleCount:3,newestTimestamp:14400},"1H",key);
+ assert.ok(gap.issues.includes("internal-gaps"));
+ const zero=inspectCandleCacheIntegrity([{id:key+"|3600",series:key,...first}],[],{...validMeta,candleCount:0},"1H",key);
+ assert.ok(zero.issues.includes("metadata-count-mismatch"));
+ const missing=inspectCandleCacheIntegrity([{id:key+"|3600",series:key,...first}],[],null,"1H",key);
+ assert.ok(missing.issues.includes("metadata-missing"));
+ const wrongKey=inspectCandleCacheIntegrity([{id:"wrong",series:key,...first}],[],{...validMeta,candleCount:1,newestTimestamp:3600},"1H",key);
+ assert.ok(wrongKey.issues.includes("row-key-mismatch"));
+});
+ 
 test("builds a unique full-universe patrol plan for all 22 instruments and five timeframes", () => {
   const instruments = Array.from({ length: 22 }, (_, index) => ({
     symbol: "SIM" + index, gateContract: "SIM" + index + "_USDT"
