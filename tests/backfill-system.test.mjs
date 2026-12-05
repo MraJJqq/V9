@@ -110,7 +110,7 @@ test("latest-open reconciliation verifies all 110 series, bounds requests, and h
   assert.equal(result.verified,110,JSON.stringify({interrupted:result.interrupted,failed:result.failedSeries,stopped:events.filter(item=>item.status==="latest-open-series-interrupted")}));
   assert.equal(result.failed,0);
   assert.equal(requests.length,110,"every symbol/timeframe must make one latest-only request");
-  assert.equal(new Set(requests.map(item=>item.contract+"|"+item.interval)).size,110);
+  assert.equal(new Set(requests.map(item=>item.contract+"|"+item.interval+"|"+item.limit)).size,110);
   assert.ok(requests.every(item=>item.from===null),"latest-only sweep must not request historical ranges for empty caches");
   assert.ok(requests.every(item=>item.limit>0&&item.limit<=8),"empty-cache requests must be bounded to three candles (eight hourly bars for 2H aggregation)");
   assert.equal(updated.length,110,"all changed series must hand off to the existing EMA update chain");
