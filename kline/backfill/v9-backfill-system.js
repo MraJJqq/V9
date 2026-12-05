@@ -329,14 +329,14 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
  }
 
  async function reconcileLatestSeries(task,backDB,marketDB,signal){
-  const {symbol,contract,timeframe:tf,key}=task,seriesOwner=owner+"-latest-open|"+key;
+  const {symbol,contract,timeframe:tf,key}=task,seriesOwner=owner+"-latest-open|"+key,seriesLeaseKey=key+"|latest-open";
   let lease=false,renewTimer=0;
   while(canSchedule()&&!signal.signal.aborted&&!lease){
-   lease=await acquireLease(backDB,seriesOwner,key);
+   lease=await acquireLease(backDB,seriesOwner,seriesLeaseKey);
    if(!lease)await new Promise(resolve=>setTimeout(resolve,100));
   }
   if(!lease)return {interrupted:true};
-  renewTimer=setInterval(()=>{void renewLease(backDB,seriesOwner,key).then(ok=>{if(!ok){signal.abort("latest-series-lease-lost");emit({status:"latest-series-lease-lost",key})}}).catch(error=>{signal.abort("latest-series-lease-error");emit({status:"latest-series-lease-error",key,error:String(error?.message||error)})})},20000);
+  renewTimer=setInterval(()=>{void renewLease(backDB,seriesOwner,seriesLeaseKey).then(ok=>{if(!ok){signal.abort("latest-series-lease-lost");emit({status:"latest-series-lease-lost",key})}}).catch(error=>{signal.abort("latest-series-lease-error");emit({status:"latest-series-lease-error",key,error:String(error?.message||error)})})},20000);
   try{
    const local=normalize((await readAll(marketDB,ROWS,"series",key)).map(({id,series,...row})=>row),tf);
    if(!canSchedule()||signal.signal.aborted)return {interrupted:true};
@@ -379,7 +379,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
    return {verified:true,updated:changed};
   }finally{
    if(renewTimer)clearInterval(renewTimer);
-   try{await releaseLease(backDB,seriesOwner,key)}catch(_){}
+   try{await releaseLease(backDB,seriesOwner,seriesLeaseKey)}catch(_){}
   }
  }
  async function reconcileLatest(){
