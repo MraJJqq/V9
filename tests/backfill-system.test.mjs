@@ -97,7 +97,7 @@ test("latest-open reconciliation checks every local timeframe without historical
    return response([candle(expected-2*step),candle(expected-step),candle(expected)].filter(row=>row[0]>=from&&row[0]<=to));
   }
   if(interval==="1h")return response(hourly);
-  const tf=interval==="4h"?"4H":interval==="8h"?"8H":"D",step=tf==="4H"?4*hour:tf==="8h"?8*hour:24*hour;
+  const tf=interval==="4h"?"4H":interval==="8h"?"8H":"D",step=tf==="4H"?4*hour:tf==="8H"?8*hour:24*hour;
   const expected=expectedLatestCandleTimestamp(tf,now);
   return response([candle(expected-2*step),candle(expected-step),candle(expected)]);
  };
