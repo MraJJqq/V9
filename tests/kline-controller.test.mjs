@@ -103,6 +103,40 @@ test("daily candles align to Beijing midnight rather than UTC midnight", () => {
   assert.equal(findCandleGaps([candle(utc("2026-11-20T00:00:00Z")), candle(utc("2026-11-21T00:00:00Z"))], "D").length, 1);
   assert.equal(expectedLatestCandleTimestamp("D", Date.parse("2026-11-21T16:05:00Z")), utc("2026-11-20T16:00:00Z"));
 });
+test("empty IndexedDB cache initializes keyed metadata without aborting the first write", async () => {
+ const contract="SIM_EMPTY_CACHE_FIRST_READ_USDT",key="gate-usdt:"+contract+":1H",expected=expectedLatestCandleTimestamp("1H"),oldFetch=globalThis.fetch;
+ globalThis.fetch=async()=>response([candle(expected-2*hour),candle(expected-hour),candle(expected)]);
+ const controller=createGateKlineController({instruments:[],isHidden:()=>false,enableHistoryBackfill:false});
+ try{
+  await wait(controller.select("SIM_EMPTY_CACHE_FIRST_READ",contract,"1H"));
+  const meta=await readStore("seriesMeta",key);
+  assert.ok(meta,"first REST update must persist series metadata");
+  assert.equal(meta.id,key,"metadata primary key must always be present");
+  assert.equal(meta.candleCount,3);
+ }finally{controller.destroy();globalThis.fetch=oldFetch}
+});
+ 
+test("cache reads emit a repair event and revoke stale completion when metadata count is wrong", async () => {
+ const contract="SIM_CACHE_MISMATCH_READ_USDT",key="gate-usdt:"+contract+":1H",expected=expectedLatestCandleTimestamp("1H"),oldFetch=globalThis.fetch,events=[];
+ const db=await openTestDB(),seedTx=db.transaction(["candleRows","seriesMeta"],"readwrite");
+ seedTx.objectStore("candleRows").put({id:key+"|"+(expected-hour),series:key,...candle(expected-hour)});
+ seedTx.objectStore("candleRows").put({id:key+"|"+expected,series:key,...candle(expected)});
+ seedTx.objectStore("seriesMeta").put({id:key,historyComplete:true,historyBoundaryReached:true,candleCount:0,oldestTimestamp:expected-hour,newestTimestamp:expected,historyBoundaryStatus:"gate-api-empty-multi-window-confirmed",historyBoundaryProof:{version:1,seriesKey:key,timeframe:"1H",oldestTimestamp:expected-hour,method:"gate-api-empty-multi-window-confirmed",verifiedAt:Date.now(),probeWindows:[{from:expected-hour-7200,to:expected-hour-1},{from:expected-hour-14400,to:expected-hour-7201}],emptyWindows:2}});
+ await new Promise((resolve,reject)=>{seedTx.oncomplete=resolve;seedTx.onerror=seedTx.onabort=()=>reject(seedTx.error)});db.close();
+ globalThis.fetch=async()=>response([candle(expected-2*hour),candle(expected-hour),candle(expected)]);
+ const controller=createGateKlineController({instruments:[],isHidden:()=>false,enableHistoryBackfill:false,onState:state=>events.push(state)});
+ try{
+  await wait(controller.select("SIM_CACHE_MISMATCH_READ",contract,"1H"));
+  const event=events.find(state=>state.status==="cache-integrity-mismatch");
+  assert.ok(event,"integrity mismatch must be surfaced to the runtime");
+  assert.ok(event.issues.includes("metadata-count-mismatch"));
+  const meta=await readStore("seriesMeta",key);
+  assert.equal(meta.historyComplete,false);
+  assert.equal(meta.historyBoundaryReached,false);
+  assert.equal(meta.cacheIntegrityStatus,"pending","subsequent candle writes must invalidate the previous structure verification");
+ }finally{controller.destroy();globalThis.fetch=oldFetch}
+});
+ 
 test("same-timestamp merge uses request-start provenance so a newer REST correction wins without allowing an older in-flight REST response to overwrite WS", () => {
   const oldRest = { ...candle(100, 100), _restRequestedAt: 1000 };
   const websocket = { ...candle(100, 150), _wsReceivedAt: 2000 };
