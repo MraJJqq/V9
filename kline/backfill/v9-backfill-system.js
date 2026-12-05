@@ -1,4 +1,5 @@
 import { aggregate2H, buildPatrolPlan, candleSourceWins, expectedLatestCandleTimestamp, findCandleGaps, isValidCandle, twoHourRangeWindows } from "../gate-kline-controller.js?v=v9-local-kline-20261204-1";
+import { withKlineSeriesLock } from "../series-coordinator.js";
 
 const MARKET_DB="vegas-v9-market-cache", MARKET_VERSION=3, BACKFILL_DB="vegas-v9-backfill", BACKFILL_VERSION=2;
 const ROWS="candleRows", META="seriesMeta", TASKS="tasks", STAGING="staging", LOCKS="locks";
@@ -64,8 +65,9 @@ async function fetchRange(contract,tf,from,to,signal){
  }
  const result=merge(rows);assertCoverage(result,tf,from,to);return result;
 }
-async function stageAndMerge(backDB,marketDB,key,tf,rows,metaPatch={},overwrite=false){
+async function stageAndMergeUnlocked(backDB,marketDB,key,tf,rows,metaPatch={},overwrite=false){
  const valid=normalize(rows,tf);
+ if(changedRows>0)await invalidateEmaCache(marketDB,key,"backfill-candle-series-changed");
  await new Promise((resolve,reject)=>{let tx;try{tx=backDB.transaction([STAGING],"readwrite")}catch(e){reject(e);return}const s=tx.objectStore(STAGING);for(const row of valid)s.put({id:key+"|"+row.t,series:key,...row});tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error||new Error("Backfill staging failed"))});
  let inserted=0;
  await new Promise((resolve,reject)=>{let tx;try{tx=marketDB.transaction([ROWS,META],"readwrite")}catch(e){reject(e);return}const store=tx.objectStore(ROWS),metaStore=tx.objectStore(META),metaReq=metaStore.get(key);let meta=null,ready=false,pending=valid.length,failed=false;
@@ -81,9 +83,21 @@ async function stageAndMerge(backDB,marketDB,key,tf,rows,metaPatch={},overwrite=
    allReq.onerror=()=>{failed=true;try{tx.abort()}catch(_){}};
   }
  };
- metaReq.onsuccess=()=>{meta=metaReq.result||{};ready=true;for(const row of valid){const id=key+"|"+row.t,req=store.get(id);req.onsuccess=()=>{if(overwrite||!req.result||!isValidCandle(req.result,tf)||candleSourceWins(row,req.result)){store.put({id,series:key,...row});if(!req.result||!isValidCandle(req.result,tf))inserted++}pending--;finish()};req.onerror=()=>{failed=true;try{tx.abort()}catch(_){}}}if(!valid.length)finish()};metaReq.onerror=()=>{failed=true;try{tx.abort()}catch(_){}};tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error||new Error("K-line merge transaction failed"))});
+ metaReq.onsuccess=()=>{meta=metaReq.result||{};ready=true;for(const row of valid){const id=key+"|"+row.t,req=store.get(id);req.onsuccess=()=>{if(!req.result||!isValidCandle(req.result,tf)||candleSourceWins(row,req.result)){if(!req.result||!sameOHLCV(req.result,row))changedRows++;store.put({id,series:key,...row});if(!req.result||!isValidCandle(req.result,tf))inserted++}pending--;finish()};req.onerror=()=>{failed=true;try{tx.abort()}catch(_){}}}if(!valid.length)finish()};metaReq.onerror=()=>{failed=true;try{tx.abort()}catch(_){}};tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error||new Error("K-line merge transaction failed"))});
  await new Promise((resolve,reject)=>{let tx;try{tx=backDB.transaction([STAGING],"readwrite")}catch(e){reject(e);return}const s=tx.objectStore(STAGING);for(const row of valid)s.delete(key+"|"+row.t);tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error||new Error("Staging cleanup failed"))});
  return inserted;
+}
+async function invalidateEmaCache(marketDB,key,reason){
+ await new Promise((resolve,reject)=>{
+  let tx;try{tx=marketDB.transaction([META],"readwrite")}catch(error){reject(error);return}
+  const store=tx.objectStore(META),req=store.get("ema|"+key);
+  req.onsuccess=()=>{const current=req.result;if(current)store.put({...current,valid:false,invalidatedAt:Date.now(),invalidationReason:reason})};
+  req.onerror=()=>{try{tx.abort()}catch(_){}};
+  tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error||new Error("EMA invalidation transaction failed"));
+ });
+}
+async function stageAndMerge(backDB,marketDB,key,tf,rows,metaPatch={},overwrite=false){
+ return withKlineSeriesLock(key,()=>stageAndMergeUnlocked(backDB,marketDB,key,tf,rows,metaPatch,overwrite));
 }
 async function removeUnpairedTwoHourRows(marketDB,key,validTimes){
  let removed=0;
@@ -514,7 +528,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
   }finally{db.close()}
  }
  function suspend(){paused=true;stopPostClosePatrol();patrolAbort?.abort("page-hidden");latestSweepAbort?.abort("page-hidden");if(latestRetryTimer){clearTimeout(latestRetryTimer);latestRetryTimer=0}abort?.abort("page-hidden");clearRetry()}
- function resume(){if(stopped||isHidden())return;paused=false;startPostClosePatrol();if(running){void runPromise?.finally(()=>{if(canSchedule())void start()});return}void start()}
+ function resume(){if(stopped||isHidden())return;paused=false;if(running){void runPromise?.finally(()=>{if(canSchedule())void start()});return}void start()}
  function destroy(){stopped=true;paused=true;stopPostClosePatrol();patrolAbort?.abort("destroyed");latestSweepAbort?.abort("destroyed");if(latestRetryTimer){clearTimeout(latestRetryTimer);latestRetryTimer=0}abort?.abort("destroyed");clearRetry()}
  return Object.freeze({start,reconcileLatest,suspend,resume,destroy,exportDiagnostics,get state(){return Object.freeze({running,paused,stopped})}});
 }
