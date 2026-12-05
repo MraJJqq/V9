@@ -703,9 +703,11 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
      await write(key,repaired,cached.historyBoundaryReached===true,"latest-verified");
     }
     const emaUpdated=await updateEmaCache(key,repaired);
-    const emaDB=await getDB(),verifiedEma=emaDB?await verifyLatestEma(key,repaired,emaDB):false;
-    if(!emaUpdated||!verifiedEma)throw new Error("Latest REST K-line EMA cache verification failed");
-    if(isActive(c,tf)&&current(token))render(repaired,token,tf,verifiedEma);
+    if(emaUpdated){
+     const emaDB=await getDB(),verifiedEma=emaDB?await verifyLatestEma(key,repaired,emaDB):false;
+     if(!verifiedEma)throw new Error("Latest REST K-line EMA cache verification failed");
+     if(isActive(c,tf)&&current(token))render(repaired,token,tf,verifiedEma);
+    }
     let clearedLatestTask=false;
     try{clearedLatestTask=await clearRepairTask(key,"latest")}catch(error){onState({status:"repair-task-cleanup-failed",key,error:String(error?.message||error)})}
     if(clearedLatestTask){failed.delete(key);retryAttempts.delete(key);retryDueAt.delete(key)}
