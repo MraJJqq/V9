@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import "fake-indexeddb/auto";
 
-const { aggregate2H, aggregate2HLive, buildPatrolPlan, createGateKlineController, expectedLatestCandleTimestamp, findCandleGaps, findMissingRangeTimestamps, isValidCandle, GATE_REQUEST_TIMEOUT_MS, WS_CANDLE_STALE_MS, hasLatestCoverage, historyRetryDelay, twoHourRangeWindows, mergePendingWriteRows, mergeCandleRows, isHistoryCacheConsistent, areCandleSeriesEqual, isHistorySnapshotVerified, isTwoHourSourceCheckVerified, isWebSocketCandleStale } = await import("../kline/gate-kline-controller.js");
+const { aggregate2H, aggregate2HLive, buildPatrolPlan, createGateKlineController, expectedLatestCandleTimestamp, findCandleGaps, findMissingRangeTimestamps, isValidCandle, GATE_REQUEST_TIMEOUT_MS, WS_CANDLE_STALE_MS, hasLatestCoverage, historyRetryDelay, twoHourRangeWindows, mergePendingWriteRows, mergeCandleRows, isHistoryCacheConsistent, areCandleSeriesEqual, isHistorySnapshotVerified, isTwoHourSourceCheckVerified, isWebSocketCandleStale, inspectCandleCacheIntegrity } = await import("../kline/gate-kline-controller.js");
 const hour = 3600;
 const candle = (t, close = 100) => ({ t, o: close, h: close + 2, l: close - 2, c: close + 1, v: 1 });
 const utc = value => Math.floor(Date.parse(value) / 1000);
@@ -64,6 +64,31 @@ function readStore(storeName, key) {
   });
 }
 
+test("full cache inspection detects duplicate conflicts, gaps, invalid rows and metadata zero values before normalization", () => {
+ const key="gate-usdt:SIM_USDT:1H",first=candle(3600),second=candle(7200),later=candle(14400);
+ const validMeta={id:key,candleCount:2,oldestTimestamp:3600,newestTimestamp:7200,historyBoundaryReached:false};
+ const clean=inspectCandleCacheIntegrity([{id:key+"|3600",series:key,...first},{id:key+"|7200",series:key,...second}],[],validMeta,"1H",key);
+ assert.equal(clean.mismatch,false);
+ assert.equal(clean.rows.length,2);
+ const conflict=inspectCandleCacheIntegrity([{id:key+"|3600",series:key,...first},{id:key+"|3600",series:key,...candle(3600,150)}],[],{...validMeta,candleCount:1,newestTimestamp:3600},"1H",key);
+ assert.ok(conflict.issues.includes("duplicate-timestamps"));
+ assert.ok(conflict.issues.includes("ohlcv-conflicts"));
+ const gap=inspectCandleCacheIntegrity([{id:key+"|3600",series:key,...first},{id:key+"|7200",series:key,...second},{id:key+"|14400",series:key,...later}],[],{...validMeta,candleCount:3,newestTimestamp:14400},"1H",key);
+ assert.ok(gap.issues.includes("internal-gaps"));
+ const zero=inspectCandleCacheIntegrity([{id:key+"|3600",series:key,...first}],[],{...validMeta,candleCount:0},"1H",key);
+ assert.ok(zero.issues.includes("metadata-count-mismatch"));
+ const missing=inspectCandleCacheIntegrity([{id:key+"|3600",series:key,...first}],[],null,"1H",key);
+ assert.ok(missing.issues.includes("metadata-missing"));
+ const wrongKey=inspectCandleCacheIntegrity([{id:"wrong",series:key,...first}],[],{...validMeta,candleCount:1,newestTimestamp:3600},"1H",key);
+ assert.ok(wrongKey.issues.includes("row-key-mismatch"));
+ const invalid=inspectCandleCacheIntegrity([{id:key+"|3600",series:key,t:3600,o:100,h:90,l:95,c:100,v:1}],[],{...validMeta,candleCount:1,newestTimestamp:3600},"1H",key);
+ assert.ok(invalid.issues.includes("invalid-rows"));
+ const bounds=inspectCandleCacheIntegrity([{id:key+"|3600",series:key,...first}],[],{...validMeta,candleCount:1,oldestTimestamp:7200,newestTimestamp:3600},"1H",key);
+ assert.ok(bounds.issues.includes("metadata-bounds-mismatch"));
+ const missingProof=inspectCandleCacheIntegrity([{id:key+"|3600",series:key,...first},{id:key+"|7200",series:key,...second}],[],{...validMeta,historyBoundaryReached:true},"1H",key,true);
+ assert.ok(missingProof.issues.includes("history-boundary-proof-mismatch"));
+});
+ 
 test("builds a unique full-universe patrol plan for all 22 instruments and five timeframes", () => {
   const instruments = Array.from({ length: 22 }, (_, index) => ({
     symbol: "SIM" + index, gateContract: "SIM" + index + "_USDT"
@@ -84,6 +109,40 @@ test("daily candles align to Beijing midnight rather than UTC midnight", () => {
   assert.equal(findCandleGaps([candle(utc("2026-11-20T00:00:00Z")), candle(utc("2026-11-21T00:00:00Z"))], "D").length, 1);
   assert.equal(expectedLatestCandleTimestamp("D", Date.parse("2026-11-21T16:05:00Z")), utc("2026-11-20T16:00:00Z"));
 });
+test("empty IndexedDB cache initializes keyed metadata without aborting the first write", async () => {
+ const contract="SIM_EMPTY_CACHE_FIRST_READ_USDT",key="gate-usdt:"+contract+":1H",expected=expectedLatestCandleTimestamp("1H"),oldFetch=globalThis.fetch;
+ globalThis.fetch=async()=>response([candle(expected-2*hour),candle(expected-hour),candle(expected)]);
+ const controller=createGateKlineController({instruments:[],isHidden:()=>false,enableHistoryBackfill:false});
+ try{
+  await wait(controller.select("SIM_EMPTY_CACHE_FIRST_READ",contract,"1H"));
+  const meta=await readStore("seriesMeta",key);
+  assert.ok(meta,"first REST update must persist series metadata");
+  assert.equal(meta.id,key,"metadata primary key must always be present");
+  assert.equal(meta.candleCount,3);
+ }finally{controller.destroy();globalThis.fetch=oldFetch}
+});
+ 
+test("cache reads emit a repair event and revoke stale completion when metadata count is wrong", async () => {
+ const contract="SIM_CACHE_MISMATCH_READ_USDT",key="gate-usdt:"+contract+":1H",expected=expectedLatestCandleTimestamp("1H"),oldFetch=globalThis.fetch,events=[];
+ const db=await openTestDB(),seedTx=db.transaction(["candleRows","seriesMeta"],"readwrite");
+ seedTx.objectStore("candleRows").put({id:key+"|"+(expected-hour),series:key,...candle(expected-hour)});
+ seedTx.objectStore("candleRows").put({id:key+"|"+expected,series:key,...candle(expected)});
+ seedTx.objectStore("seriesMeta").put({id:key,historyComplete:true,historyBoundaryReached:true,candleCount:0,oldestTimestamp:expected-hour,newestTimestamp:expected,historyBoundaryStatus:"gate-api-empty-multi-window-confirmed",historyBoundaryProof:{version:1,seriesKey:key,timeframe:"1H",oldestTimestamp:expected-hour,method:"gate-api-empty-multi-window-confirmed",verifiedAt:Date.now(),probeWindows:[{from:expected-hour-7200,to:expected-hour-1},{from:expected-hour-14400,to:expected-hour-7201}],emptyWindows:2}});
+ await new Promise((resolve,reject)=>{seedTx.oncomplete=resolve;seedTx.onerror=seedTx.onabort=()=>reject(seedTx.error)});db.close();
+ globalThis.fetch=async()=>response([candle(expected-2*hour),candle(expected-hour),candle(expected)]);
+ const controller=createGateKlineController({instruments:[],isHidden:()=>false,enableHistoryBackfill:false,onState:state=>events.push(state)});
+ try{
+  await wait(controller.select("SIM_CACHE_MISMATCH_READ",contract,"1H"));
+  const event=events.find(state=>state.status==="cache-integrity-mismatch");
+  assert.ok(event,"integrity mismatch must be surfaced to the runtime");
+  assert.ok(event.issues.includes("metadata-count-mismatch"));
+  const meta=await readStore("seriesMeta",key);
+  assert.equal(meta.historyComplete,false);
+  assert.equal(meta.historyBoundaryReached,false);
+  assert.equal(meta.cacheIntegrityStatus,"verified","the final persisted read must re-check structure after the candle writes");
+ }finally{controller.destroy();globalThis.fetch=oldFetch}
+});
+ 
 test("same-timestamp merge uses request-start provenance so a newer REST correction wins without allowing an older in-flight REST response to overwrite WS", () => {
   const oldRest = { ...candle(100, 100), _restRequestedAt: 1000 };
   const websocket = { ...candle(100, 150), _wsReceivedAt: 2000 };
