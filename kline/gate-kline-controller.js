@@ -323,7 +323,9 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    try{
     const db=await getDB();
     if(!db)throw new Error("IndexedDB unavailable; EMA cannot be persisted");
-    const result=full?await ensureEmaSeries(key,rows,db):await updateLatestEma(key,rows,db);
+    const tf=key.slice(key.lastIndexOf(":")+1),snapshot=await read(key),sourceRows=normalize(snapshot.candles||[],tf);
+    if(snapshot.cacheMode!=="indexeddb"||!sourceRows.length)throw new Error("EMA rebuild requires the current persisted IndexedDB K-line series");
+    const result=full?await ensureEmaSeries(key,sourceRows,db):await updateLatestEma(key,sourceRows,db);
     if(result===false)throw new Error("EMA cache update was not persisted");
     return result;
    }catch(error){
@@ -375,12 +377,12 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    const attempt=task.attempt;
    try{
     const snapshot=await read(key),tf=key.slice(key.lastIndexOf(":")+1),rows=normalize(snapshot.candles||[],tf);
-    if(!rows.length)throw new Error("EMA repair has no persisted K-line source rows");
+    if(snapshot.cacheMode!=="indexeddb"||!rows.length)throw new Error("EMA repair has no persisted IndexedDB K-line source rows");
     if(!await updateEmaCache(key,rows,true))throw new Error("EMA full rebuild returned false");
-    const db=await getDB();
-    if(!db||!await readEmaSeries(key,rows,db))throw new Error("EMA full rebuild failed independent verification");
+    const current=await read(key),currentRows=normalize(current.candles||[],tf),db=await getDB();
+    if(!db||!await readEmaSeries(key,currentRows,db))throw new Error("EMA full rebuild failed independent verification");
     await clearEmaRepairTask(key);emaRepairTasks.delete(key);
-    onState({status:"ema-repair-completed",key,candleCount:rows.length,attempt,verified:true});
+    onState({status:"ema-repair-completed",key,candleCount:currentRows.length,attempt,verified:true});
    }catch(error){
     const current=emaRepairTasks.get(key);
     if(current?.attempt===attempt)await queueEmaRepair(key,error);
