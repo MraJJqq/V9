@@ -344,6 +344,15 @@ test("backfill in-memory merges also preserve the freshest Gate/WebSocket source
 });
 
 
+test("cache integrity mismatches request a serialized full-history patrol", async () => {
+  const runtime = await source("modules/v9-runtime.js");
+  const backfill = await source("kline/backfill/v9-backfill-system.js");
+  assert.match(runtime, /status==="cache-integrity-mismatch"&&backfill&&!destroyed&&!isRuntimeHidden\(\)\)void backfill\.requestFullScan\(\)/);
+  assert.match(runtime, /controller\.refreshAll\(\)\)\.finally\(\(\)=>\{if\(!destroyed&&!isRuntimeHidden\(\)\)void backfill\.requestFullScan\(\)\}/);
+  assert.match(backfill, /function requestFullScan\(\).*if\(running\)\{rerunRequested=true;return runPromise\}/);
+  assert.match(backfill, /if\(rerunRequested&&canSchedule\(\)\)\{rerunRequested=false;queueMicrotask/);
+});
+ 
 test("each foreground K-line refresh triggers a full-history cache audit without overlapping the update", async () => {
   const runtime = await source("modules/v9-runtime.js");
   const backfill = await source("kline/backfill/v9-backfill-system.js");
