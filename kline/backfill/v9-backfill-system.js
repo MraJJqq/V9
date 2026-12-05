@@ -384,7 +384,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
  }
  async function reconcileLatest(){
   if(!canSchedule())return false;
-  if(latestSweepPromise){if(!latestSweepAbort?.signal.aborted)return latestSweepPromise;return latestSweepPromise.finally(()=>canSchedule()?reconcileLatest():false)}
+  if(latestSweepPromise){if(!latestSweepAbort?.signal.signal.aborted)return latestSweepPromise;return latestSweepPromise.finally(()=>canSchedule()?reconcileLatest():false)}
   const signal=new AbortController();latestSweepAbort=signal;
   latestSweepPromise=(async()=>{
    let backDB=null,marketDB=null,globalLease=false,leaseTimer=0;
@@ -398,7 +398,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
     let cursor=0,verified=0,updated=0;const failed=[];
     emit({status:"latest-open-sweep-started",total:plan.length,concurrency:CONCURRENCY});
     async function worker(){
-     while(canSchedule()&&!signal.aborted){
+     while(canSchedule()&&!signal.signal.aborted){
       const task=plan[cursor++];if(!task)return;
       try{
        const result=await reconcileLatestSeries(task,backDB,marketDB,signal);
@@ -411,7 +411,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
      }
     }
     await Promise.all(Array.from({length:CONCURRENCY},worker));
-    const interrupted=!canSchedule()||signal.aborted;
+    const interrupted=!canSchedule()||signal.signal.aborted;
     emit({status:"latest-open-sweep-finished",total:plan.length,verified,updated,failed:failed.length,failedSeries:failed,interrupted});
     if(failed.length&&!interrupted&&canSchedule()){
      if(latestRetryTimer)clearTimeout(latestRetryTimer);
@@ -420,7 +420,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
     return {total:plan.length,verified,updated,failed:failed.length,interrupted};
    }catch(error){
     emit({status:"latest-open-sweep-failed",error:String(error?.stack||error?.message||error)});
-    if(canSchedule()&&!signal.aborted){
+    if(canSchedule()&&!signal.signal.aborted){
      if(latestRetryTimer)clearTimeout(latestRetryTimer);
      const delay=retryDelay(latestRetryAttempt++);latestRetryTimer=setTimeout(()=>{latestRetryTimer=0;void reconcileLatest()},delay);
     }
