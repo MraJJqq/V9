@@ -350,7 +350,7 @@ test("each foreground K-line refresh triggers a full-history cache audit without
   const html = await source("index.html");
   assert.match(html, /modules\/v9-runtime\.js\?v=v9-20261205-12/);
   const timer = runtime.slice(runtime.indexOf("function startForegroundTimers()"), runtime.indexOf("function stopForegroundTimers()"));
-  assert.match(timer, /Promise\.resolve\(controller\.refresh\(\)\)\.finally\(\(\)=>\{if\(!destroyed&&!isRuntimeHidden\(\)\)void backfill\.start\(\)\}\)/);
+  assert.match(timer, /Promise\.resolve\(controller\.refreshAll\(\)\.finally\(\(\)=>\{if\(!destroyed&&!isRuntimeHidden\(\)\)void backfill\.start\(\)\}\)/);
   const completeCheck = backfill.slice(backfill.indexOf("async function isSeriesComplete"), backfill.indexOf("async function runTask"));
   assert.match(completeCheck, /readAll\(marketDB,ROWS,"series",task\.key\)/);
   assert.match(completeCheck, /findCandleGaps\(rows,task\.timeframe\)/);
@@ -366,7 +366,8 @@ test("five-minute Gate latest patrol checks all 22 instruments across all five p
   assert.match(controller, /updateLatest\(task\.contract,task\.timeframe,null,true\)/);
   assert.match(controller, /Math\.min\(2,plan\.length\)/);
   assert.match(controller, /latest-patrol-finished/);
-  assert.match(runtime, /controller\.refreshAll\(\)/);\n  assert.match(runtime, /selectSymbol\(sessionQueue\[logoIndex\]\.symbol,true\)\)\.finally\(\(\)=>controller\.refreshAll\(\)\)/);
+  assert.match(runtime, /controller\.refreshAll\(\)/);
+  assert.match(runtime, /selectSymbol\(sessionQueue\[logoIndex\]\.symbol,true\)\)\.finally\(\(\)=>controller\.refreshAll\(\)\)/);
   assert.match(controller, /const TIMEFRAMES=Object\.freeze\(\["1H","2H","4H","8H","D"\]\)/);
   assert.match(runtime, /if\(INSTRUMENTS\.length!==22/);
 });
