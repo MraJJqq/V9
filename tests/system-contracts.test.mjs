@@ -303,3 +303,40 @@ test("V9 startup checks the local cache once and symbol rotation never owns the 
   assert.doesNotMatch(backfill, /latestSweepAbort\?\.signal\.signal/);
   assert.match(backfill, /fetchRows\(contract,tf,signal\.signal,undefined,undefined,3\)/);
 });
+
+test("K-line realtime writes and historical backfill share one per-series coordinator", async () => {
+  const controller = await source("kline/gate-kline-controller.js");
+  const backfill = await source("kline/backfill/v9-backfill-system.js");
+  const coordinator = await source("kline/series-coordinator.js");
+  assert.match(controller, /withKlineSeriesLock\(key,\(\)=>writeUnlocked/);
+  assert.match(controller, /withKlineSeriesLock\(key,async\(\)=>/);
+  assert.match(backfill, /withKlineSeriesLock\(key,\(\)=>stageAndMergeUnlocked/);
+  assert.match(backfill, /candleSourceWins\(row,req\.result\)/);
+  assert.match(backfill, /invalidateEmaCache\(marketDB,key/);
+  assert.match(coordinator, /navigator\?\.locks/);
+  assert.match(coordinator, /localQueues/);
+});
+
+test("historical candle mutations invalidate EMA metadata until a verified rebuild", async () => {
+  const controller = await source("kline/gate-kline-controller.js");
+  const backfill = await source("kline/backfill/v9-backfill-system.js");
+  assert.match(controller, /EMA_VERSION=2/);
+  assert.match(controller, /meta\.valid!==true/);
+  assert.match(controller, /valid:true,candleCount:rows\.length/);
+  assert.match(backfill, /valid:false,invalidatedAt:Date\.now\(\)/);
+  assert.match(backfill, /reason:"history-backfill"/);
+});
+
+test("backfill no longer starts a competing periodic latest-candle patrol", async () => {
+  const backfill = await source("kline/backfill/v9-backfill-system.js");
+  const start = backfill.slice(backfill.indexOf("async function start()"), backfill.indexOf("async function exportDiagnostics()"));
+  assert.doesNotMatch(start, /startPostClosePatrol\(\)/);
+  assert.match(start, /runTaskWithSeriesLease/);
+});
+
+test("backfill in-memory merges also preserve the freshest Gate/WebSocket source", async () => {
+  const backfill = await source("kline/backfill/v9-backfill-system.js");
+  assert.match(backfill, /const merge=\(\.\.\.groups\)=>\{const m=new Map\(\);for\(const rows of groups\)for\(const r of rows\|\|\[\]\)\{const old=m\.get\(r\.t\);if\(!old\|\|candleSourceWins\(r,old\)\)m\.set\(r\.t,r\)\}/);
+  assert.match(backfill, /const mergePreserve=.*candleSourceWins\(row,old\)/);
+  assert.match(backfill, /withKlineSeriesLock\(key,\(\)=>stageAndMergeUnlocked/);
+});
