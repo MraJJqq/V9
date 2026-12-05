@@ -180,10 +180,10 @@ async function refreshCardQuotes(){
  }catch(error){if(error.name!=="AbortError"&&!isRuntimeHidden()&&!destroyed)console.warn("[VEGAS V9 Gate card quotes]",error);}
  finally{if(quoteAbort===abort)quoteAbort=null;quoteBusy=false;}
 }
-function startForegroundTimers(){if(destroyed||isRuntimeHidden())return;if(!foregroundInterval)foregroundInterval=lifecycle.interval(()=>{refreshCardQuotes();void Promise.resolve(controller.refresh()).finally(()=>{if(!destroyed&&!isRuntimeHidden())void backfill.start()});},300000);}
+function startForegroundTimers(){if(destroyed||isRuntimeHidden())return;if(!foregroundInterval)foregroundInterval=lifecycle.interval(()=>{refreshCardQuotes();void Promise.resolve(controller.refreshAll()).finally(()=>{if(!destroyed&&!isRuntimeHidden())void backfill.start()});},300000);}
 function stopForegroundTimers(){foregroundInterval?.();foregroundInterval=null;quoteAbort?.abort();quoteAbort=null;}
 function suspendRuntime(){if(destroyed)return;interactionLocks.clear();if(interactionResumeTimer!==null){clearTimeout(interactionResumeTimer);interactionResumeTimer=null;}document.documentElement.classList.add("vegas-page-hidden");stopForegroundTimers();stopSymbolRotation();controller.suspend();backfill.suspend();}
-function resumeRuntime(){if(destroyed||isRuntimeHidden())return;document.documentElement.classList.remove("vegas-page-hidden");void Promise.resolve(controller.resume()).finally(()=>backfill.resume());refreshDrawingLayout();startForegroundTimers();startSymbolRotation();refreshCardQuotes();}
+function resumeRuntime(){if(destroyed||isRuntimeHidden())return;document.documentElement.classList.remove("vegas-page-hidden");void Promise.resolve(controller.resume()).finally(()=>controller.refreshAll()).finally(()=>backfill.resume());refreshDrawingLayout();startForegroundTimers();startSymbolRotation();refreshCardQuotes();}
 function teardown(){if(destroyed)return;destroyed=true;diagnosticsButton?.remove();drawingTools.destroy();if(interactionResumeTimer!==null)clearTimeout(interactionResumeTimer);interactionLocks.clear();pageLifecycle?.destroy();stopForegroundTimers();stopSymbolRotation();controller.destroy();backfill.destroy();rotationPause.destroy();view.destroy();lifecycle.destroy();}
 pageLifecycle=createPageLifecycle({documentRef:document,windowRef:window,onSuspend:suspendRuntime,onResume:resumeRuntime,onPageHideFinal:teardown});
 document.documentElement.classList.toggle("vegas-page-hidden",isRuntimeHidden());
@@ -208,7 +208,7 @@ function initializeCards(){
  return ready;
 }
 if(!initializeCards()&&document.readyState!=="complete")lifecycle.listen(window,"load",initializeCards,{once:true});
-void Promise.resolve(selectSymbol(sessionQueue[logoIndex].symbol,true)).finally(()=>backfill.start());sendTimeframeState();startSymbolRotation();refreshCardQuotes();startForegroundTimers();
+void Promise.resolve(selectSymbol(sessionQueue[logoIndex].symbol,true)).finally(()=>controller.refreshAll()).finally(()=>backfill.start());sendTimeframeState();startSymbolRotation();refreshCardQuotes();startForegroundTimers();
 window.V9Kline=Object.freeze({select:selectSymbol,setTimeframe:switchTimeframe,refresh:()=>controller.refresh(),exportDiagnostics:async()=>({market:await controller.exportDiagnostics(),backfill:await backfill.exportDiagnostics()}),get state(){return controller.state;}});
 let diagnosticsButton=null;
 if(new URLSearchParams(location.search).get("v9diagnostics")==="1"){

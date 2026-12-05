@@ -170,7 +170,7 @@ if "updateEmaCache" in backfill_source or "emaRows" in backfill_source[backfill_
     fail("independent backfill must not update EMA rows or EMA metadata")
 if "createV9BackfillSystem" not in runtime or "enableHistoryBackfill:false" not in runtime or ".finally(()=>backfill.start())" not in runtime:
     fail("runtime must start the independent full-history local-cache patrol after the foreground refresh")
-if "Promise.resolve(controller.resume()).finally(()=>backfill.resume())" not in runtime:
+if "Promise.resolve(controller.resume()).finally(()=>controller.refreshAll()).finally(()=>backfill.resume())" not in runtime:
     fail("page resume must finish the foreground refresh before resuming the independent full-history backfill")
 if "newestTimestamp:candles.at(-1)?.t" not in controller:
     fail("controller must expose the actual newest cached candle timestamp")
@@ -206,7 +206,7 @@ if "discardedLegacyArray" not in controller:
 STATIC_ASSET_VERSION = "v9-static-20261203-20"
 KLINE_SYNC_VERSION = "v9-local-kline-20261205-2"
 CONTROLLER_SYNC_VERSION = "v9-local-kline-20261205-3"
-APP_UPDATE_VERSION = "v9-20261205-11"
+APP_UPDATE_VERSION = "v9-20261205-12"
 static_versions = set()
 static_version_sources = {}
 for page in html_files:
