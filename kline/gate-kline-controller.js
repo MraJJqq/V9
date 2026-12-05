@@ -126,7 +126,7 @@ export function inspectCandleCacheIntegrity(rawRows=[],legacyRows=[],meta=null,t
  const countMismatch=has("candleCount")&&meta.candleCount!==rows.length;
  const oldest=rows[0]?.t??null,newest=rows.at(-1)?.t??null;
  const boundsMismatch=(has("oldestTimestamp")&&meta.oldestTimestamp!==oldest)||(has("newestTimestamp")&&meta.newestTimestamp!==newest);
- const missingMetadata=!meta&&rows.length>0;
+ const missingMetadata=(!meta||Object.keys(meta).length===0)&&rows.length>0;
  const boundaryMismatch=meta?.historyBoundaryReached===true&&!isHistoryCacheConsistent(meta,rows,tf);
  if(countMismatch)issues.push("metadata-count-mismatch");
  if(boundsMismatch)issues.push("metadata-bounds-mismatch");
