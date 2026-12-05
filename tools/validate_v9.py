@@ -157,7 +157,7 @@ latest_ema = controller.find("await updateEmaCache(key,repaired)")
 if min(latest_write, latest_ema, gap_repair) < 0 or not (latest_write < gap_repair < latest_ema):
     fail("legacy foreground EMA updates must remain after latest gap repair and coverage verification")
 delegated_start = controller.find("if(!enableHistoryBackfill){")
-delegated_end = controller.find("\n    }\n    try{\n     const repaired=await repairGaps(c,tf,merged);", delegated_start)
+delegated_end = controller.find("\n   }\n   try{\n    const repaired=await repairGaps(c,tf,merged);", delegated_start)
 delegated_block = controller[delegated_start:delegated_end] if delegated_start >= 0 and delegated_end >= 0 else ""
 if ("const repaired=await repairGaps(c,tf,merged);" not in delegated_block or
         "const persisted=await read(key),persistedRows=normalize(persisted.candles,tf);" not in delegated_block or
