@@ -5,11 +5,6 @@ const MARKET_DB="vegas-v9-market-cache", MARKET_VERSION=3, BACKFILL_DB="vegas-v9
 const ROWS="candleRows", META="seriesMeta", TASKS="tasks", STAGING="staging", LOCKS="locks";
 const API="https://api.gateio.ws/api/v4/futures/usdt", PAGE=2000, CONCURRENCY=2;
 const TF=Object.freeze(["1H","2H","4H","8H","D"]);
-export const POST_CLOSE_RECHECK_MS=15*60*1000;
-export function shouldRecheckClosedCandle(previous,target,now=Date.now(),interval=POST_CLOSE_RECHECK_MS){return !previous||previous.target!==target||now-(Number(previous.checkedAt)||0)>=interval;}
-export const POST_CLOSE_PATROL_WINDOW_MS=60*1000;
-export function postClosePatrolSlotMs(seriesCount,interval=POST_CLOSE_RECHECK_MS){return Math.min(interval,POST_CLOSE_PATROL_WINDOW_MS)/Math.max(1,Number(seriesCount)||1)}
-function waitForPatrolSlot(signal,dueAt){const delay=Math.max(0,dueAt-Date.now());if(!delay)return Promise.resolve();return new Promise(resolve=>{let timer;const done=()=>{clearTimeout(timer);signal.removeEventListener("abort",done);resolve()};timer=setTimeout(done,delay);signal.addEventListener("abort",done,{once:true})})}
 const STEP=Object.freeze({"1H":3600,"2H":7200,"4H":14400,"8H":28800,"D":86400});
 const INTERVAL=Object.freeze({"1H":"1h","2H":"1h","4H":"4h","8H":"8h","D":"1d"});
 const offset=tf=>tf==="D"?57600:0;
@@ -191,62 +186,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
  const owner=globalThis.crypto?.randomUUID?.()||("v9-backfill-"+Date.now()+"-"+Math.random().toString(36).slice(2));
  const emit=s=>{try{onState(s)}catch(_){}};
  const canWork=()=>canSchedule()&&!leaseLost;
- let patrolTimer=0,patrolBusy=false,patrolAbort=null,patrolLeaseTimer=0,latestSweepPromise=null,latestSweepAbort=null,latestRetryTimer=0,latestRetryAttempt=0;
- const checkedClosed=new Map();
- async function runPostClosePatrol(){
-  if(!canSchedule()||patrolBusy)return;
-  patrolBusy=true;
-  const patrolOwner=owner+"-closed-candle-patrol";
-  let backDB=null,marketDB=null;
-  const signal=new AbortController();patrolAbort=signal;
-  try{
-   backDB=await openBackfillDB();marketDB=await openMarketDB();
-   const plan=buildPatrolPlan(instruments,"","4H"),patrolStartedAt=Date.now(),slotMs=postClosePatrolSlotMs(plan.length);let patrolSlotIndex=0;
-   for(const task of plan){
-    if(!canSchedule()||signal.signal.aborted)break;
-    const {contract,timeframe:tf,key}=task,target=expectedLatestCandleTimestamp(tf);
-    const priorCheck=checkedClosed.get(key);if(!shouldRecheckClosedCandle(priorCheck,target))continue;
-    const seriesOwner=patrolOwner+"|"+key;
-    let lease=false;
-    try{lease=await acquireLease(backDB,seriesOwner,key)}catch(error){emit({status:"post-close-series-lock-failed",key,error:String(error?.message||error)});continue}
-    if(!lease)continue;
-    try{await releaseLease(backDB,seriesOwner,key)}catch(error){emit({status:"post-close-series-unlock-failed",key,error:String(error?.message||error)});continue}
-    const slotAt=patrolStartedAt+patrolSlotIndex++*slotMs;await waitForPatrolSlot(signal.signal,slotAt);if(!canSchedule()||signal.signal.aborted)break;
-    try{lease=await acquireLease(backDB,seriesOwner,key)}catch(error){emit({status:"post-close-series-lock-failed",key,error:String(error?.message||error)});continue}
-    if(!lease)continue;
-    patrolLeaseTimer=setInterval(()=>{void renewLease(backDB,seriesOwner,key).then(ok=>{if(!ok){signal.abort("patrol-series-lease-lost");emit({status:"post-close-patrol-lease-lost",key})}}).catch(error=>{signal.abort("patrol-lease-error");emit({status:"post-close-patrol-lease-error",key,error:String(error?.message||error)})})},20000);
-    try{
-     const local=normalize((await readAll(marketDB,ROWS,"series",key)).map(({id,series,...row})=>row),tf);
-     const cached=local.find(row=>row.t===target);
-     const gateRows=await fetchRange(contract,tf,target,target,signal.signal);
-     if(gateRows.length!==1||gateRows[0].t!==target)throw new Error("Gate latest closed candle response mismatch");
-     const changed=!sameOHLCV(cached,gateRows[0]);
-     if(changed)await stageAndMerge(backDB,marketDB,key,tf,gateRows,{},true);
-     const persisted=normalize((await readAll(marketDB,ROWS,"series",key)).map(({id,series,...row})=>row),tf);
-     const actual=persisted.find(row=>row.t===target);
-     if(!sameOHLCV(actual,gateRows[0])){if(actual&&candleSourceWins(actual,gateRows[0])){emit({status:"post-close-reconciliation-superseded",symbol:task.symbol,contract,timeframe:tf,target,source:"newer-local-candle"});continue}throw new Error("Latest closed K-line persistence verification failed")}
-     if(changed)await onSeriesUpdated({contract,timeframe:tf,key,reason:"post-close-correction"});
-     checkedClosed.set(key,{target,checkedAt:Date.now()});
-     emit({status:"post-close-reconciliation",symbol:task.symbol,contract,timeframe:tf,target,corrected:changed?1:0,verified:true});
-    }catch(error){
-     emit({status:"post-close-reconciliation-failed",symbol:task.symbol,contract,timeframe:tf,target,error:String(error?.message||error)});
-    }finally{
-     if(patrolLeaseTimer){clearInterval(patrolLeaseTimer);patrolLeaseTimer=0}
-     try{await releaseLease(backDB,seriesOwner,key)}catch(_){}
-    }
-   }
-  }catch(error){emit({status:"post-close-patrol-failed",error:String(error?.message||error)})}
-  finally{
-   if(patrolLeaseTimer){clearInterval(patrolLeaseTimer);patrolLeaseTimer=0}
-   backDB?.close();marketDB?.close();patrolBusy=false;if(patrolAbort===signal)patrolAbort=null;
-  }
- }
- function startPostClosePatrol(){
-  if(stopped||paused||isHidden()||patrolTimer)return;
-  patrolTimer=setInterval(()=>{void runPostClosePatrol()},5000);
- }
- function stopPostClosePatrol(){if(patrolTimer){clearInterval(patrolTimer);patrolTimer=0}}
- async function isSeriesComplete(task,marketDB,prior){
+  async function isSeriesComplete(task,marketDB,prior){
   if(prior?.status!=="completed"&&prior?.status!=="failed")return false;
   const raw=await readAll(marketDB,ROWS,"series",task.key),rows=normalize(raw.map(({id,series,...row})=>row),task.timeframe),meta=await readOne(marketDB,META,task.key);
   const metadataMismatch=!meta||meta.candleCount!==rows.length||meta.oldestTimestamp!==(rows[0]?.t??null)||meta.newestTimestamp!==(rows.at(-1)?.t??null);
@@ -343,114 +283,6 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
   return {interrupted:true};
  }
 
- async function reconcileLatestSeries(task,backDB,marketDB,signal){
-  const {symbol,contract,timeframe:tf,key}=task,seriesOwner=owner+"-latest-open|"+key,seriesLeaseKey=key+"|latest-open";
-  let lease=false,renewTimer=0;
-  while(canSchedule()&&!signal.signal.aborted&&!lease){
-   lease=await acquireLease(backDB,seriesOwner,seriesLeaseKey);
-   if(!lease)await new Promise(resolve=>setTimeout(resolve,100));
-  }
-  if(!lease){emit({status:"latest-open-series-interrupted",symbol,contract,timeframe:tf,key,reason:signal.signal.aborted?"aborted":!canSchedule()?"paused-or-hidden":"lease-not-acquired"});return {interrupted:true}}
-  renewTimer=setInterval(()=>{void renewLease(backDB,seriesOwner,seriesLeaseKey).then(ok=>{if(!ok){signal.abort("latest-series-lease-lost");emit({status:"latest-series-lease-lost",key})}}).catch(error=>{signal.abort("latest-series-lease-error");emit({status:"latest-series-lease-error",key,error:String(error?.message||error)})})},20000);
-  try{
-   const local=normalize((await readAll(marketDB,ROWS,"series",key)).map(({id,series,...row})=>row),tf);
-   if(!canSchedule()||signal.signal.aborted){emit({status:"latest-open-series-interrupted",symbol,contract,timeframe:tf,key,reason:signal.signal.aborted?"aborted":"paused-or-hidden"});return {interrupted:true}}
-   const expected=expectedLatestCandleTimestamp(tf),step=STEP[tf];
-   let incoming=await fetchRows(contract,tf,signal.signal,undefined,undefined,3);
-   if(!incoming.length||incoming.at(-1).t<expected)throw new Error("Gate latest response is stale or empty");
-   if(local.length&&local.at(-1).t+step<incoming.at(-1).t){
-    const tail=await fetchRange(contract,tf,local.at(-1).t+step,incoming.at(-1).t,signal.signal);
-    incoming=merge(incoming,tail);
-   }
-   let combined=merge(local,incoming);
-   const recentFloor=local.length?Math.max(incoming[0].t,local.at(-1).t-2*step):incoming[0].t;
-   for(const gap of findCandleGaps(combined,tf).filter(item=>item.to>=recentFloor-step)){
-    if(gap.misaligned||gap.missingCount<1)throw new Error("Latest K-line tail timestamps are misaligned");
-    const patch=await fetchRange(contract,tf,gap.from,gap.to,signal.signal);
-    if(!patch.length)throw new Error("Gate returned an empty latest-tail repair range");
-    incoming=merge(incoming,patch);
-    combined=merge(local,incoming);
-   }
-   const before=new Map(local.map(row=>[row.t,row]));
-   const changed=incoming.some(row=>{const old=before.get(row.t);return !old||(candleSourceWins(row,old)&&!sameOHLCV(row,old))});
-   await stageAndMerge(backDB,marketDB,key,tf,incoming,{
-    latestReconciledAt:Date.now(),latestReconcileStatus:"verified",latestGapStatus:"clear",
-    requestStatus:"latest-data-updated-independent",lastError:null
-   },false);
-   const persisted=normalize((await readAll(marketDB,ROWS,"series",key)).map(({id,series,...row})=>row),tf);
-   const byTime=new Map(persisted.map(row=>[row.t,row]));
-   if(!persisted.length||persisted.at(-1).t<expected||!byTime.has(expected))throw new Error("Latest K-line persistence verification failed");
-   for(const row of incoming){
-    const actual=byTime.get(row.t);
-    if(!sameOHLCV(actual,row)&&!candleSourceWins(actual,row))throw new Error("Latest K-line source comparison failed at "+row.t);
-   }
-   const tailRows=persisted.filter(row=>row.t>=incoming[0].t);
-   if(findCandleGaps(tailRows,tf).length)throw new Error("Latest K-line tail still contains a gap");
-   if(changed){
-    const handoff=await onSeriesUpdated({contract,timeframe:tf,key,reason:"latest-open-reconciliation"});
-    if(handoff?.emaUpdated===false)throw new Error("EMA cache handoff failed after latest K-line reconciliation");
-   }
-   emit({status:"latest-open-series-verified",symbol,contract,timeframe:tf,latestTimestamp:persisted.at(-1).t,updated:changed});
-   return {verified:true,updated:changed};
-  }finally{
-   if(renewTimer)clearInterval(renewTimer);
-   try{await releaseLease(backDB,seriesOwner,seriesLeaseKey)}catch(_){}
-  }
- }
- async function reconcileLatest(){
-  if(!canSchedule())return false;
-  if(latestSweepPromise){if(!latestSweepAbort?.signal.aborted)return latestSweepPromise;return latestSweepPromise.finally(()=>canSchedule()?reconcileLatest():false)}
-  const signal=new AbortController();latestSweepAbort=signal;
-  latestSweepPromise=(async()=>{
-   let backDB=null,marketDB=null,globalLease=false,leaseTimer=0;
-   try{
-    backDB=await openBackfillDB();marketDB=await openMarketDB();
-    globalLease=await acquireLease(backDB,owner+"-latest-open-sweep","latest-open-sweep");
-    if(!globalLease){emit({status:"latest-open-sweep-already-running"});return false}
-    leaseTimer=setInterval(()=>{void renewLease(backDB,owner+"-latest-open-sweep","latest-open-sweep").then(ok=>{if(!ok){signal.abort("latest-open-lease-lost");emit({status:"latest-open-lease-lost"})}}).catch(error=>{signal.abort("latest-open-lease-error");emit({status:"latest-open-lease-error",error:String(error?.message||error)})})},20000);
-    
-    const plan=buildPatrolPlan(instruments,"","4H");
-    let cursor=0,verified=0,updated=0;const failed=[];
-    emit({status:"latest-open-sweep-started",total:plan.length,concurrency:CONCURRENCY});
-    async function worker(){
-     while(canSchedule()&&!signal.signal.aborted){
-      const task=plan[cursor++];if(!task)return;
-      try{
-       const result=await reconcileLatestSeries(task,backDB,marketDB,signal);
-       if(result?.interrupted)return;
-       verified++;if(result.updated)updated++;
-      }catch(error){
-       const message=String(error?.message||error);failed.push({key:task.key,symbol:task.symbol,timeframe:task.timeframe,error:message});
-       emit({status:"latest-open-series-failed",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,error:message});
-      }
-     }
-    }
-    await Promise.all(Array.from({length:CONCURRENCY},worker));
-    const interrupted=!canSchedule()||signal.signal.aborted;
-    emit({status:"latest-open-sweep-finished",total:plan.length,verified,updated,failed:failed.length,failedSeries:failed,interrupted});
-    if(failed.length&&!interrupted&&canSchedule()){
-     if(latestRetryTimer)clearTimeout(latestRetryTimer);
-     const delay=retryDelay(latestRetryAttempt++);latestRetryTimer=setTimeout(()=>{latestRetryTimer=0;void reconcileLatest()},delay);
-    }else if(!failed.length){latestRetryAttempt=0;if(latestRetryTimer){clearTimeout(latestRetryTimer);latestRetryTimer=0}}
-    return {total:plan.length,verified,updated,failed:failed.length,interrupted};
-   }catch(error){
-    emit({status:"latest-open-sweep-failed",error:String(error?.stack||error?.message||error)});
-    if(canSchedule()&&!signal.signal.aborted){
-     if(latestRetryTimer)clearTimeout(latestRetryTimer);
-     const delay=retryDelay(latestRetryAttempt++);latestRetryTimer=setTimeout(()=>{latestRetryTimer=0;void reconcileLatest()},delay);
-    }
-    return false;
-   }finally{
-    if(leaseTimer)clearInterval(leaseTimer);
-    if(globalLease&&backDB)try{await releaseLease(backDB,owner+"-latest-open-sweep","latest-open-sweep")}catch(_){}
-    backDB?.close();marketDB?.close();
-    if(latestSweepAbort===signal)latestSweepAbort=null;
-    latestSweepPromise=null;
-   }
-  })();
-  return latestSweepPromise;
- }
-
  async function start(){
   if(!canSchedule()||running)return runPromise;
   
@@ -528,8 +360,8 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
    return {generatedAt:new Date().toISOString(),database:BACKFILL_DB,databaseVersion:BACKFILL_VERSION,expectedSeries:instruments.length*TF.length,totalTasks:tasks.length,statusCounts,stagedRows:staged.length,activeLease:!!lease&&lease.expiresAt>Date.now(),leaseExpiresAt:lease?.expiresAt??null,tasks:tasks.map(task=>({symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,status:task.status,historyCursor:task.historyCursor??null,attempt:task.attempt||0,nextRetryAt:task.nextRetryAt||0,lastError:task.lastError||null,result:task.result||null}))};
   }finally{db.close()}
  }
- function suspend(){paused=true;stopPostClosePatrol();patrolAbort?.abort("page-hidden");latestSweepAbort?.abort("page-hidden");if(latestRetryTimer){clearTimeout(latestRetryTimer);latestRetryTimer=0}abort?.abort("page-hidden");clearRetry()}
+ function suspend(){paused=true;abort?.abort("page-hidden");clearRetry()}
  function resume(){if(stopped||isHidden())return;paused=false;if(running){void runPromise?.finally(()=>{if(canSchedule())void start()});return}void start()}
- function destroy(){stopped=true;paused=true;stopPostClosePatrol();patrolAbort?.abort("destroyed");latestSweepAbort?.abort("destroyed");if(latestRetryTimer){clearTimeout(latestRetryTimer);latestRetryTimer=0}abort?.abort("destroyed");clearRetry()}
- return Object.freeze({start,reconcileLatest,suspend,resume,destroy,exportDiagnostics,get state(){return Object.freeze({running,paused,stopped})}});
+ function destroy(){stopped=true;paused=true;abort?.abort("destroyed");clearRetry()}
+ return Object.freeze({start,suspend,resume,destroy,exportDiagnostics,get state(){return Object.freeze({running,paused,stopped})}});
 }
