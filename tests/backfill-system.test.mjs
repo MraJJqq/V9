@@ -337,7 +337,7 @@ test("failed tasks revalidate local cache before honoring retry backoff", async(
  const marketTx=market.transaction(["candleRows","seriesMeta"],"readwrite");
  marketTx.objectStore("candleRows").put({id:completeKey+"|"+t,series:completeKey,t,o:100,h:103,l:99,c:101,v:5});
  marketTx.objectStore("candleRows").put({id:completeKey+"|"+(t+1),series:completeKey,t:t+1,o:100,h:103,l:99,c:101,v:5});
- marketTx.objectStore("seriesMeta").put({id:completeKey,historyComplete:true,historyBoundaryReached:true,candleCount:1,oldestTimestamp:t,newestTimestamp:t,requestStatus:"history-complete-verified"});
+ marketTx.objectStore("seriesMeta").put({id:completeKey,historyComplete:true,historyBoundaryReached:true,historyBoundaryStatus:"epoch-floor-reached",candleCount:1,oldestTimestamp:t,newestTimestamp:t,requestStatus:"history-complete-verified"});
  marketTx.objectStore("seriesMeta").put({id:deferredKey,historyComplete:false,historyBoundaryReached:false,candleCount:0,oldestTimestamp:null,newestTimestamp:null,requestStatus:"history-gap-pending"});
  await new Promise((resolve,reject)=>{marketTx.oncomplete=resolve;marketTx.onerror=marketTx.onabort=()=>reject(marketTx.error)});
  const taskTx=back.transaction(["tasks"],"readwrite");
