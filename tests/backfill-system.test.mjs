@@ -82,7 +82,7 @@ test("backfill exposes only the independent historical lifecycle", () => {
 });
 
 test("independent backfill scans all five periods, preserves valid rows, and never writes EMA", async()=>{
- const seeded=await seed(),oldFetch=globalThis.fetch,events=[],updated=[];
+ const seeded=await seed(),oldFetch=globalThis.fetch,events=[],updated=[];let verifyCalls=0;
  const now=Date.now(),currentHour=Math.floor(now/3600000)*hour;
  let historical4hPageSent=false;
  const hourly=Array.from({length:12},(_,i)=>candle(currentHour-(11-i)*hour));
@@ -101,7 +101,7 @@ test("independent backfill scans all five periods, preserves valid rows, and nev
   const tf=interval==="4h"?"4H":interval==="8h"?"8H":"D",step=tf==="4H"?4*hour:tf==="8H"?8*hour:24*hour,expected=expectedLatestCandleTimestamp(tf,now);
   return response([candle(expected-2*step),candle(expected-step),candle(expected)]);
  };
- const system=createV9BackfillSystem({instruments:[{symbol:"SIM",gateContract:"SIM_USDT"}],isHidden:()=>false,onSeriesUpdated:async detail=>updated.push(detail),onState:s=>events.push(s)});
+ const system=createV9BackfillSystem({instruments:[{symbol:"SIM",gateContract:"SIM_USDT"}],isHidden:()=>false,onSeriesUpdated:async detail=>{updated.push(detail);return {emaUpdated:true,emaVerified:true}},verifySeries:async()=>{verifyCalls++;return true},onState:s=>events.push(s)});
  try{
   await system.start();
   const result=events.find(event=>event.status==="backfill-finished");
@@ -119,9 +119,14 @@ test("independent backfill scans all five periods, preserves valid rows, and nev
   assert.ok(updated.length>=5,"completed and paged series must hand off through the controller callback");
   assert.ok(updated.some(item=>item.reason==="two-hour-unpaired-cleanup"),"2H cleanup must refresh the 2H EMA series");
   const callbacksAfterFirstRun=updated.length;
+  const verifyCallsBeforeRestart=verifyCalls;
   await system.start();
   assert.equal(events.filter(x=>x.status==="backfill-series-skipped").length,5,"verified completed series must be skipped on restart");
   assert.equal(updated.length,callbacksAfterFirstRun,"a no-op restart must not trigger EMA refresh callbacks");
+  assert.equal(verifyCalls-verifyCallsBeforeRestart,1,"only the 2H series changed by source cleanup should require EMA re-verification");
+  const verifyCallsAfterRestart=verifyCalls;
+  await system.start();
+  assert.equal(verifyCalls,verifyCallsAfterRestart,"unchanged full-history scans must reuse the saved fingerprint instead of recalculating EMA");
   const sourceCheck=events.find(x=>x.status==="backfill-two-hour-source-check");
   assert.equal(sourceCheck.verified,true,JSON.stringify(sourceCheck));
   assert.equal(sourceCheck.removedUnpairedRows,1,"stale incomplete 2H candle must be removed after complete 1H source verification");
