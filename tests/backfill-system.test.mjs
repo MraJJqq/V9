@@ -79,6 +79,48 @@ async function readOne(store,key){
  const db=await openMarketDB();return new Promise((resolve,reject)=>{const tx=db.transaction([store],"readonly"),req=tx.objectStore(store).get(key);req.onsuccess=()=>{const value=req.result||null;db.close();resolve(value)};req.onerror=()=>{db.close();reject(req.error)}});
 }
 
+
+test("latest-open reconciliation checks every local timeframe without historical pagination", async()=>{
+ const contract="SIM_LATEST_OPEN_USDT",symbol="SIM_LATEST_OPEN",now=Date.now();
+ const expected1H=expectedLatestCandleTimestamp("1H",now),expected2H=expectedLatestCandleTimestamp("2H",now);
+ const start=Math.floor((Math.min(expected1H,expected2H)-4*hour)/(2*hour))*(2*hour);
+ const hourly=Array.from({length:14},(_,index)=>candle(start+index*hour,110+index));
+ const requests=[],events=[],oldFetch=globalThis.fetch;
+ globalThis.fetch=async input=>{
+  const url=new URL(String(input)),interval=url.searchParams.get("interval");
+  requests.push({interval,from:url.searchParams.get("from")});
+  if(url.searchParams.has("from")){
+   const from=Number(url.searchParams.get("from")),to=Number(url.searchParams.get("to"));
+   if(interval==="1h")return response(hourly.filter(row=>row[0]>=from&&row[0]<=to));
+   const tf=interval==="4h"?"4H":interval==="8h"?"8H":"D",step=tf==="4H"?4*hour:tf==="8H"?8*hour:24*hour;
+   const expected=expectedLatestCandleTimestamp(tf,now);
+   return response([candle(expected-2*step),candle(expected-step),candle(expected)].filter(row=>row[0]>=from&&row[0]<=to));
+  }
+  if(interval==="1h")return response(hourly);
+  const tf=interval==="4h"?"4H":interval==="8h"?"8H":"D",step=tf==="4H"?4*hour:tf==="8h"?8*hour:24*hour;
+  const expected=expectedLatestCandleTimestamp(tf,now);
+  return response([candle(expected-2*step),candle(expected-step),candle(expected)]);
+ };
+ const system=createV9BackfillSystem({
+  instruments:[{symbol,gateContract:contract}],isHidden:()=>false,
+  onState:state=>events.push(state)
+ });
+ try{
+  const result=await system.reconcileLatest();
+  assert.equal(result.total,5);
+  assert.equal(result.verified,5,JSON.stringify(events.filter(item=>item.status==="latest-open-series-failed")));
+  assert.equal(result.failed,0);
+  assert.ok(requests.some(item=>item.interval==="1h"));
+  assert.ok(requests.some(item=>item.interval==="4h"));
+  assert.ok(requests.some(item=>item.interval==="8h"));
+  assert.ok(requests.some(item=>item.interval==="1d"));
+  assert.equal(requests.some(item=>item.from!==null),false,"latest-only reconciliation must not paginate historical ranges when local cache is empty");
+  assert.ok(events.some(item=>item.status==="latest-open-sweep-finished"&&item.verified===5));
+ } finally {
+  system.suspend();system.destroy();globalThis.fetch=oldFetch;
+ }
+});
+
 test("independent backfill scans all five periods, preserves valid rows, and never writes EMA", async()=>{
  const seeded=await seed(),oldFetch=globalThis.fetch,events=[],updated=[];
  const now=Date.now(),currentHour=Math.floor(now/3600000)*hour;
