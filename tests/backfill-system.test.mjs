@@ -105,6 +105,7 @@ test("latest-open reconciliation verifies all 110 series, bounds requests, and h
  try{
   const result=await system.reconcileLatest();
   assert.equal(result.total,110);
+  assert.equal(result.failed,0,JSON.stringify(result.failedSeries));
   assert.equal(result.verified,110,JSON.stringify(events.filter(item=>item.status==="latest-open-series-failed")));
   assert.equal(result.failed,0);
   assert.equal(requests.length,110,"every symbol/timeframe must make one latest-only request");
