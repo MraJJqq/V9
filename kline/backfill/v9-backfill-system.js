@@ -21,6 +21,7 @@ const normalize=(rows,tf)=>{
 };
 const merge=(...groups)=>{const m=new Map();for(const rows of groups)for(const r of rows||[]){const old=m.get(r.t);if(!old||candleSourceWins(r,old))m.set(r.t,r)}return [...m.values()].sort((a,b)=>a.t-b.t)};
 const mergePreserve=(existing,incoming,tf)=>{const map=new Map(normalize(existing,tf).map(row=>[row.t,row]));for(const row of normalize(incoming,tf)){const old=map.get(row.t);if(!old||candleSourceWins(row,old))map.set(row.t,row)}return [...map.values()].sort((a,b)=>a.t-b.t)};
+function fingerprintRows(rows){let a=2166136261,b=2246822519;for(const row of rows){for(const value of [row.t,row.o,row.h,row.l,row.c,row.v]){const part=String(value);for(let i=0;i<part.length;i++){const code=part.charCodeAt(i);a=Math.imul(a^code,16777619);b=Math.imul(b^code,2246822519)}a=Math.imul(a^124,16777619);b=Math.imul(b^124,2246822519)}}return rows.length+":"+(a>>>0).toString(36)+":"+(b>>>0).toString(36)}
 const aggregateComplete2H=rows=>aggregate2H(rows);
 
 const openDB=(name,version,upgrade)=>new Promise((resolve,reject)=>{let settled=false;const fail=error=>{if(settled)return;settled=true;reject(error)};const req=indexedDB.open(name,version);req.onupgradeneeded=()=>{try{upgrade(req.result)}catch(error){try{req.transaction?.abort()}catch(_){}fail(error)}};req.onsuccess=()=>{const db=req.result;db.onversionchange=()=>db.close();if(settled){db.close();return}settled=true;resolve(db)};req.onerror=()=>fail(req.error||new Error(name+" open failed"));req.onblocked=()=>fail(new Error(name+" upgrade blocked"))});
@@ -194,8 +195,9 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
   if(raw.length!==rows.length||metadataMismatch){
    await new Promise((resolve,reject)=>{let tx;try{tx=marketDB.transaction([ROWS,META],"readwrite")}catch(error){reject(error);return}const store=tx.objectStore(ROWS);for(const row of raw)if(!isValidCandle(row,task.timeframe))store.delete(row.id);tx.objectStore(META).put({...meta,id:task.key,candleCount:rows.length,oldestTimestamp:rows[0]?.t??null,newestTimestamp:rows.at(-1)?.t??null,updatedAt:Date.now(),metadataReconciledAt:Date.now()});tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error||new Error("K-line metadata reconciliation failed"))});
   }
-  return !!meta&&meta.historyComplete===true&&isVerifiedHistoryBoundary(meta,task.key,rows,task.timeframe)&&rows.length>0&&
+  const complete=!!meta&&meta.historyComplete===true&&isVerifiedHistoryBoundary(meta,task.key,rows,task.timeframe)&&rows.length>0&&
    rows.at(-1).t>=expectedLatestCandleTimestamp(task.timeframe)&&findCandleGaps(rows,task.timeframe).length===0;
+  return complete?{fingerprint:fingerprintRows(rows)}:null;
   });
  }
  async function runTask(task,backDB,marketDB){
@@ -274,7 +276,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
   await stageAndMerge(backDB,marketDB,key,tf,[],patch);
   const handoff=await onSeriesUpdated({contract,timeframe:tf,key,reason:"history-backfill"});
   if(handoff?.emaUpdated===false)throw new Error("EMA cache update or independent verification failed after K-line backfill");
-  return {symbol,contract,timeframe:tf,count:rows.length,boundaryReached:true};
+  return {symbol,contract,timeframe:tf,count:rows.length,boundaryReached:true,cacheFingerprint:fingerprintRows(persisted),emaVerified:handoff?.emaVerified===true||handoff?.emaUpdated===true};
  }
  async function runTaskWithSeriesLease(task,backDB,marketDB){
   const seriesOwner=owner+"|"+task.key;
@@ -308,11 +310,13 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
     async function worker(){while(canWork()){
       const task=queue.shift();if(!task)return;
       const prior=old.get(task.key);
-      if(await isSeriesComplete(task,marketDB,prior)){
-       let cacheVerified=false;
-       try{cacheVerified=await verifySeries(task)!==false}catch(error){emit({status:"backfill-series-cache-verification-failed",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,error:String(error?.message||error)})}
+      const cacheCheck=await isSeriesComplete(task,marketDB,prior);
+      if(cacheCheck){
+       const previousResult=prior?.result||{};
+       let cacheVerified=previousResult.emaVerified===true&&previousResult.cacheFingerprint===cacheCheck.fingerprint;
+       if(!cacheVerified)try{cacheVerified=await verifySeries(task)!==false}catch(error){emit({status:"backfill-series-cache-verification-failed",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,error:String(error?.message||error)})}
        if(cacheVerified){
-        await writeTask(backDB,{id:task.key,...task,...prior,status:"completed",nextRetryAt:0,updatedAt:Date.now()});
+        await writeTask(backDB,{id:task.key,...task,...prior,status:"completed",result:{...previousResult,cacheFingerprint:cacheCheck.fingerprint,emaVerified:true},nextRetryAt:0,updatedAt:Date.now()});
         emit({status:"backfill-series-skipped",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,reason:"verified-complete-cache-and-ema"});
         continue;
        }
