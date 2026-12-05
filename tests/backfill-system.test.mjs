@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import "fake-indexeddb/auto";
-import { createV9BackfillSystem, isVerifiedHistoryBoundary, POST_CLOSE_RECHECK_MS, shouldRecheckClosedCandle } from "../kline/backfill/v9-backfill-system.js";
+import { createV9BackfillSystem, isVerifiedHistoryBoundary } from "../kline/backfill/v9-backfill-system.js";
 import { expectedLatestCandleTimestamp } from "../kline/gate-kline-controller.js";
 
 const hour = 3600;
@@ -15,14 +15,6 @@ test("historical completion requires a series-bound proof anchored to the actual
  assert.equal(isVerifiedHistoryBoundary({...meta,historyBoundaryProof:{...proof,emptyWindows:1}},key,[candle(oldest)],tf),false);
  assert.equal(isVerifiedHistoryBoundary({...meta,historyBoundaryProof:{...proof,timeframe:"1H"}},key,[candle(oldest)],tf),false);
  assert.equal(isVerifiedHistoryBoundary({historyBoundaryReached:true,historyBoundaryStatus:proof.method},key,[candle(oldest)],tf),false);
-});
-test("post-close patrol rechecks the same closed candle periodically and immediately on a new close", () => {
- const first={target:100,checkedAt:1000};
- assert.equal(POST_CLOSE_RECHECK_MS,15*60*1000);
- assert.equal(shouldRecheckClosedCandle(null,100,1000),true);
- assert.equal(shouldRecheckClosedCandle(first,100,1000+POST_CLOSE_RECHECK_MS-1),false);
- assert.equal(shouldRecheckClosedCandle(first,100,1000+POST_CLOSE_RECHECK_MS),true);
- assert.equal(shouldRecheckClosedCandle(first,200,1001),true);
 });
 const candle = (t, close=101) => [t, 5, close, close+2, close-2, close-1];
 const response = rows => ({ok:true,status:200,headers:{get:()=>null},json:async()=>rows});
@@ -80,85 +72,13 @@ async function readOne(store,key){
 }
 
 
-test("latest-open reconciliation verifies all 110 series, bounds requests, and hands off EMA updates", async()=>{
- const now=Date.now(),expected1H=expectedLatestCandleTimestamp("1H",now),expected2H=expectedLatestCandleTimestamp("2H",now);
- const start=expected1H-13*hour;
- const hourly=Array.from({length:14},(_,index)=>candle(start+index*hour,110+index));
- const instruments=Array.from({length:22},(_,index)=>({symbol:"SIM_"+String(index).padStart(2,"0"),gateContract:"SIM_"+String(index).padStart(2,"0")+"_USDT"}));
- const requests=[],events=[],updated=[],oldFetch=globalThis.fetch;
- globalThis.fetch=async input=>{
-  const url=new URL(String(input)),interval=url.searchParams.get("interval"),limit=Number(url.searchParams.get("limit")||0);
-  requests.push({contract:url.searchParams.get("contract"),interval,limit,from:url.searchParams.get("from")});
-  if(url.searchParams.has("from")){
-   const from=Number(url.searchParams.get("from")),to=Number(url.searchParams.get("to"));
-   if(interval==="1h")return response(hourly.filter(row=>row[0]>=from&&row[0]<=to));
-   const tf=interval==="4h"?"4H":interval==="8h"?"8H":"D",step=tf==="4H"?4*hour:tf==="8H"?8*hour:24*hour;
-   const expected=expectedLatestCandleTimestamp(tf,now);
-   return response([candle(expected-2*step),candle(expected-step),candle(expected)].filter(row=>row[0]>=from&&row[0]<=to));
-  }
-  if(interval==="1h"){if(limit>=8){const twoHourStart=expected2H-6*hour;return response(Array.from({length:8},(_,index)=>candle(twoHourStart+index*hour,130+index)))}return response(hourly.slice(-Math.max(1,limit)));}
-  const tf=interval==="4h"?"4H":interval==="8h"?"8H":"D",step=tf==="4H"?4*hour:tf==="8H"?8*hour:24*hour;
-  const expected=expectedLatestCandleTimestamp(tf,now);
-  return response([candle(expected-2*step),candle(expected-step),candle(expected)]);
- };
- const system=createV9BackfillSystem({instruments,isHidden:()=>false,onSeriesUpdated:async detail=>updated.push(detail),onState:state=>events.push(state)});
- try{
-  const result=await system.reconcileLatest();
-  assert.equal(result.total,110);
-  assert.equal(result.failed,0,JSON.stringify(result.failedSeries));
-  if(result.verified!==110)throw new Error(JSON.stringify({interrupted:result.interrupted,failed:result.failedSeries,stopped:events.filter(item=>item.status==="latest-open-series-interrupted"),finished:events.filter(item=>item.status==="latest-open-sweep-finished")}));
-  assert.equal(result.verified,110,JSON.stringify({interrupted:result.interrupted,failed:result.failedSeries,stopped:events.filter(item=>item.status==="latest-open-series-interrupted")}));
-  assert.equal(result.failed,0);
-  assert.equal(requests.length,110,"every symbol/timeframe must make one latest-only request");
-  assert.equal(new Set(requests.map(item=>item.contract+"|"+item.interval+"|"+item.limit)).size,110);
-  assert.ok(requests.every(item=>item.from===null),"latest-only sweep must not request historical ranges for empty caches");
-  assert.ok(requests.every(item=>item.limit>0&&item.limit<=8),"empty-cache requests must be bounded to three candles (eight hourly bars for 2H aggregation)");
-  assert.equal(updated.length,110,"all changed series must hand off to the existing EMA update chain");
-  assert.equal(new Set(updated.map(item=>item.key)).size,110);
-  assert.ok(events.some(item=>item.status==="latest-open-sweep-finished"&&item.verified===110&&item.failed===0));
- } finally {
-  system.suspend();system.destroy();globalThis.fetch=oldFetch;
- }
-});
-
-test("latest-open reconciliation automatically retries a transient series failure", async()=>{
- const now=Date.now(),contract="SIM_RETRY_USDT",symbol="SIM_RETRY";
- const requests=new Map(),events=[],oldFetch=globalThis.fetch,oldSetTimeout=globalThis.setTimeout;
- let retry=null;
- globalThis.setTimeout=(fn,delay,...args)=>{
-  if(delay>=30000){retry={fn,delay,args};return 887766}
-  return oldSetTimeout(fn,delay,...args);
- };
- globalThis.fetch=async input=>{
-  const url=new URL(String(input)),interval=url.searchParams.get("interval");
-  const count=(requests.get(interval)||0)+1;requests.set(interval,count);
-  if(interval==="4h"&&count===1)return response([]);
-  if(interval==="1h"){
-   const limit=Number(url.searchParams.get("limit")||0);
-   if(limit>=8){const start=expectedLatestCandleTimestamp("2H",now)-6*hour;return response(Array.from({length:8},(_,i)=>candle(start+i*hour)))}
-   const end=expectedLatestCandleTimestamp("1H",now);
-   return response(Array.from({length:3},(_,i)=>candle(end-2*hour+i*hour)));
-  }
-  const tf=interval==="4h"?"4H":interval==="8h"?"8H":"D",duration=tf==="4H"?4*hour:tf==="8H"?8*hour:24*hour;
-  const latest=expectedLatestCandleTimestamp(tf,now);
-  return response([candle(latest-2*duration),candle(latest-duration),candle(latest)]);
- };
- const system=createV9BackfillSystem({instruments:[{symbol,gateContract:contract}],isHidden:()=>false,onState:state=>events.push(state)});
- try{
-  const first=await system.reconcileLatest();
-  assert.equal(first.failed,1);
-  assert.ok(events.some(item=>item.status==="latest-open-series-failed"&&item.timeframe==="4H"));
-  assert.ok(retry&&retry.delay===30000,"a failed latest sweep must schedule automatic retry with the first backoff interval");
-  globalThis.setTimeout=oldSetTimeout;
-  retry.fn(...retry.args);
-  for(let i=0;i<200&&!events.some(item=>item.status==="latest-open-sweep-finished"&&item.failed===0);i++)await new Promise(resolve=>oldSetTimeout(resolve,5));
-  const second=events.filter(item=>item.status==="latest-open-sweep-finished").at(-1);
-  assert.ok(second&&second.verified===5&&second.failed===0,"scheduled retry must verify every timeframe");
-  assert.ok(requests.get("4h")>=2,"failed series must be fetched again by the scheduled retry");
- } finally {
-  globalThis.fetch=oldFetch;globalThis.setTimeout=oldSetTimeout;
-  system.suspend();system.destroy();
- }
+test("backfill exposes only the independent historical lifecycle", () => {
+ const system=createV9BackfillSystem({instruments:[],isHidden:()=>false});
+ assert.equal(typeof system.start,"function");
+ assert.equal(typeof system.suspend,"function");
+ assert.equal(typeof system.resume,"function");
+ assert.equal(system.reconcileLatest,undefined,"the backfill engine must not expose a second latest-candle sweep");
+ system.destroy();
 });
 
 test("independent backfill scans all five periods, preserves valid rows, and never writes EMA", async()=>{
