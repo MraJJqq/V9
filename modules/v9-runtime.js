@@ -79,7 +79,7 @@ lifecycle.listen(document,"keydown",event=>{
  setUserRotationPaused(!userRotationPaused);
 },{capture:true,passive:false});
 let backfill=null;
-const controller=createGateKlineController({frame:{contentWindow:view},instruments:GATE_INSTRUMENTS,isHidden:isRuntimeHidden,enableHistoryBackfill:false,onState:s=>{if(s.status==="request-failed"||s.status==="cache-unavailable"||s.status==="cache-write-failed"||s.status==="cache-read-failed")console.warn("[VEGAS V9 data]",s);if(s.status==="cache-integrity-mismatch"&&backfill&&!destroyed&&!isRuntimeHidden())void backfill.start();}});
+const controller=createGateKlineController({frame:{contentWindow:view},instruments:GATE_INSTRUMENTS,isHidden:isRuntimeHidden,enableHistoryBackfill:false,onState:s=>{if(s.status==="request-failed"||s.status==="cache-unavailable"||s.status==="cache-write-failed"||s.status==="cache-read-failed")console.warn("[VEGAS V9 data]",s);if(s.status==="cache-integrity-mismatch"&&backfill&&!destroyed&&!isRuntimeHidden())void backfill.requestFullScan();}});
 backfill=createV9BackfillSystem({instruments:GATE_INSTRUMENTS,isHidden:isRuntimeHidden,verifySeries:({contract,timeframe})=>controller.reconcileBackfillUpdate(contract,timeframe),onSeriesUpdated:({contract,timeframe})=>controller.reconcileBackfillUpdate(contract,timeframe),onState:s=>{if(s.status==="backfill-series-failed"||s.status==="backfill-engine-failed")console.warn("[VEGAS V9 backfill]",s);else if(s.status==="backfill-finished")console.info("[VEGAS V9 backfill]",s);}});
 lifecycle.listen(window,"unhandledrejection",event=>console.error("[VEGAS V9 unhandled rejection]",event.reason));
 lifecycle.listen(window,"error",event=>console.error("[VEGAS V9 runtime error]",event.message,event.filename,event.lineno));
@@ -181,7 +181,7 @@ async function refreshCardQuotes(){
  }catch(error){if(error.name!=="AbortError"&&!isRuntimeHidden()&&!destroyed)console.warn("[VEGAS V9 Gate card quotes]",error);}
  finally{if(quoteAbort===abort)quoteAbort=null;quoteBusy=false;}
 }
-function startForegroundTimers(){if(destroyed||isRuntimeHidden())return;if(!foregroundInterval)foregroundInterval=lifecycle.interval(()=>{refreshCardQuotes();void Promise.resolve(controller.refreshAll()).finally(()=>{if(!destroyed&&!isRuntimeHidden())void backfill.start()});},300000);}
+function startForegroundTimers(){if(destroyed||isRuntimeHidden())return;if(!foregroundInterval)foregroundInterval=lifecycle.interval(()=>{refreshCardQuotes();void Promise.resolve(controller.refreshAll()).finally(()=>{if(!destroyed&&!isRuntimeHidden())void backfill.requestFullScan()});},300000);}
 function stopForegroundTimers(){foregroundInterval?.();foregroundInterval=null;quoteAbort?.abort();quoteAbort=null;}
 function suspendRuntime(){if(destroyed)return;interactionLocks.clear();if(interactionResumeTimer!==null){clearTimeout(interactionResumeTimer);interactionResumeTimer=null;}document.documentElement.classList.add("vegas-page-hidden");stopForegroundTimers();stopSymbolRotation();controller.suspend();backfill.suspend();}
 function resumeRuntime(){if(destroyed||isRuntimeHidden())return;document.documentElement.classList.remove("vegas-page-hidden");void Promise.resolve(controller.resume()).finally(()=>controller.refreshAll()).finally(()=>backfill.resume());refreshDrawingLayout();startForegroundTimers();startSymbolRotation();refreshCardQuotes();}
