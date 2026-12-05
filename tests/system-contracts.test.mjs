@@ -333,3 +333,10 @@ test("backfill no longer starts a competing periodic latest-candle patrol", asyn
   assert.doesNotMatch(start, /startPostClosePatrol\(\)/);
   assert.match(start, /runTaskWithSeriesLease/);
 });
+
+test("backfill in-memory merges also preserve the freshest Gate/WebSocket source", async () => {
+  const backfill = await source("kline/backfill/v9-backfill-system.js");
+  assert.match(backfill, /const merge=\(\.\.\.groups\)=>\{const m=new Map\(\);for\(const rows of groups\)for\(const r of rows\|\|\[\]\)\{const old=m\.get\(r\.t\);if\(!old\|\|candleSourceWins\(r,old\)\)m\.set\(r\.t,r\)\}/);
+  assert.match(backfill, /const mergePreserve=.*candleSourceWins\(row,old\)/);
+  assert.match(backfill, /withKlineSeriesLock\(key,\(\)=>stageAndMergeUnlocked/);
+});
