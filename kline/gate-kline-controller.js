@@ -61,9 +61,14 @@ export function hasLatestCoverage(rows,tf,now=Date.now(),graceMs=120000){
 export function isHistoryCacheConsistent(meta,rows,tf){
  if(!meta||meta.historyBoundaryReached!==true)return true;
  const valid=normalize(rows,tf);
- const proof=meta.historyBoundaryProof;
-  return meta.candleCount===valid.length&&meta.oldestTimestamp===(valid[0]?.t??null)&&meta.newestTimestamp===(valid.at(-1)?.t??null)&&
-   !!proof&&proof.version===1&&proof.seriesKey===meta.id&&proof.timeframe===tf&&proof.oldestTimestamp===(valid[0]?.t??null);
+ const proof=meta.historyBoundaryProof,windows=proof?.probeWindows;
+  const proofValid=proof?.version===1&&proof.seriesKey===meta.id&&proof.timeframe===tf&&proof.oldestTimestamp===(valid[0]?.t??null)&&
+  (proof.method==="epoch-floor-reached"?proof.emptyWindows===0&&Array.isArray(proof.probeWindows)&&proof.probeWindows.length===0&&proof.oldestTimestamp<=timeframeOffsetSeconds(tf):
+   proof.method==="gate-api-empty-multi-window-confirmed"&&proof.emptyWindows===2&&Array.isArray(proof.probeWindows)&&proof.probeWindows.length===2&&proof.probeWindows[0]?.to===proof.oldestTimestamp-1&&proof.probeWindows[1]?.to===proof.probeWindows[0]?.from-1)&&
+   (proof.method==="epoch-floor-reached"?proof.emptyWindows===0&&Array.isArray(windows)&&windows.length===0&&proof.oldestTimestamp<=timeframeOffsetSeconds(tf):
+    proof.method==="gate-api-empty-multi-window-confirmed"&&proof.emptyWindows===2&&Array.isArray(windows)&&windows.length===2&&
+    windows[0]?.to===proof.oldestTimestamp-1&&windows[1]?.to===windows[0]?.from-1&&windows[1]?.from>=0);
+  return meta.candleCount===valid.length&&meta.oldestTimestamp===(valid[0]?.t??null)&&meta.newestTimestamp===(valid.at(-1)?.t??null)&&proofValid;
 }
 export function areCandleSeriesEqual(actualRows,expectedRows,tf){
  const actual=normalize(actualRows,tf),expected=normalize(expectedRows,tf);
