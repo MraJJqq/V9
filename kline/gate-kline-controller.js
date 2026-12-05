@@ -379,7 +379,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     }else{
      savedMeta={...savedMeta,cacheIntegrityStatus:"empty",structureVerified:false,cacheIntegrityIssues:[],cacheIntegrityCheckedAt:Date.now()};
     }
-    if(legacy||integrity.mismatch||!meta&&persistedRows.length||meta?.cacheIntegrityStatus!=="verified"&&persistedRows.length)metaStore.put(savedMeta);
+    if(legacy||integrity.mismatch||!meta&&persistedRows.length||(meta?.cacheIntegrityStatus!=="verified"||meta?.structureVerified!==true||!Array.isArray(meta?.cacheIntegrityIssues)||meta.cacheIntegrityIssues.length>0)&&persistedRows.length)metaStore.put(savedMeta);
     result={...savedMeta,candles:merge(persistedRows,normalize(volatile?.candles||[],tf)),historyBoundaryReached:savedMeta.historyBoundaryReached===true,latestGapStatus:savedMeta.latestGapStatus||"pending",latestVerified:savedMeta.latestGapStatus==="clear"&&savedMeta.requestStatus==="latest-verified",cacheMode:"indexeddb",integrityMismatch:integrity.mismatch,integrityIssues:integrity.issues};
     if(legacy){memoryCache.delete(key);memoryCacheIncomplete.delete(key);if(integrity.mismatch)memoryCacheIncomplete.add(key)}
    };
