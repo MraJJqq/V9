@@ -774,7 +774,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
  let allSeriesRefreshPromise=null;
  async function refreshAll(){
   if(stopped||!canWork())return {total:0,updated:0,failed:0,skipped:true};
-  if(allSeriesRefreshPromise)return allSeriesRefreshPromise;
+  if(allSeriesRefreshPromise)return allSeriesRefreshPromise.then(result=>result?.interrupted&&!stopped&&canWork()?refreshAll():result);
   const plan=buildPatrolPlan(instruments,symbol,timeframe);
   const job=(async()=>{
    let cursor=0,updated=0,failed=0;
