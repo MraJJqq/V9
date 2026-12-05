@@ -147,11 +147,15 @@ export function isVerifiedHistoryBoundary(meta,key=null,rows=null,tf=null){
  if(meta?.historyBoundaryReached!==true||!proof||proof.version!==1)return false;
  if(key!==null&&proof.seriesKey!==key)return false;
  if(tf!==null&&proof.timeframe!==tf)return false;
+ if(!STEP[proof.timeframe])return false;
  if(!Number.isSafeInteger(proof.oldestTimestamp)||proof.oldestTimestamp<=0||!Number.isFinite(proof.verifiedAt)||proof.verifiedAt<=0)return false;
  if(proof.method==="epoch-floor-reached"){
-  if(proof.emptyWindows!==0||proof.oldestTimestamp>offset(proof.timeframe))return false;
+  if(proof.emptyWindows!==0||proof.oldestTimestamp>offset(proof.timeframe)||!Array.isArray(proof.probeWindows)||proof.probeWindows.length!==0)return false;
  }else if(proof.method==="gate-api-empty-multi-window-confirmed"){
-  if(proof.emptyWindows<2||!Number.isSafeInteger(proof.probeFrom)||!Number.isSafeInteger(proof.probeTo)||proof.probeFrom<0||proof.probeTo<proof.probeFrom)return false;
+  if(proof.emptyWindows!==2||!Array.isArray(proof.probeWindows)||proof.probeWindows.length!==2)return false;
+  const [firstWindow,secondWindow]=proof.probeWindows;
+  if(!Number.isSafeInteger(firstWindow.from)||!Number.isSafeInteger(firstWindow.to)||!Number.isSafeInteger(secondWindow.from)||!Number.isSafeInteger(secondWindow.to)||
+   firstWindow.from<0||secondWindow.from<0||firstWindow.to!==proof.oldestTimestamp-1||secondWindow.to!==firstWindow.from-1||secondWindow.from>secondWindow.to)return false;
  }else return false;
  if(Array.isArray(rows)){const valid=normalize(rows,proof.timeframe);if(!valid.length||valid[0].t!==proof.oldestTimestamp)return false}
  return true;
@@ -268,7 +272,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
   let boundary=isVerifiedHistoryBoundary(meta,key,rows,tf),boundaryStatus=boundary?meta.historyBoundaryStatus:"not-yet-confirmed",boundaryProof=boundary?meta.historyBoundaryProof:null;
   if(!boundary&&canWork()){
    const oldest=rows[0].t;
-   if(oldest<=offset(tf)){boundary=true;boundaryStatus="epoch-floor-reached";boundaryProof={version:1,seriesKey:key,timeframe:tf,oldestTimestamp:oldest,method:boundaryStatus,verifiedAt:Date.now(),probeFrom:0,probeTo:oldest,emptyWindows:0}}
+   if(oldest<=offset(tf)){boundary=true;boundaryStatus="epoch-floor-reached";boundaryProof={version:1,seriesKey:key,timeframe:tf,oldestTimestamp:oldest,method:boundaryStatus,verifiedAt:Date.now(),probeWindows:[],emptyWindows:0}}
    else{
     let older;
     if(tf==="2H"){
@@ -283,7 +287,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
      const probe2=probe2To>=probe2From?await fetchRows(contract,tf,abort.signal,probe2From,probe2To):[];
      const confirmed=merge(probe,probe2);
      if(confirmed.length){if(confirmed.at(-1).t>=oldest)throw new Error("Historical pagination did not move backward");await stageAndMerge(backDB,marketDB,key,tf,confirmed);rows=mergePreserve(rows,confirmed,tf)}
-     else{boundary=true;boundaryStatus="gate-api-empty-multi-window-confirmed";boundaryProof={version:1,seriesKey:key,timeframe:tf,oldestTimestamp:oldest,method:boundaryStatus,verifiedAt:Date.now(),probeFrom:probe2From,probeTo:oldest-1,emptyWindows:2}}
+     else{boundary=true;boundaryStatus="gate-api-empty-multi-window-confirmed";boundaryProof={version:1,seriesKey:key,timeframe:tf,oldestTimestamp:oldest,method:boundaryStatus,verifiedAt:Date.now(),probeWindows:[{from:probeFrom,to:oldest-1},{from:probe2From,to:probe2To}],emptyWindows:2}}
     }else{
      if(older[0].t>=oldest)throw new Error("Historical pagination did not move backward");
      await stageAndMerge(backDB,marketDB,key,tf,older);rows=mergePreserve(rows,older,tf);
