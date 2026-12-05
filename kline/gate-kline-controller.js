@@ -60,15 +60,13 @@ export function hasLatestCoverage(rows,tf,now=Date.now(),graceMs=120000){
 }
 export function isHistoryCacheConsistent(meta,rows,tf){
  if(!meta||meta.historyBoundaryReached!==true)return true;
- const valid=normalize(rows,tf);
- const proof=meta.historyBoundaryProof,windows=proof?.probeWindows;
-  const proofValid=proof?.version===1&&proof.seriesKey===meta.id&&proof.timeframe===tf&&proof.oldestTimestamp===(valid[0]?.t??null)&&
-  (proof.method==="epoch-floor-reached"?proof.emptyWindows===0&&Array.isArray(proof.probeWindows)&&proof.probeWindows.length===0&&proof.oldestTimestamp<=timeframeOffsetSeconds(tf):
-   proof.method==="gate-api-empty-multi-window-confirmed"&&proof.emptyWindows===2&&Array.isArray(proof.probeWindows)&&proof.probeWindows.length===2&&proof.probeWindows[0]?.to===proof.oldestTimestamp-1&&proof.probeWindows[1]?.to===proof.probeWindows[0]?.from-1)&&
-   (proof.method==="epoch-floor-reached"?proof.emptyWindows===0&&Array.isArray(windows)&&windows.length===0&&proof.oldestTimestamp<=timeframeOffsetSeconds(tf):
-    proof.method==="gate-api-empty-multi-window-confirmed"&&proof.emptyWindows===2&&Array.isArray(windows)&&windows.length===2&&
-    windows[0]?.to===proof.oldestTimestamp-1&&windows[1]?.to===windows[0]?.from-1&&windows[1]?.from>=0);
-  return meta.candleCount===valid.length&&meta.oldestTimestamp===(valid[0]?.t??null)&&meta.newestTimestamp===(valid.at(-1)?.t??null)&&proofValid;
+ const valid=normalize(rows,tf),proof=meta.historyBoundaryProof,windows=proof?.probeWindows;
+ const proofValid=proof?.version===1&&proof.seriesKey===meta.id&&proof.timeframe===tf&&proof.oldestTimestamp===(valid[0]?.t??null)&&
+  (proof.method==="epoch-floor-reached"?proof.emptyWindows===0&&Array.isArray(windows)&&windows.length===0&&proof.oldestTimestamp<=timeframeOffsetSeconds(tf):
+   proof.method==="gate-api-empty-multi-window-confirmed"&&proof.emptyWindows===2&&Array.isArray(windows)&&windows.length===2&&
+   Number.isSafeInteger(windows[0]?.from)&&Number.isSafeInteger(windows[0]?.to)&&Number.isSafeInteger(windows[1]?.from)&&Number.isSafeInteger(windows[1]?.to)&&
+   windows[0].from>=0&&windows[0].to===proof.oldestTimestamp-1&&windows[1].from>=0&&windows[1].to===windows[0].from-1);
+ return meta.candleCount===valid.length&&meta.oldestTimestamp===(valid[0]?.t??null)&&meta.newestTimestamp===(valid.at(-1)?.t??null)&&proofValid;
 }
 export function areCandleSeriesEqual(actualRows,expectedRows,tf){
  const actual=normalize(actualRows,tf),expected=normalize(expectedRows,tf);
@@ -112,6 +110,10 @@ export function isHistorySnapshotVerified(meta,rows,tf,now=Date.now()){
  const proof=meta?.historyBoundaryProof;
  return meta?.cacheMode==="indexeddb"&&meta.historyBoundaryReached===true&&meta.historyComplete===true&&meta.latestGapStatus==="clear"&&
   proof?.version===1&&proof.seriesKey===meta.id&&proof.timeframe===tf&&proof.oldestTimestamp===(valid[0]?.t??null)&&
+  (proof.method==="epoch-floor-reached"?proof.emptyWindows===0&&Array.isArray(proof.probeWindows)&&proof.probeWindows.length===0&&proof.oldestTimestamp<=timeframeOffsetSeconds(tf):
+   proof.method==="gate-api-empty-multi-window-confirmed"&&proof.emptyWindows===2&&Array.isArray(proof.probeWindows)&&proof.probeWindows.length===2&&
+   Number.isSafeInteger(proof.probeWindows[0]?.from)&&Number.isSafeInteger(proof.probeWindows[0]?.to)&&Number.isSafeInteger(proof.probeWindows[1]?.from)&&Number.isSafeInteger(proof.probeWindows[1]?.to)&&
+   proof.probeWindows[0].from>=0&&proof.probeWindows[0].to===proof.oldestTimestamp-1&&proof.probeWindows[1].from>=0&&proof.probeWindows[1].to===proof.probeWindows[0].from-1)&&
   meta.candleCount===valid.length&&meta.oldestTimestamp===(valid[0]?.t??null)&&meta.newestTimestamp===(valid.at(-1)?.t??null)&&
   valid.length>0&&findCandleGaps(valid,tf).length===0&&hasLatestCoverage(valid,tf,now);
 }
@@ -290,7 +292,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    let legacy=null,rows=[],meta=null,ready=0,result=null;
    const finish=()=>{if(++ready!==3)return;const tf=key.slice(key.lastIndexOf(":")+1),oldRows=normalize(legacy?.candles||[],tf);if(legacy){for(const c of oldRows)rowsStore.put({id:key+"|"+c.t,series:key,...c});legacyStore.delete(key);const {candles:discardedLegacyArray,...legacyMeta}=legacy;metaStore.put({...legacyMeta,id:key,schemaVersion:3,candleCount:oldRows.length,oldestTimestamp:oldRows[0]?.t??null,newestTimestamp:oldRows.at(-1)?.t??null,cacheMode:"indexeddb"})}
     for(const row of rows){const {id,series,...c}=row;if(!isValidCandle(c,tf))rowsStore.delete(id)}
-    const normalized=normalize(rows.map(({id,series,...c})=>c),tf),cleanLegacy=oldRows,volatile=memoryCache.get(key),persistedRows=merge(normalized,cleanLegacy);let savedMeta=meta||legacy||{historyBoundaryReached:false,latestGapStatus:"pending"};if(savedMeta.historyBoundaryReached===true&&!isHistoryCacheConsistent(savedMeta,persistedRows,tf)){savedMeta={...savedMeta,id:key,historyComplete:false,historyBoundaryReached:false,historyBoundaryStatus:"cache-integrity-mismatch",latestGapStatus:"pending",requestStatus:"cache-integrity-mismatch"};metaStore.put(savedMeta);meta=savedMeta;memoryCache.delete(key);memoryCacheIncomplete.add(key)}result={...savedMeta,candles:merge(persistedRows,normalize(volatile?.candles||[],tf)),historyBoundaryReached:savedMeta.historyBoundaryReached===true,latestGapStatus:savedMeta.latestGapStatus||"pending",cacheMode:"indexeddb"};if(legacy){memoryCache.delete(key);memoryCacheIncomplete.delete(key)}};
+    const normalized=normalize(rows.map(({id,series,...c})=>c),tf),cleanLegacy=oldRows,volatile=memoryCache.get(key),persistedRows=merge(normalized,cleanLegacy);let savedMeta=meta||legacy||{historyBoundaryReached:false,latestGapStatus:"pending"};if(savedMeta.historyBoundaryReached===true&&!isHistoryCacheConsistent(savedMeta,persistedRows,tf)){savedMeta={...savedMeta,id:key,historyComplete:false,historyBoundaryReached:false,historyBoundaryStatus:"cache-integrity-mismatch",historyBoundaryProof:null,latestGapStatus:"pending",requestStatus:"cache-integrity-mismatch"};metaStore.put(savedMeta);meta=savedMeta;memoryCache.delete(key);memoryCacheIncomplete.add(key)}result={...savedMeta,candles:merge(persistedRows,normalize(volatile?.candles||[],tf)),historyBoundaryReached:savedMeta.historyBoundaryReached===true,latestGapStatus:savedMeta.latestGapStatus||"pending",cacheMode:"indexeddb"};if(legacy){memoryCache.delete(key);memoryCacheIncomplete.delete(key)}};
    legacyReq.onsuccess=()=>{legacy=legacyReq.result||null;finish()};rowsReq.onsuccess=()=>{rows=rowsReq.result||[];finish()};metaReq.onsuccess=()=>{meta=metaReq.result||null;finish()};
    legacyReq.onerror=rowsReq.onerror=metaReq.onerror=()=>{try{tx.abort()}catch(_){}};tx.oncomplete=()=>resolve(result||{candles:[],historyBoundaryReached:false,latestGapStatus:"pending"});tx.onerror=tx.onabort=()=>reject(tx.error||new Error("IndexedDB cache read/migration failed"))
   }).catch(error=>{
