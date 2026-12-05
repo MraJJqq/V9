@@ -321,7 +321,25 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    let legacy=null,rows=[],meta=null,ready=0,result=null;
    const finish=()=>{if(++ready!==3)return;const tf=key.slice(key.lastIndexOf(":")+1),oldRows=normalize(legacy?.candles||[],tf);if(legacy){for(const c of oldRows)rowsStore.put({id:key+"|"+c.t,series:key,...c});legacyStore.delete(key);const {candles:discardedLegacyArray,...legacyMeta}=legacy;metaStore.put({...legacyMeta,id:key,schemaVersion:3,candleCount:oldRows.length,oldestTimestamp:oldRows[0]?.t??null,newestTimestamp:oldRows.at(-1)?.t??null,cacheMode:"indexeddb"})}
     for(const row of rows){const {id,series,...c}=row;if(!isValidCandle(c,tf))rowsStore.delete(id)}
-    const normalized=normalize(rows.map(({id,series,...c})=>c),tf),cleanLegacy=oldRows,volatile=memoryCache.get(key),persistedRows=merge(normalized,cleanLegacy);let savedMeta=meta||legacy||{historyBoundaryReached:false,latestGapStatus:"pending"};if(!enableHistoryBackfill&&savedMeta.historyBoundaryReached===true&&!isHistoryCacheConsistent(savedMeta,persistedRows,tf)){savedMeta={...savedMeta,id:key,historyComplete:false,historyBoundaryReached:false,historyBoundaryStatus:"cache-integrity-mismatch",historyBoundaryProof:null,latestGapStatus:"pending",requestStatus:"cache-integrity-mismatch"};metaStore.put(savedMeta);meta=savedMeta;memoryCache.delete(key);memoryCacheIncomplete.add(key)}result={...savedMeta,candles:merge(persistedRows,normalize(volatile?.candles||[],tf)),historyBoundaryReached:savedMeta.historyBoundaryReached===true,latestGapStatus:savedMeta.latestGapStatus||"pending",cacheMode:"indexeddb"};if(legacy){memoryCache.delete(key);memoryCacheIncomplete.delete(key)}};
+    const normalized=normalize(rows.map(({id,series,...c})=>c),tf),cleanLegacy=oldRows,volatile=memoryCache.get(key),persistedRows=merge(normalized,cleanLegacy);
+    const legacyByTime=new Map(cleanLegacy.map(row=>[row.t,row])),conflicts=[];
+    for(const row of normalized){const old=legacyByTime.get(row.t);if(old&&(old.o!==row.o||old.h!==row.h||old.l!==row.l||old.c!==row.c||old.v!==row.v))conflicts.push(row.t)}
+    let savedMeta=meta||legacy||{historyBoundaryReached:false,latestGapStatus:"pending"};
+    const structuralGaps=findCandleGaps(persistedRows,tf),boundsMatch=(!savedMeta.candleCount||savedMeta.candleCount===persistedRows.length)&&(!savedMeta.oldestTimestamp||savedMeta.oldestTimestamp===(persistedRows[0]?.t??null))&&(!savedMeta.newestTimestamp||savedMeta.newestTimestamp===(persistedRows.at(-1)?.t??null));
+    const structuralMismatch=conflicts.length>0||structuralGaps.length>0||!boundsMatch;
+    if(structuralMismatch||(savedMeta.historyBoundaryReached===true&&!isHistoryCacheConsistent(savedMeta,persistedRows,tf))){
+     savedMeta={...savedMeta,id:key,historyComplete:false,historyBoundaryReached:false,historyBoundaryStatus:"cache-integrity-mismatch",historyBoundaryProof:null,latestGapStatus:"pending",requestStatus:"cache-integrity-mismatch",cacheConflicts:conflicts.slice(0,20),cacheIntegrityGaps:structuralGaps.length,cacheIntegrityCheckedAt:Date.now()};
+     metaStore.put(savedMeta);meta=savedMeta;memoryCache.delete(key);memoryCacheIncomplete.add(key);
+     onState({status:"cache-integrity-mismatch",key,conflictCount:conflicts.length,gapCount:structuralGaps.length,boundsMatch});
+    }else if(!hasLatestCoverage(persistedRows,tf)){
+     savedMeta={...savedMeta,historyComplete:false,latestGapStatus:"pending",requestStatus:"latest-cache-stale",cacheIntegrityCheckedAt:Date.now()};
+     metaStore.put(savedMeta);meta=savedMeta;
+    }else if(savedMeta.cacheIntegrityStatus!=="verified"){
+     savedMeta={...savedMeta,cacheIntegrityStatus:"verified",cacheIntegrityCheckedAt:Date.now()};
+     metaStore.put(savedMeta);meta=savedMeta;
+    }
+    result={...savedMeta,candles:merge(persistedRows,normalize(volatile?.candles||[],tf)),historyBoundaryReached:savedMeta.historyBoundaryReached===true,historyComplete:savedMeta.historyComplete===true,latestGapStatus:savedMeta.latestGapStatus||"pending",cacheMode:"indexeddb"};
+    if(legacy){memoryCache.delete(key);memoryCacheIncomplete.delete(key)}};
    legacyReq.onsuccess=()=>{legacy=legacyReq.result||null;finish()};rowsReq.onsuccess=()=>{rows=rowsReq.result||[];finish()};metaReq.onsuccess=()=>{meta=metaReq.result||null;finish()};
    legacyReq.onerror=rowsReq.onerror=metaReq.onerror=()=>{try{tx.abort()}catch(_){}};tx.oncomplete=()=>resolve(result||{candles:[],historyBoundaryReached:false,latestGapStatus:"pending"});tx.onerror=tx.onabort=()=>reject(tx.error||new Error("IndexedDB cache read/migration failed"))
   }).catch(error=>{
