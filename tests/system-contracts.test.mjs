@@ -288,8 +288,8 @@ test("bottom signal display system and its orphaned modules are fully removed", 
 test("V9 startup checks the local cache once and symbol rotation never owns the backfill lifecycle", async () => {
   const runtime = await source("modules/v9-runtime.js");
   const backfill = await source("kline/backfill/v9-backfill-system.js");
-  const startup = runtime.slice(runtime.indexOf("void Promise.resolve(selectSymbol(sessionQueue[logoIndex].symbol,true))"), runtime.indexOf("sendTimeframeState();startSymbolRotation()"));
-  assert.match(startup, /\.finally\(\(\)=>backfill\.requestFullScan\(\)\)/);
+  const startup = runtime.slice(runtime.indexOf("void selectSymbol(sessionQueue[logoIndex].symbol,true)"), runtime.indexOf("sendTimeframeState();startSymbolRotation()"));
+  assert.match(startup, /runKlineMaintenance\(\)/);
   const rotation = runtime.slice(runtime.indexOf("function beginTransition("), runtime.indexOf("function requestTransition("));
   assert.match(rotation, /controller\.select\(/);
   assert.doesNotMatch(rotation, /backfill\.(start|suspend|resume|destroy)\(/);
@@ -347,8 +347,8 @@ test("backfill in-memory merges also preserve the freshest Gate/WebSocket source
 test("cache integrity mismatches request a serialized full-history patrol", async () => {
   const runtime = await source("modules/v9-runtime.js");
   const backfill = await source("kline/backfill/v9-backfill-system.js");
-  assert.match(runtime, /status==="cache-integrity-mismatch"&&backfill&&!destroyed&&!isRuntimeHidden\(\)\)void backfill\.requestFullScan\(\)/);
-  assert.match(runtime, /controller\.refreshAll\(\)\)\.finally\(\(\)=>\{if\(!destroyed&&!isRuntimeHidden\(\)\)void backfill\.requestFullScan\(\)\}/);
+  assert.match(runtime, /status==="cache-integrity-mismatch"\|\|s\.status==="realtime-write-verification-failed"\|\|s\.status==="ema-cache-write-failed"/);
+  assert.match(runtime, /function runKlineMaintenance\(\)\{[^}]*controller\.refreshAll\(\);void backfill\.requestFullScan\(\)/);
   assert.match(backfill, /function requestFullScan\(\).*if\(running\)\{rerunRequested=true;return runPromise\}/);
   assert.match(backfill, /if\(rerunRequested&&canSchedule\(\)\)\{rerunRequested=false;queueMicrotask/);
 });
@@ -359,7 +359,7 @@ test("each foreground K-line refresh triggers a full-history cache audit without
   const html = await source("index.html");
   assert.match(html, /modules\/v9-runtime\.js\?v=v9-20261205-13/);
   const timer = runtime.slice(runtime.indexOf("function startForegroundTimers()"), runtime.indexOf("function stopForegroundTimers()"));
-  assert.match(timer, /Promise\.resolve\(controller\.refreshAll\(\)\)\.finally\(\(\)=>\{if\(!destroyed&&!isRuntimeHidden\(\)\)void backfill\.requestFullScan\(\)\}\)/);
+  assert.match(timer, /runKlineMaintenance\(\)/);
   const completeCheck = backfill.slice(backfill.indexOf("async function isSeriesComplete"), backfill.indexOf("async function runTask"));
   assert.match(completeCheck, /readAll\(marketDB,ROWS,"series",task\.key\)/);
   assert.match(completeCheck, /findCandleGaps\(rows,task\.timeframe\)/);
@@ -375,8 +375,12 @@ test("five-minute Gate latest patrol checks all 22 instruments across all five p
   assert.match(controller, /updateLatest\(task\.contract,task\.timeframe,null,true\)/);
   assert.match(controller, /Math\.min\(2,plan\.length\)/);
   assert.match(controller, /latest-patrol-finished/);
+  assert.match(controller, /async function auditHistoricalSample\(task,cycle\)/);
+  assert.match(controller, /historical-source-corrected/);
+  assert.match(controller, /latestPatrolOffset/);
+  assert.match(controller, /refreshAllRequested=true/);
   assert.match(runtime, /controller\.refreshAll\(\)/);
-  assert.match(runtime, /selectSymbol\(sessionQueue\[logoIndex\]\.symbol,true\)\)\.finally\(\(\)=>controller\.refreshAll\(\)\)/);
+  assert.match(runtime, /void selectSymbol\(sessionQueue\[logoIndex\]\.symbol,true\);runKlineMaintenance\(\)/);
   assert.match(controller, /const TIMEFRAMES=Object\.freeze\(\["1H","2H","4H","8H","D"\]\)/);
   assert.match(runtime, /if\(INSTRUMENTS\.length!==22/);
 });
