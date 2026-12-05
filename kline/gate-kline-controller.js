@@ -783,7 +783,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     while(cursor<plan.length&&canWork()&&!stopped){
      const task=plan[cursor++];
      let ok=false;
-     try{ok=await updateLatest(task.contract,task.timeframe,null,true)}catch(error){ok=false;onState({status:"latest-patrol-series-failed",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,error:String(error?.message||error)})}
+     try{ok=Date.now()-(latestCheckedAt.get(task.key)||0)<60000?true:await updateLatest(task.contract,task.timeframe,null,true)}catch(error){ok=false;onState({status:"latest-patrol-series-failed",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,error:String(error?.message||error)})}
      if(ok)updated++;else failed++;
      onState({status:"latest-patrol-progress",symbol:task.symbol,timeframe:task.timeframe,completed:updated+failed,total:plan.length,updated,failed});
     }
