@@ -325,7 +325,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     const legacyByTime=new Map(cleanLegacy.map(row=>[row.t,row])),conflicts=[];
     for(const row of normalized){const old=legacyByTime.get(row.t);if(old&&(old.o!==row.o||old.h!==row.h||old.l!==row.l||old.c!==row.c||old.v!==row.v))conflicts.push(row.t)}
     let savedMeta=meta||legacy||{historyBoundaryReached:false,latestGapStatus:"pending"};
-    const structuralGaps=findCandleGaps(persistedRows,tf),boundsMatch=(!savedMeta.candleCount||savedMeta.candleCount===persistedRows.length)&&(!savedMeta.oldestTimestamp||savedMeta.oldestTimestamp===(persistedRows[0]?.t??null))&&(!savedMeta.newestTimestamp||savedMeta.newestTimestamp===(persistedRows.at(-1)?.t??null));
+    const structuralGaps=findCandleGaps(persistedRows,tf),boundsMatch=(!Object.prototype.hasOwnProperty.call(savedMeta,"candleCount")||savedMeta.candleCount===persistedRows.length)&&(!Object.prototype.hasOwnProperty.call(savedMeta,"oldestTimestamp")||savedMeta.oldestTimestamp===(persistedRows[0]?.t??null))&&(!Object.prototype.hasOwnProperty.call(savedMeta,"newestTimestamp")||savedMeta.newestTimestamp===(persistedRows.at(-1)?.t??null));
     const structuralMismatch=conflicts.length>0||structuralGaps.length>0||!boundsMatch;
     if(structuralMismatch||(savedMeta.historyBoundaryReached===true&&!isHistoryCacheConsistent(savedMeta,persistedRows,tf))){
      savedMeta={...savedMeta,id:key,historyComplete:false,historyBoundaryReached:false,historyBoundaryStatus:"cache-integrity-mismatch",historyBoundaryProof:null,latestGapStatus:"pending",requestStatus:"cache-integrity-mismatch",cacheConflicts:conflicts.slice(0,20),cacheIntegrityGaps:structuralGaps.length,cacheIntegrityCheckedAt:Date.now()};
