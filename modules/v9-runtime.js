@@ -3,7 +3,7 @@ import { mountV9DrawingTools } from "./drawing-tools/v9-drawing-tools.js";
 import { createPageLifecycle } from "./shared/page-lifecycle-v9.js";
 import { INSTRUMENTS, GATE_CONTRACTS, createSessionQueue } from "./shared/universe-v9.js";
 import { createV9KlineView } from "../kline/v9-kline-view.js?v=v9-local-kline-20261205-2";
-import { createGateKlineController } from "../kline/gate-kline-controller.js?v=v9-local-kline-20261205-4";
+import { createGateKlineController } from "../kline/gate-kline-controller.js?v=v9-local-kline-20261205-5";
 import { createV9BackfillSystem } from "../kline/backfill/v9-backfill-system.js?v=v9-20261205-9";
 import { createKlineRotationPause } from "./kline-rotation-pause.js?v=v9-local-kline-20261205-2";
 
@@ -79,7 +79,7 @@ lifecycle.listen(document,"keydown",event=>{
  setUserRotationPaused(!userRotationPaused);
 },{capture:true,passive:false});
 let backfill=null;
-const controller=createGateKlineController({frame:{contentWindow:view},instruments:GATE_INSTRUMENTS,isHidden:isRuntimeHidden,enableHistoryBackfill:false,onState:s=>{if(s.status==="request-failed"||s.status==="cache-unavailable"||s.status==="cache-write-failed"||s.status==="cache-read-failed")console.warn("[VEGAS V9 data]",s);if(s.status==="cache-integrity-mismatch"&&backfill&&!destroyed&&!isRuntimeHidden())void backfill.requestFullScan();}});
+const controller=createGateKlineController({frame:{contentWindow:view},instruments:GATE_INSTRUMENTS,isHidden:isRuntimeHidden,enableHistoryBackfill:false,onState:s=>{if(s.status==="request-failed"||s.status==="cache-unavailable"||s.status==="cache-write-failed"||s.status==="cache-read-failed"||s.status==="ema-cache-write-failed"||s.status==="realtime-write-verification-failed")console.warn("[VEGAS V9 data]",s);if((s.status==="cache-integrity-mismatch"||s.status==="realtime-write-verification-failed"||s.status==="ema-cache-write-failed")&&backfill&&!destroyed&&!isRuntimeHidden())void backfill.requestFullScan();}});
 backfill=createV9BackfillSystem({instruments:GATE_INSTRUMENTS,isHidden:isRuntimeHidden,verifySeries:({contract,timeframe})=>controller.reconcileBackfillUpdate(contract,timeframe),onSeriesUpdated:({contract,timeframe})=>controller.reconcileBackfillUpdate(contract,timeframe),onState:s=>{if(s.status==="backfill-series-failed"||s.status==="backfill-engine-failed")console.warn("[VEGAS V9 backfill]",s);else if(s.status==="backfill-finished")console.info("[VEGAS V9 backfill]",s);}});
 lifecycle.listen(window,"unhandledrejection",event=>console.error("[VEGAS V9 unhandled rejection]",event.reason));
 lifecycle.listen(window,"error",event=>console.error("[VEGAS V9 runtime error]",event.message,event.filename,event.lineno));
@@ -181,10 +181,11 @@ async function refreshCardQuotes(){
  }catch(error){if(error.name!=="AbortError"&&!isRuntimeHidden()&&!destroyed)console.warn("[VEGAS V9 Gate card quotes]",error);}
  finally{if(quoteAbort===abort)quoteAbort=null;quoteBusy=false;}
 }
-function startForegroundTimers(){if(destroyed||isRuntimeHidden())return;if(!foregroundInterval)foregroundInterval=lifecycle.interval(()=>{refreshCardQuotes();void Promise.resolve(controller.refreshAll()).finally(()=>{if(!destroyed&&!isRuntimeHidden())void backfill.requestFullScan()});},300000);}
+function runKlineMaintenance(){if(destroyed||isRuntimeHidden())return;void controller.refreshAll();void backfill.requestFullScan()}
+function startForegroundTimers(){if(destroyed||isRuntimeHidden())return;if(!foregroundInterval)foregroundInterval=lifecycle.interval(()=>{refreshCardQuotes();runKlineMaintenance();},300000);}
 function stopForegroundTimers(){foregroundInterval?.();foregroundInterval=null;quoteAbort?.abort();quoteAbort=null;}
 function suspendRuntime(){if(destroyed)return;interactionLocks.clear();if(interactionResumeTimer!==null){clearTimeout(interactionResumeTimer);interactionResumeTimer=null;}document.documentElement.classList.add("vegas-page-hidden");stopForegroundTimers();stopSymbolRotation();controller.suspend();backfill.suspend();}
-function resumeRuntime(){if(destroyed||isRuntimeHidden())return;document.documentElement.classList.remove("vegas-page-hidden");void Promise.resolve(controller.resume()).finally(()=>controller.refreshAll()).finally(()=>backfill.resume());refreshDrawingLayout();startForegroundTimers();startSymbolRotation();refreshCardQuotes();}
+function resumeRuntime(){if(destroyed||isRuntimeHidden())return;document.documentElement.classList.remove("vegas-page-hidden");void controller.resume();void controller.refreshAll();void backfill.resume();refreshDrawingLayout();startForegroundTimers();startSymbolRotation();refreshCardQuotes();}
 function teardown(){if(destroyed)return;destroyed=true;diagnosticsButton?.remove();drawingTools.destroy();if(interactionResumeTimer!==null)clearTimeout(interactionResumeTimer);interactionLocks.clear();pageLifecycle?.destroy();stopForegroundTimers();stopSymbolRotation();controller.destroy();backfill.destroy();rotationPause.destroy();view.destroy();lifecycle.destroy();}
 pageLifecycle=createPageLifecycle({documentRef:document,windowRef:window,onSuspend:suspendRuntime,onResume:resumeRuntime,onPageHideFinal:teardown});
 document.documentElement.classList.toggle("vegas-page-hidden",isRuntimeHidden());
@@ -209,7 +210,7 @@ function initializeCards(){
  return ready;
 }
 if(!initializeCards()&&document.readyState!=="complete")lifecycle.listen(window,"load",initializeCards,{once:true});
-void Promise.resolve(selectSymbol(sessionQueue[logoIndex].symbol,true)).finally(()=>controller.refreshAll()).finally(()=>backfill.requestFullScan());sendTimeframeState();startSymbolRotation();refreshCardQuotes();startForegroundTimers();
+void selectSymbol(sessionQueue[logoIndex].symbol,true);runKlineMaintenance();sendTimeframeState();startSymbolRotation();refreshCardQuotes();startForegroundTimers();
 window.V9Kline=Object.freeze({select:selectSymbol,setTimeframe:switchTimeframe,refresh:()=>controller.refresh(),exportDiagnostics:async()=>({market:await controller.exportDiagnostics(),backfill:await backfill.exportDiagnostics()}),get state(){return controller.state;}});
 let diagnosticsButton=null;
 if(new URLSearchParams(location.search).get("v9diagnostics")==="1"){

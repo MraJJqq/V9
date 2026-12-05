@@ -168,10 +168,10 @@ if ("const repaired=await repairGaps(c,tf,merged);" not in delegated_block or
 backfill_source = (ROOT / "kline/backfill/v9-backfill-system.js").read_text(encoding="utf-8")
 if "updateEmaCache" in backfill_source or "emaRows" in backfill_source[backfill_source.find("async function stageAndMerge"):backfill_source.find("function retryDelay")]:
     fail("independent backfill must not update EMA rows or EMA metadata")
-if "createV9BackfillSystem" not in runtime or "enableHistoryBackfill:false" not in runtime or "controller.refreshAll()).finally(()=>{if(!destroyed&&!isRuntimeHidden())void backfill.requestFullScan()})" not in runtime:
-    fail("runtime must start the independent full-history local-cache patrol after the foreground refresh")
-if "Promise.resolve(controller.resume()).finally(()=>controller.refreshAll()).finally(()=>backfill.resume())" not in runtime:
-    fail("page resume must finish the foreground refresh before resuming the independent full-history backfill")
+if "createV9BackfillSystem" not in runtime or "enableHistoryBackfill:false" not in runtime or "function runKlineMaintenance(){if(destroyed||isRuntimeHidden())return;void controller.refreshAll();void backfill.requestFullScan()}" not in runtime or "refreshCardQuotes();runKlineMaintenance()" not in runtime:
+    fail("runtime must start latest-candle patrol and independent full-history backfill concurrently")
+if "void controller.resume();void controller.refreshAll();void backfill.resume()" not in runtime:
+    fail("page resume must restart latest-candle patrol and independent full-history backfill without serial dependency")
 if "newestTimestamp:candles.at(-1)?.t" not in controller:
     fail("controller must expose the actual newest cached candle timestamp")
 if "PAGE=2000" not in controller:
@@ -205,8 +205,8 @@ if "discardedLegacyArray" not in controller:
 # All static CSS/JS entry resources use one cache-busting release token.
 STATIC_ASSET_VERSION = "v9-static-20261203-20"
 KLINE_SYNC_VERSION = "v9-local-kline-20261205-2"
-CONTROLLER_SYNC_VERSION = "v9-local-kline-20261205-4"
-APP_UPDATE_VERSION = "v9-20261205-13"
+CONTROLLER_SYNC_VERSION = "v9-local-kline-20261205-5"
+APP_UPDATE_VERSION = "v9-20261205-14"
 static_versions = set()
 static_version_sources = {}
 for page in html_files:
