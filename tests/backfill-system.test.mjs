@@ -6,8 +6,8 @@ import { expectedLatestCandleTimestamp } from "../kline/gate-kline-controller.js
 
 const hour = 3600;
 test("historical completion requires a series-bound proof anchored to the actual oldest candle", () => {
- const key="gate-usdt:SIM_USDT:4H",tf="4H",oldest=1000;
- const proof={version:1,seriesKey:key,timeframe:tf,oldestTimestamp:oldest,method:"gate-api-empty-multi-window-confirmed",verifiedAt:Date.now(),probeWindows:[{from:800,to:999},{from:600,to:799}],emptyWindows:2};
+ const key="gate-usdt:SIM_USDT:4H",tf="4H",oldest=14400;
+ const proof={version:1,seriesKey:key,timeframe:tf,oldestTimestamp:oldest,method:"gate-api-empty-multi-window-confirmed",verifiedAt:Date.now(),probeWindows:[{from:14200,to:14399},{from:14000,to:14199}],emptyWindows:2};
  const meta={historyBoundaryReached:true,historyBoundaryStatus:proof.method,historyBoundaryProof:proof};
  assert.equal(isVerifiedHistoryBoundary(meta,key,[candle(oldest)],tf),true);
  assert.equal(isVerifiedHistoryBoundary(meta,"gate-usdt:OTHER_USDT:4H",[candle(oldest)],tf),false);
