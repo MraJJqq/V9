@@ -891,7 +891,7 @@ test("history completion requires persisted IndexedDB range, continuity and late
     id: "gate-usdt:SIM_USDT:1H", cacheMode: "indexeddb", historyBoundaryReached: true, historyComplete: true,
     latestGapStatus: "clear", candleCount: rows.length,
     oldestTimestamp: rows[0].t, newestTimestamp: rows.at(-1).t,
-    historyBoundaryProof: {version:1,seriesKey:"gate-usdt:SIM_USDT:1H",timeframe:"1H",oldestTimestamp:rows[0].t,method:"gate-api-empty-multi-window-confirmed",verifiedAt:now,probeFrom:0,probeTo:rows[0].t-1,emptyWindows:2}
+    historyBoundaryProof: {version:1,seriesKey:"gate-usdt:SIM_USDT:1H",timeframe:"1H",oldestTimestamp:rows[0].t,method:"gate-api-empty-multi-window-confirmed",verifiedAt:now,probeWindows:[{from:Math.max(0,rows[0].t-200),to:rows[0].t-1},{from:Math.max(0,rows[0].t-400),to:Math.max(0,rows[0].t-201)}],emptyWindows:2}
   };
   assert.equal(isHistorySnapshotVerified(meta, rows, "1H", now), true);
   assert.equal(isHistorySnapshotVerified({...meta, cacheMode: "memory"}, rows, "1H", now), false);
