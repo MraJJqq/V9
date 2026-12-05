@@ -133,7 +133,7 @@ test("cache reads emit a repair event and revoke stale completion when metadata 
   const meta=await readStore("seriesMeta",key);
   assert.equal(meta.historyComplete,false);
   assert.equal(meta.historyBoundaryReached,false);
-  assert.equal(meta.cacheIntegrityStatus,"pending","subsequent candle writes must invalidate the previous structure verification");
+  assert.equal(meta.cacheIntegrityStatus,"verified","the final persisted read must re-check structure after the candle writes");
  }finally{controller.destroy();globalThis.fetch=oldFetch}
 });
  
