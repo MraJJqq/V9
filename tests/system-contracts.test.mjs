@@ -217,6 +217,16 @@ test("host, cards, timeframe and Logo retain their message integration contracts
   assert.match(logo, /VEGAS_LOGO_SET_TIMEFRAME/);
 });
 
+test("WebSocket reconnect performs one REST recovery after subscription acknowledgement", async () => {
+  const controller = await source("kline/gate-kline-controller.js");
+  assert.match(controller, /wsRecoveryPending=false/);
+  assert.match(controller, /socket\.onclose=\(\)=>\{if\(ws===socket\)\{wsRecoveryPending=true/);
+  assert.match(controller, /if\(wsRecoveryPending&&!recoveryStarted\)/);
+  assert.match(controller, /updateLatest\(recoveryContract,recoveryTimeframe,recoverySelection,true\)/);
+  assert.match(controller, /websocket-reconnect-rest-recovery-completed/);
+  assert.match(controller, /websocket-reconnect-rest-recovery-failed/);
+});
+
 test("Gate quotes retain bounded foreground refresh and failure handling", async () => {
   const runtime = await source("modules/v9-runtime.js");
   assert.match(runtime, /300000/);
