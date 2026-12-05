@@ -341,7 +341,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
    const local=normalize((await readAll(marketDB,ROWS,"series",key)).map(({id,series,...row})=>row),tf);
    if(!canSchedule()||signal.signal.aborted)return {interrupted:true};
    const expected=expectedLatestCandleTimestamp(tf),step=STEP[tf];
-   let incoming=await fetchRows(contract,tf,signal.signal,undefined,undefined,local.length?3:PAGE);
+   let incoming=await fetchRows(contract,tf,signal.signal,undefined,undefined,3);
    if(!incoming.length||incoming.at(-1).t<expected)throw new Error("Gate latest response is stale or empty");
    if(local.length&&local.at(-1).t+step<incoming.at(-1).t){
     const tail=await fetchRange(contract,tf,local.at(-1).t+step,incoming.at(-1).t,signal.signal);
@@ -384,7 +384,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
  }
  async function reconcileLatest(){
   if(!canSchedule())return false;
-  if(latestSweepPromise){if(!latestSweepAbort?.signal.signal.aborted)return latestSweepPromise;return latestSweepPromise.finally(()=>canSchedule()?reconcileLatest():false)}
+  if(latestSweepPromise){if(!latestSweepAbort?.signal.aborted)return latestSweepPromise;return latestSweepPromise.finally(()=>canSchedule()?reconcileLatest():false)}
   const signal=new AbortController();latestSweepAbort=signal;
   latestSweepPromise=(async()=>{
    let backDB=null,marketDB=null,globalLease=false,leaseTimer=0;
