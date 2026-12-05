@@ -5,12 +5,16 @@ import { createV9BackfillSystem, isVerifiedHistoryBoundary, POST_CLOSE_RECHECK_M
 import { expectedLatestCandleTimestamp } from "../kline/gate-kline-controller.js";
 
 const hour = 3600;
-test("historical completion requires a recognized, verified exchange boundary", () => {
- assert.equal(isVerifiedHistoryBoundary({historyBoundaryReached:true,historyBoundaryStatus:"epoch-floor-reached"}),true);
- assert.equal(isVerifiedHistoryBoundary({historyBoundaryReached:true,historyBoundaryStatus:"gate-api-empty-multi-window-confirmed"}),true);
- assert.equal(isVerifiedHistoryBoundary({historyBoundaryReached:true,historyBoundaryStatus:"not-yet-confirmed"}),false);
- assert.equal(isVerifiedHistoryBoundary({historyBoundaryReached:true}),false);
- assert.equal(isVerifiedHistoryBoundary({historyBoundaryReached:false,historyBoundaryStatus:"epoch-floor-reached"}),false);
+test("historical completion requires a series-bound proof anchored to the actual oldest candle", () => {
+ const key="gate-usdt:SIM_USDT:4H",tf="4H",oldest=1000;
+ const proof={version:1,seriesKey:key,timeframe:tf,oldestTimestamp:oldest,method:"gate-api-empty-multi-window-confirmed",verifiedAt:Date.now(),probeFrom:0,probeTo:999,emptyWindows:2};
+ const meta={historyBoundaryReached:true,historyBoundaryStatus:proof.method,historyBoundaryProof:proof};
+ assert.equal(isVerifiedHistoryBoundary(meta,key,[candle(oldest)],tf),true);
+ assert.equal(isVerifiedHistoryBoundary(meta,"gate-usdt:OTHER_USDT:4H",[candle(oldest)],tf),false);
+ assert.equal(isVerifiedHistoryBoundary(meta,key,[candle(oldest+3600)],tf),false);
+ assert.equal(isVerifiedHistoryBoundary({...meta,historyBoundaryProof:{...proof,emptyWindows:1}},key,[candle(oldest)],tf),false);
+ assert.equal(isVerifiedHistoryBoundary({...meta,historyBoundaryProof:{...proof,timeframe:"1H"}},key,[candle(oldest)],tf),false);
+ assert.equal(isVerifiedHistoryBoundary({historyBoundaryReached:true,historyBoundaryStatus:proof.method},key,[candle(oldest)],tf),false);
 });
 test("post-close patrol rechecks the same closed candle periodically and immediately on a new close", () => {
  const first={target:100,checkedAt:1000};
@@ -361,4 +365,14 @@ test("failed tasks revalidate local cache before honoring retry backoff", async(
   assert.equal(task.status,"completed");
   assert.equal(task.nextRetryAt,0);
  }finally{system.destroy();globalThis.fetch=oldFetch}
+});
+
+
+test("saved history cursor is advisory and reconciles to the actual local oldest candle", async()=>{
+ const seeded=await seedIncompleteOneHourWithCompletedTwoHour(),events=[],oldFetch=globalThis.fetch;
+ const back=await openBackfillDB();
+ try{const tx=back.transaction(["tasks"],"readwrite");tx.objectStore("tasks").put({id:seeded.twoHourKey,key:seeded.twoHourKey,symbol:"SIM",contract:"SIM_USDT",timeframe:"2H",status:"pending",historyCursor:1,attempt:0,nextRetryAt:0});await new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error)})}finally{back.close()}
+ globalThis.fetch=async input=>{const url=new URL(String(input)),interval=url.searchParams.get("interval");if(url.searchParams.has("from"))return response([]);if(interval==="1h")return response(Array.from({length:12},(_,i)=>candle(Math.floor(Date.now()/3600000)*hour-(11-i)*hour)));return response([candle(expectedLatestCandleTimestamp("4H"))])};
+ const system=createV9BackfillSystem({instruments:[{symbol:"SIM",gateContract:"SIM_USDT"}],isHidden:()=>false,onState:s=>events.push(s)});
+ try{await system.start();assert.ok(events.some(event=>event.status==="backfill-cursor-reconciled"),JSON.stringify(events))}finally{system.destroy();globalThis.fetch=oldFetch}
 });
