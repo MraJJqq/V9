@@ -81,6 +81,12 @@ test("full cache inspection detects duplicate conflicts, gaps, invalid rows and 
  assert.ok(missing.issues.includes("metadata-missing"));
  const wrongKey=inspectCandleCacheIntegrity([{id:"wrong",series:key,...first}],[],{...validMeta,candleCount:1,newestTimestamp:3600},"1H",key);
  assert.ok(wrongKey.issues.includes("row-key-mismatch"));
+ const invalid=inspectCandleCacheIntegrity([{id:key+"|3600",series:key,t:3600,o:100,h:90,l:95,c:100,v:1}],[],{...validMeta,candleCount:1,newestTimestamp:3600},"1H",key);
+ assert.ok(invalid.issues.includes("invalid-rows"));
+ const bounds=inspectCandleCacheIntegrity([{id:key+"|3600",series:key,...first}],[],{...validMeta,candleCount:1,oldestTimestamp:7200,newestTimestamp:3600},"1H",key);
+ assert.ok(bounds.issues.includes("metadata-bounds-mismatch"));
+ const missingProof=inspectCandleCacheIntegrity([{id:key+"|3600",series:key,...first},{id:key+"|7200",series:key,...second}],[],{...validMeta,historyBoundaryReached:true},"1H",key,true);
+ assert.ok(missingProof.issues.includes("history-boundary-proof-mismatch"));
 });
  
 test("builds a unique full-universe patrol plan for all 22 instruments and five timeframes", () => {
