@@ -357,7 +357,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    let legacy=null,rawRows=[],meta=null,ready=0,result=null;
    const finish=()=>{
     if(++ready!==3)return;
-    const tf=key.slice(key.lastIndexOf(":")+1),legacyRows=Array.isArray(legacy?.candles)?legacy.candles:[],baseMeta={...(legacy||{}),...(meta||{})};
+    const tf=key.slice(key.lastIndexOf(":")+1),legacyRows=Array.isArray(legacy?.candles)?legacy.candles:[],{candles:discardedLegacyArray,...legacyMeta}=legacy||{},baseMeta={...legacyMeta,...(meta||{})};
     const integrity=inspectCandleCacheIntegrity(rawRows,legacyRows,baseMeta,tf);
     const persistedRows=integrity.rows,volatile=memoryCache.get(key);
     if(legacy){
@@ -377,7 +377,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     }else{
      savedMeta={...savedMeta,cacheIntegrityStatus:"empty",structureVerified:false,cacheIntegrityIssues:[],cacheIntegrityCheckedAt:Date.now()};
     }
-    if(legacy||integrity.mismatch||!meta&&persistedRows.length)metaStore.put(savedMeta);
+    if(legacy||integrity.mismatch||!meta&&persistedRows.length||meta?.cacheIntegrityStatus!=="verified"&&persistedRows.length)metaStore.put(savedMeta);
     result={...savedMeta,candles:merge(persistedRows,normalize(volatile?.candles||[],tf)),historyBoundaryReached:savedMeta.historyBoundaryReached===true,latestGapStatus:savedMeta.latestGapStatus||"pending",latestVerified:savedMeta.latestGapStatus==="clear"&&savedMeta.requestStatus==="latest-verified",cacheMode:"indexeddb",integrityMismatch:integrity.mismatch,integrityIssues:integrity.issues};
     if(legacy){memoryCache.delete(key);memoryCacheIncomplete.delete(key);if(integrity.mismatch)memoryCacheIncomplete.add(key)}
    };
