@@ -1004,11 +1004,13 @@ test("full 110-series patrol isolates one failed series and completes the remain
   }
 });
 
-test("runtime mode delegates historical gaps without starting the controller patrol", async () => {
+test("runtime REST refresh repairs the device latest-tail gap and verifies EMA without starting history patrol", async () => {
   const current = Math.floor(Date.now() / 3600000) * 3600;
+  const missing = candle(current - hour);
   const oldFetch = globalThis.fetch, requests = [], states = [];
   globalThis.fetch = async input => {
     const url = new URL(String(input)); requests.push(url);
+    if (url.searchParams.has("from")) return response([missing]);
     return response([candle(current - 2 * hour), candle(current)]);
   };
   const controller = createGateKlineController({
@@ -1017,10 +1019,15 @@ test("runtime mode delegates historical gaps without starting the controller pat
   });
   try {
     await controller.select("SIM_DELEGATED", "SIM_DELEGATED_USDT", "1H");
-    assert.ok(states.some(state => state.status === "latest-gap-check-delegated"));
+    assert.ok(states.some(state => state.status === "latest-gap-repaired" && state.emaVerified === true));
     assert.equal(states.some(state => state.status === "gap-patrol-started"), false);
-    assert.equal(requests.some(url => url.searchParams.has("from")), false);
+    assert.ok(requests.some(url => url.searchParams.has("from")), "missing local tail candles must be fetched from Gate");
     assert.equal(controller.state.historyQueue.running, false);
+    const key = "gate-usdt:SIM_DELEGATED_USDT:1H";
+    const meta = await readStore("seriesMeta", "ema|" + key);
+    assert.ok(meta, "REST refresh must persist EMA metadata for non-daily timeframes too");
+    const ema = await readStore("emaRows", key + "|" + current);
+    assert.ok(ema, "REST refresh must persist the newest EMA row");
   } finally {
     controller.destroy();
     globalThis.fetch = oldFetch;
