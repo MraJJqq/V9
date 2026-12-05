@@ -192,9 +192,11 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
   if(prior?.status!=="completed"&&prior?.status!=="failed")return false;
   const raw=await readAll(marketDB,ROWS,"series",task.key),rows=normalize(raw.map(({id,series,...row})=>row),task.timeframe),meta=await readOne(marketDB,META,task.key);
   const metadataMismatch=!meta||meta.candleCount!==rows.length||meta.oldestTimestamp!==(rows[0]?.t??null)||meta.newestTimestamp!==(rows.at(-1)?.t??null);
-  const structuralMismatch=raw.length!==rows.length||metadataMismatch||findCandleGaps(rows,task.timeframe).length>0;
-  if(structuralMismatch){
-   await new Promise((resolve,reject)=>{let tx;try{tx=marketDB.transaction([ROWS,META],"readwrite")}catch(error){reject(error);return}const store=tx.objectStore(ROWS);for(const row of raw)if(!isValidCandle(row,task.timeframe))store.delete(row.id);tx.objectStore(META).put({...meta,id:task.key,historyComplete:false,historyBoundaryReached:false,historyBoundaryStatus:"cache-integrity-mismatch",historyBoundaryProof:null,latestGapStatus:"pending",requestStatus:"cache-integrity-mismatch",cacheIntegrityStatus:"mismatch",structureVerified:false,candleCount:rows.length,oldestTimestamp:rows[0]?.t??null,newestTimestamp:rows.at(-1)?.t??null,updatedAt:Date.now(),metadataReconciledAt:Date.now()});tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error||new Error("K-line metadata reconciliation failed"))});
+  const rowKeyMismatch=raw.some(row=>row?.id!==task.key+"|"+Number(row?.t)||row?.series!==task.key);
+  const structuralMismatch=metadataMismatch||rowKeyMismatch||findCandleGaps(rows,task.timeframe).length>0;
+  const invalidRawRows=raw.filter(row=>!isValidCandle(row,task.timeframe)||row?.id!==task.key+"|"+Number(row?.t)||row?.series!==task.key);
+  if(invalidRawRows.length||structuralMismatch){
+   await new Promise((resolve,reject)=>{let tx;try{tx=marketDB.transaction([ROWS,META],"readwrite")}catch(error){reject(error);return}const store=tx.objectStore(ROWS);for(const row of invalidRawRows)store.delete(row.id);const patch=structuralMismatch?{historyComplete:false,historyBoundaryReached:false,historyBoundaryStatus:"cache-integrity-mismatch",historyBoundaryProof:null,latestGapStatus:"pending",requestStatus:"cache-integrity-mismatch",cacheIntegrityStatus:"mismatch",structureVerified:false}:{cacheIntegrityStatus:"verified",structureVerified:true,cacheIntegrityIssues:[]};tx.objectStore(META).put({...meta,id:task.key,...patch,candleCount:rows.length,oldestTimestamp:rows[0]?.t??null,newestTimestamp:rows.at(-1)?.t??null,updatedAt:Date.now(),metadataReconciledAt:Date.now()});tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error||new Error("K-line metadata reconciliation failed"))});
   }
   const complete=!structuralMismatch&&!!meta&&meta.historyComplete===true&&isVerifiedHistoryBoundary(meta,task.key,rows,task.timeframe)&&rows.length>0&&
    rows.at(-1).t>=expectedLatestCandleTimestamp(task.timeframe)&&findCandleGaps(rows,task.timeframe).length===0;
@@ -207,8 +209,11 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
    rawRows=await readAll(marketDB,ROWS,"series",key);
    rows=normalize(rawRows.map(({id,series,...r})=>r),tf);
    meta=await readOne(marketDB,META,key)||{};
-   if(meta.candleCount!==rows.length||meta.oldestTimestamp!==(rows[0]?.t??null)||meta.newestTimestamp!==(rows.at(-1)?.t??null)||rawRows.length!==rows.length||findCandleGaps(rows,tf).length>0){
-    await new Promise((resolve,reject)=>{let tx;try{tx=marketDB.transaction([ROWS,META],"readwrite")}catch(error){reject(error);return}const store=tx.objectStore(ROWS);for(const row of rawRows)if(!isValidCandle(row,tf))store.delete(row.id);tx.objectStore(META).put({...meta,id:key,historyComplete:false,historyBoundaryReached:false,historyBoundaryStatus:"cache-integrity-mismatch",historyBoundaryProof:null,latestGapStatus:"pending",requestStatus:"cache-integrity-mismatch",cacheIntegrityStatus:"mismatch",structureVerified:false,candleCount:rows.length,oldestTimestamp:rows[0]?.t??null,newestTimestamp:rows.at(-1)?.t??null,updatedAt:Date.now(),metadataReconciledAt:Date.now()});tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error||new Error("K-line metadata reconciliation failed"))});
+   const rowKeyMismatch=rawRows.some(row=>row?.id!==key+"|"+Number(row?.t)||row?.series!==key);
+   const structuralMismatch=meta.candleCount!==rows.length||meta.oldestTimestamp!==(rows[0]?.t??null)||meta.newestTimestamp!==(rows.at(-1)?.t??null)||rowKeyMismatch||findCandleGaps(rows,tf).length>0;
+   const invalidRawRows=rawRows.filter(row=>!isValidCandle(row,tf)||row?.id!==key+"|"+Number(row?.t)||row?.series!==key);
+   if(invalidRawRows.length||structuralMismatch){
+    await new Promise((resolve,reject)=>{let tx;try{tx=marketDB.transaction([ROWS,META],"readwrite")}catch(error){reject(error);return}const store=tx.objectStore(ROWS);for(const row of invalidRawRows)store.delete(row.id);const patch=structuralMismatch?{historyComplete:false,historyBoundaryReached:false,historyBoundaryStatus:"cache-integrity-mismatch",historyBoundaryProof:null,latestGapStatus:"pending",requestStatus:"cache-integrity-mismatch",cacheIntegrityStatus:"mismatch",structureVerified:false}:{cacheIntegrityStatus:"verified",structureVerified:true,cacheIntegrityIssues:[]};tx.objectStore(META).put({...meta,id:key,...patch,candleCount:rows.length,oldestTimestamp:rows[0]?.t??null,newestTimestamp:rows.at(-1)?.t??null,updatedAt:Date.now(),metadataReconciledAt:Date.now()});tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error||new Error("K-line metadata reconciliation failed"))});
     meta=await readOne(marketDB,META,key)||meta;
    }
   });
