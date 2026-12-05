@@ -771,6 +771,31 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   }catch(e){if(current(token))onState({symbol,contract,timeframe,count:candles.length,historyComplete:complete,status:"cache-read-failed",error:String(e?.message||e)});return false}
  }
  async function refresh(){if(stopped||!contract||!canWork())return false;const key=keyOf(contract,timeframe);if(backfillJobs.has(key)||(queueRunning&&!completed.has(key)))return true;return updateLatest(contract,timeframe,selection,true)}
+ let allSeriesRefreshPromise=null;
+ async function refreshAll(){
+  if(stopped||!canWork())return {total:0,updated:0,failed:0,skipped:true};
+  if(allSeriesRefreshPromise)return allSeriesRefreshPromise;
+  const plan=buildPatrolPlan(instruments,symbol,timeframe);
+  const job=(async()=>{
+   let cursor=0,updated=0,failed=0;
+   onState({status:"latest-patrol-started",total:plan.length,concurrency:2});
+   const worker=async()=>{
+    while(cursor<plan.length&&canWork()&&!stopped){
+     const task=plan[cursor++];
+     let ok=false;
+     try{ok=await updateLatest(task.contract,task.timeframe,null,true)}catch(error){ok=false;onState({status:"latest-patrol-series-failed",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,error:String(error?.message||error)})}
+     if(ok)updated++;else failed++;
+     onState({status:"latest-patrol-progress",symbol:task.symbol,timeframe:task.timeframe,completed:updated+failed,total:plan.length,updated,failed});
+    }
+   };
+   await Promise.all(Array.from({length:Math.min(2,plan.length)},worker));
+   const result={total:plan.length,updated,failed,interrupted:cursor<plan.length};
+   onState({status:"latest-patrol-finished",...result});
+   return result;
+  })().finally(()=>{if(allSeriesRefreshPromise===job)allSeriesRefreshPromise=null});
+  allSeriesRefreshPromise=job;
+  return job;
+ }
  function suspend(){paused=true;if(ws)wsRecoveryPending=true;if(wsRecoveryRetryTimer){clearTimeout(wsRecoveryRetryTimer);wsRecoveryRetryTimer=0}if(historyRoundTimer){clearTimeout(historyRoundTimer);historyRoundTimer=0}if(historyRetryTimer){clearTimeout(historyRetryTimer);historyRetryTimer=0}if(cacheRetryTimer){clearTimeout(cacheRetryTimer);cacheRetryTimer=0}for(const controller of requestControllers)controller.abort("page-hidden");closeWS();void flushPendingWrites()}
  function resume(){
   if(stopped||isHidden())return false;
