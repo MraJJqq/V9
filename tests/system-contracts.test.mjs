@@ -356,3 +356,17 @@ test("each foreground K-line refresh triggers a full-history cache audit without
   assert.match(completeCheck, /findCandleGaps\(rows,task\.timeframe\)/);
   assert.match(backfill, /if\(!canSchedule\(\)\|\|running\)return runPromise/);
 });
+
+
+test("five-minute Gate latest patrol checks all 22 instruments across all five periods with bounded concurrency", async () => {
+  const controller = await source("kline/gate-kline-controller.js");
+  const runtime = await source("modules/v9-runtime.js");
+  assert.match(controller, /async function refreshAll\(\)/);
+  assert.match(controller, /buildPatrolPlan\(instruments,symbol,timeframe\)/);
+  assert.match(controller, /updateLatest\(task\.contract,task\.timeframe,null,true\)/);
+  assert.match(controller, /Math\.min\(2,plan\.length\)/);
+  assert.match(controller, /latest-patrol-finished/);
+  assert.match(runtime, /controller\.refreshAll\(\)/);
+  assert.match(controller, /const TIMEFRAMES=Object\.freeze\(\["1H","2H","4H","8H","D"\]\)/);
+  assert.match(controller, /if\(INSTRUMENTS\.length!==22/);
+});
