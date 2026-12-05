@@ -331,7 +331,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
  async function reconcileLatestSeries(task,backDB,marketDB,signal){
   const {symbol,contract,timeframe:tf,key}=task,seriesOwner=owner+"-latest-open|"+key;
   let lease=false,renewTimer=0;
-  while(canSchedule()&&!signal.aborted&&!lease){
+  while(canSchedule()&&!signal.signal.aborted&&!lease){
    lease=await acquireLease(backDB,seriesOwner,key);
    if(!lease)await new Promise(resolve=>setTimeout(resolve,100));
   }
@@ -339,19 +339,19 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
   renewTimer=setInterval(()=>{void renewLease(backDB,seriesOwner,key).then(ok=>{if(!ok){signal.abort("latest-series-lease-lost");emit({status:"latest-series-lease-lost",key})}}).catch(error=>{signal.abort("latest-series-lease-error");emit({status:"latest-series-lease-error",key,error:String(error?.message||error)})})},20000);
   try{
    const local=normalize((await readAll(marketDB,ROWS,"series",key)).map(({id,series,...row})=>row),tf);
-   if(!canSchedule()||signal.aborted)return {interrupted:true};
+   if(!canSchedule()||signal.signal.aborted)return {interrupted:true};
    const expected=expectedLatestCandleTimestamp(tf),step=STEP[tf];
-   let incoming=await fetchRows(contract,tf,signal,undefined,undefined,local.length?3:PAGE);
+   let incoming=await fetchRows(contract,tf,signal.signal,undefined,undefined,local.length?3:PAGE);
    if(!incoming.length||incoming.at(-1).t<expected)throw new Error("Gate latest response is stale or empty");
    if(local.length&&local.at(-1).t+step<incoming.at(-1).t){
-    const tail=await fetchRange(contract,tf,local.at(-1).t+step,incoming.at(-1).t,signal);
+    const tail=await fetchRange(contract,tf,local.at(-1).t+step,incoming.at(-1).t,signal.signal);
     incoming=merge(incoming,tail);
    }
    let combined=merge(local,incoming);
    const recentFloor=local.length?Math.max(incoming[0].t,local.at(-1).t-2*step):incoming[0].t;
    for(const gap of findCandleGaps(combined,tf).filter(item=>item.to>=recentFloor-step)){
     if(gap.misaligned||gap.missingCount<1)throw new Error("Latest K-line tail timestamps are misaligned");
-    const patch=await fetchRange(contract,tf,gap.from,gap.to,signal);
+    const patch=await fetchRange(contract,tf,gap.from,gap.to,signal.signal);
     if(!patch.length)throw new Error("Gate returned an empty latest-tail repair range");
     incoming=merge(incoming,patch);
     combined=merge(local,incoming);
