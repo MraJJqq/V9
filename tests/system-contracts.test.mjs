@@ -331,6 +331,7 @@ test("backfill no longer starts a competing periodic latest-candle patrol", asyn
   const backfill = await source("kline/backfill/v9-backfill-system.js");
   const start = backfill.slice(backfill.indexOf("async function start()"), backfill.indexOf("async function exportDiagnostics()"));
   assert.doesNotMatch(start, /startPostClosePatrol\(\)/);
+  assert.doesNotMatch(backfill, /reconcileLatest|latest-open-sweep|post-close-reconciliation/);
   assert.match(start, /runTaskWithSeriesLease/);
 });
 
