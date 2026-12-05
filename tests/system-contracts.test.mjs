@@ -278,14 +278,14 @@ test("V9 startup checks the local cache once and symbol rotation never owns the 
   const runtime = await source("modules/v9-runtime.js");
   const backfill = await source("kline/backfill/v9-backfill-system.js");
   const startup = runtime.slice(runtime.indexOf("void Promise.resolve(selectSymbol(sessionQueue[logoIndex].symbol,true))"), runtime.indexOf("sendTimeframeState();startSymbolRotation()"));
-  assert.match(startup, /\.finally\(\(\)=>backfill\.start\(\)\)/);
+  assert.match(startup, /\.finally\(\(\)=>backfill\.reconcileLatest\(\)\)/);
   const rotation = runtime.slice(runtime.indexOf("function beginTransition("), runtime.indexOf("function requestTransition("));
   assert.match(rotation, /controller\.select\(/);
   assert.doesNotMatch(rotation, /backfill\.(start|suspend|resume|destroy)\(/);
   const suspend = runtime.slice(runtime.indexOf("function suspendRuntime("), runtime.indexOf("function resumeRuntime("));
   assert.match(suspend, /controller\.suspend\(\);backfill\.suspend\(\)/);
   const resume = runtime.slice(runtime.indexOf("function resumeRuntime("), runtime.indexOf("function teardown("));
-  assert.ok(resume.indexOf("controller.resume()") >= 0 && resume.indexOf("controller.resume()") < resume.indexOf("backfill.resume()"));
+  assert.ok(resume.indexOf("controller.resume()") >= 0 && resume.indexOf("controller.resume()") < resume.indexOf("backfill.reconcileLatest()"));
   assert.match(backfill, /const MARKET_DB="vegas-v9-market-cache".*BACKFILL_DB="vegas-v9-backfill"/);
   assert.match(backfill, /if\(!canSchedule\(\)\|\|running\)return runPromise/);
 });
