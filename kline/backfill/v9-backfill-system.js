@@ -266,7 +266,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
   if(!canWork())return {interrupted:true};
   if(findCandleGaps(rows,tf).length||rows.at(-1).t<expected)throw new Error("Final continuity/latest verification failed");
   // Every patrol inspects every local row. Gate's full historical OHLCV audit is
-  // performed on first validation, after structural damage, and at most once per day.
+  // performed on first validation, after structural damage, and at most once per week.
   // This preserves source reconciliation without downloading the entire history every five minutes.
   const fullHistoryAuditDue=forceFullHistoryAudit||!Number.isFinite(meta.fullHistoryGateVerifiedAt)||
     Date.now()-meta.fullHistoryGateVerifiedAt>=HISTORY_SOURCE_AUDIT_INTERVAL;
