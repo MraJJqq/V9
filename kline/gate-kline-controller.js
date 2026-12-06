@@ -787,7 +787,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    }
    await Promise.all(Array.from({length:concurrency},()=>worker()));
    pendingHistory=plan.some(task=>!completed.has(task.key)&&!failed.has(task.key));
-   onState({status:"gap-patrol-completed",checked,total,concurrency,completed:completed.size,failed:failed.size,interrupted:interrupted||!canWork()||dbRetryAt>Date.now()});
+   onState({status:"gap-patrol-completed",checked,total,concurrency,completed:completed.size,failed:failed.size,failedSeries:[...failed.entries()].map(([key,error])=>({key,error})),interrupted:interrupted||!canWork()||dbRetryAt>Date.now()});
   }finally{
    queueRunning=false;
    if(queueRestartRequested&&canWork()){queueRestartRequested=false;void runHistoryQueue()}
