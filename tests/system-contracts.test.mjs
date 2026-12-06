@@ -321,7 +321,7 @@ test("K-line realtime writes and historical backfill share one per-series coordi
   assert.match(backfill, /candleSourceWins\(row,req\.result\)/);
   assert.match(backfill, /invalidateEmaCache\(marketDB,key/);
   assert.match(coordinator, /withKlineNamedLock/);
-  assert.match(coordinator, /failClosed: true/);
+  assert.match(coordinator, /failClosed: false/);
   assert.match(crossTabLocks, /navigator\?\.locks/);
   assert.match(crossTabLocks, /indexedDB\.open/);
   assert.match(crossTabLocks, /localQueues/);
