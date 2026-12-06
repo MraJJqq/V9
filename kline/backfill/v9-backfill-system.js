@@ -111,6 +111,7 @@ async function removeUnpairedTwoHourRows(marketDB,key,validTimes){return withKli
 async function verifyTwoHourSources(plan,backDB,marketDB,emit,failed,onSeriesUpdated){
  const contracts=[...new Set(plan.map(task=>task.contract))];
  for(const contract of contracts){
+  try{
   const oneKey=keyOf(contract,"1H"),twoKey=keyOf(contract,"2H");
   const [oneRaw,twoRaw,oneTask,oneMeta]=await Promise.all([readAll(marketDB,ROWS,"series",oneKey),readAll(marketDB,ROWS,"series",twoKey),readOne(backDB,TASKS,oneKey),readOne(marketDB,META,oneKey)]);
   const hourly=normalize(oneRaw.map(({id,series,...row})=>row),"1H"),expected=normalize(aggregateComplete2H(hourly),"2H"),expectedTimes=new Set(expected.map(row=>row.t));
@@ -145,6 +146,11 @@ async function verifyTwoHourSources(plan,backDB,marketDB,emit,failed,onSeriesUpd
    await stageAndMerge(backDB,marketDB,twoKey,"2H",[],{historyComplete:false,latestGapStatus:"pending",requestStatus:sourceIncomplete?"two-hour-source-verification-deferred":"two-hour-source-verification-failed",lastError:message});
   }
   emit({status:"backfill-two-hour-source-check",contract,verified,verificationStatus:!oneHourSourceVerified||!expected.length?"source-incomplete":(verified?"verified":"mismatch"),oneHourSourceVerified,oneHourRows:hourly.length,twoHourRows:actual.length,expectedRows:expected.length,correctedRows:corrections.length,removedUnpairedRows,checkedRows:checked,missingOrExtra,mismatches});
+  }catch(error){
+   const twoKey=keyOf(contract,"2H");
+   failed.push(twoKey);
+   emit({status:"backfill-two-hour-source-check-failed",contract,key:twoKey,error:String(error?.message||error)});
+  }
  }
 }
 
