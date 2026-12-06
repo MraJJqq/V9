@@ -161,7 +161,7 @@ export function requestGateJSON(url, {
             clearTimeout(timer);
             signal?.removeEventListener("abort", forwardAbort);
           }
-        }, seriesKey);
+        }, signal);
         return { rows: result, requestedAt };
       } catch (error) {
         lastError = error;
