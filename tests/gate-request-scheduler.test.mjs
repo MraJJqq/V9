@@ -57,6 +57,20 @@ test("latest requests take priority over queued historical requests", async () =
   assert.deepEqual(order, ["latest", "history"]);
 });
 
+test("identical requests for one source series share one in-flight Gate fetch", async () => {
+  let calls = 0;
+  const fetchImpl = async () => {
+    calls++;
+    await new Promise(resolve => setTimeout(resolve, 5));
+    return response([{ t: 3 }]);
+  };
+  const first = requestGateJSON("https://gate.test/deduped", { fetchImpl, seriesKey: "dedupe-series" });
+  const second = requestGateJSON("https://gate.test/deduped", { fetchImpl, seriesKey: "dedupe-series", priority: "latest" });
+  const [a, b] = await Promise.all([first, second]);
+  assert.equal(calls, 1);
+  assert.deepEqual(a.rows, b.rows);
+});
+
 test("shared Gate scheduler retries 429 responses and honors aborts", async () => {
   let attempts = 0;
   const retried = await requestGateJSON("https://gate.test/retry", {
