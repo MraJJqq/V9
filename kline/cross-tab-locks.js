@@ -4,6 +4,7 @@ const LOCK_STORE = "locks";
 const LEASE_MS = 90000;
 const RENEW_MS = 20000;
 const localQueues = new Map();
+class CoordinationUnavailableError extends Error { constructor(cause) { super("IndexedDB cross-tab coordination unavailable", { cause }); this.name = "CoordinationUnavailableError"; } }
 
 function openLockDB() {
   if (typeof indexedDB === "undefined") return Promise.reject(new Error("IndexedDB unavailable for cross-tab coordination"));
@@ -88,8 +89,8 @@ export function createLeaseLockRunner({
 }
 
 const runWithIndexedDBLease = createLeaseLockRunner({
-  acquireLease: (id, owner, expiresAt) => transactLease(id, owner, expiresAt),
-  renewLease: (id, owner, expiresAt) => transactLease(id, owner, expiresAt),
+  acquireLease: async (id, owner, expiresAt) => { try { return await transactLease(id, owner, expiresAt); } catch (error) { throw new CoordinationUnavailableError(error); } },
+  renewLease: async (id, owner, expiresAt) => { try { return await transactLease(id, owner, expiresAt); } catch (error) { throw new CoordinationUnavailableError(error); } },
   releaseLease: (id, owner) => transactLease(id, owner, 0, true)
 });
 
@@ -97,7 +98,10 @@ export async function withKlineNamedLock(name, work, { signal } = {}) {
   const lockName = String(name);
   const locks = globalThis.navigator?.locks;
   if (locks?.request) return locks.request(lockName, { mode: "exclusive", signal }, () => work(signal));
-  if (typeof indexedDB !== "undefined") return runWithIndexedDBLease(lockName, work, signal);
+  if (typeof indexedDB !== "undefined") {
+    try { return await runWithIndexedDBLease(lockName, work, signal); }
+    catch (error) { if (!(error instanceof CoordinationUnavailableError)) throw error; }
+  }
 
   const previous = localQueues.get(lockName) || Promise.resolve();
   let release;
