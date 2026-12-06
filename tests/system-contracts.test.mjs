@@ -326,7 +326,7 @@ test("K-line realtime writes and historical backfill share one per-series coordi
 test("historical candle mutations invalidate EMA metadata until a verified rebuild", async () => {
   const controller = await source("kline/gate-kline-controller.js");
   const backfill = await source("kline/backfill/v9-backfill-system.js");
-  assert.match(controller, /EMA_VERSION=2/);
+  assert.match(controller, /EMA_VERSION=3/);
   assert.match(controller, /meta\.valid!==true/);
   assert.match(controller, /valid:true,candleCount:rows\.length/);
   assert.match(backfill, /valid:false,invalidatedAt:Date\.now\(\)/);
