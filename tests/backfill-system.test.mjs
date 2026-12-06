@@ -108,7 +108,11 @@ test("independent backfill scans all five periods, preserves valid rows, and nev
  const system=createV9BackfillSystem({instruments:[{symbol:"SIM",gateContract:"SIM_USDT"}],isHidden:()=>false,onSeriesUpdated:async detail=>{updated.push(detail);return {emaUpdated:true,emaVerified:true}},verifySeries:async()=>{verifyCalls++;return true},onState:s=>events.push(s)});
  try{
   await system.start();
-  const result=events.find(event=>event.status==="backfill-finished");
+  assert.ok(events.some(event=>event.status==="backfill-series-failed"&&event.retryPending===true),"a single patrol must leave an unconfirmed Gate history boundary pending");
+  const realNow=Date.now;
+  Date.now=()=>realNow()+60000;
+  try{await system.start()}finally{Date.now=realNow}
+  const result=events.filter(event=>event.status==="backfill-finished").at(-1);
   assert.ok(result,JSON.stringify(events));
   assert.equal(result.total,5);
   assert.equal(result.failed,0,JSON.stringify(events.filter(x=>x.status.includes("failed"))));
