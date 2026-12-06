@@ -7,12 +7,14 @@ import { expectedLatestCandleTimestamp } from "../kline/gate-kline-controller.js
 const hour = 3600;
 test("historical completion requires a series-bound proof anchored to the actual oldest candle", () => {
  const key="gate-usdt:SIM_USDT:4H",tf="4H",oldest=14400;
- const proof={version:1,seriesKey:key,timeframe:tf,oldestTimestamp:oldest,method:"gate-api-empty-multi-window-confirmed",verifiedAt:Date.now(),probeWindows:[{from:14200,to:14399},{from:14000,to:14199}],emptyWindows:2};
+ const firstVerifiedAt=Date.now()-60000,proof={version:2,seriesKey:key,timeframe:tf,oldestTimestamp:oldest,method:"gate-api-empty-multi-window-confirmed",firstVerifiedAt,verifiedAt:Date.now(),confirmationRounds:2,probeWindows:[{from:14200,to:14399},{from:14000,to:14199}],emptyWindows:2};
  const meta={historyBoundaryReached:true,historyBoundaryStatus:proof.method,historyBoundaryProof:proof};
  assert.equal(isVerifiedHistoryBoundary(meta,key,[candle(oldest)],tf),true);
  assert.equal(isVerifiedHistoryBoundary(meta,"gate-usdt:OTHER_USDT:4H",[candle(oldest)],tf),false);
  assert.equal(isVerifiedHistoryBoundary(meta,key,[candle(oldest+3600)],tf),false);
  assert.equal(isVerifiedHistoryBoundary({...meta,historyBoundaryProof:{...proof,emptyWindows:1}},key,[candle(oldest)],tf),false);
+ const legacyProof={...proof,version:1};delete legacyProof.firstVerifiedAt;delete legacyProof.confirmationRounds;
+ assert.equal(isVerifiedHistoryBoundary({...meta,historyBoundaryProof:legacyProof},key,[candle(oldest)],tf),false,"legacy single-round Gate boundary proofs must be rechecked");
  assert.equal(isVerifiedHistoryBoundary({...meta,historyBoundaryProof:{...proof,timeframe:"1H"}},key,[candle(oldest)],tf),false);
  assert.equal(isVerifiedHistoryBoundary({historyBoundaryReached:true,historyBoundaryStatus:proof.method},key,[candle(oldest)],tf),false);
 });
