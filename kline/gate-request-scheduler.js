@@ -150,12 +150,6 @@ export function requestGateJSON(url, {
   if (signal?.aborted) return Promise.reject(abortError(signal));
   if (typeof fetchImpl !== "function") return Promise.reject(new Error("Fetch is unavailable"));
   const dedupeKey = seriesKey ? String(seriesKey) + "|" + url : null;
-  if (dedupeKey && !_crossTabManaged) {
-    return withCrossTabRequestCache(dedupeKey, lockSignal => requestGateJSON(url, {
-      signal: lockSignal, priority, seriesKey, timeoutMs, maxAttempts, shouldContinue, fetchImpl,
-      _crossTabManaged: true
-    }), signal);
-  }
   const existing = dedupeKey ? inFlightRequests.get(dedupeKey) : null;
   if (existing?.controller.signal.aborted) inFlightRequests.delete(dedupeKey);
   if (existing && !existing.controller.signal.aborted) {
@@ -169,6 +163,12 @@ export function requestGateJSON(url, {
       pump();
     }
     return subscribe(existing, signal);
+  }
+  if (dedupeKey && !_crossTabManaged) {
+    return withCrossTabRequestCache(dedupeKey, lockSignal => requestGateJSON(url, {
+      signal: lockSignal, priority, seriesKey, timeoutMs, maxAttempts, shouldContinue, fetchImpl,
+      _crossTabManaged: true
+    }), signal);
   }
   const sharedController = new AbortController();
   const entry = { controller: sharedController, subscribers: 0, settled: false, promise: null, task: null };
