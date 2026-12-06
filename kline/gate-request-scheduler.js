@@ -12,6 +12,7 @@ let slotCursor = 0;
 const queue = [];
 const activeSeries = new Set();
 const inFlightRequests = new Map();
+const crossTabRequests = new Map();
 const concurrency = DEFAULT_CONCURRENCY;
 
 function abortError(signal) {
@@ -165,10 +166,19 @@ export function requestGateJSON(url, {
     return subscribe(existing, signal);
   }
   if (dedupeKey && !_crossTabManaged) {
-    return withCrossTabRequestCache(dedupeKey, lockSignal => requestGateJSON(url, {
+    const outerExisting = crossTabRequests.get(dedupeKey);
+    if (outerExisting?.controller.signal.aborted) crossTabRequests.delete(dedupeKey);
+    if (outerExisting && !outerExisting.controller.signal.aborted) return subscribe(outerExisting, signal);
+    const controller = new AbortController();
+    const entry = { controller, subscribers: 0, settled: false, promise: null, task: null };
+    entry.promise = withCrossTabRequestCache(dedupeKey, lockSignal => requestGateJSON(url, {
       signal: lockSignal, priority, seriesKey, timeoutMs, maxAttempts, shouldContinue, fetchImpl,
       _crossTabManaged: true
-    }), signal);
+    }), controller.signal);
+    crossTabRequests.set(dedupeKey, entry);
+    const cleanupOuter = () => { entry.settled = true; if (crossTabRequests.get(dedupeKey) === entry) crossTabRequests.delete(dedupeKey); };
+    entry.promise.then(cleanupOuter, cleanupOuter);
+    return subscribe(entry, signal);
   }
   const sharedController = new AbortController();
   const entry = { controller: sharedController, subscribers: 0, settled: false, promise: null, task: null };
