@@ -300,10 +300,13 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
    historyAuditPatch={fullHistoryGateVerifiedAt:Date.now(),fullHistoryGateVerifiedCount:gateHistory.length,fullHistoryGateFingerprint:fingerprintRows(gateHistory)};
   }
   const persisted=await withKlineSeriesLock(key,async()=>normalize((await readAll(marketDB,ROWS,"series",key)).map(({id,series,...row})=>row),tf));
-  const localExpected=rows.filter(row=>row.t<=expected);
+  let localExpected=rows.filter(row=>row.t<=expected);
   const persistedRange=persisted.filter(row=>row.t>=rows[0].t&&row.t<=expected);
-  if(persistedRange.length!==localExpected.length||!persistedRange.every((row,index)=>sameOHLCV(row,localExpected[index]))||
+  if(persistedRange.length!==localExpected.length||persistedRange.some((row,index)=>row.t!==localExpected[index]?.t)||
      findCandleGaps(persisted,tf).length||persisted.at(-1).t<expected)throw new Error("Persisted full-local-history verification failed");
+  const concurrentNewerRows=persistedRange.filter((row,index)=>!sameOHLCV(row,localExpected[index]));
+  if(concurrentNewerRows.some(row=>!candleSourceWins(row,localExpected.find(item=>item.t===row.t))))throw new Error("Persisted full-local-history verification failed: unexplained concurrent OHLCV conflict");
+  if(concurrentNewerRows.length){rows=mergePreserve(rows,persistedRange,tf);localExpected=rows.filter(row=>row.t<=expected)}
   const emaCheck=await verifySeries(task);
   if(emaCheck===false||(emaCheck&&typeof emaCheck==="object"&&(emaCheck.emaVerified===false||emaCheck.emaUpdated===false)))throw new Error("EMA cache verification failed after local-history scan");
   if(!boundary){
