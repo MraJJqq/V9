@@ -379,6 +379,7 @@ test("each foreground K-line refresh scans all local history while Gate source r
 
 test("five-minute Gate latest patrol checks all 22 instruments across all five periods with bounded concurrency", async () => {
   const controller = await source("kline/gate-kline-controller.js");
+  const backfill = await source("kline/backfill/v9-backfill-system.js");
   const runtime = await source("modules/v9-runtime.js");
   assert.match(controller, /async function refreshAll\(\)/);
   assert.match(controller, /buildPatrolPlan\(instruments,symbol,timeframe\)/);
