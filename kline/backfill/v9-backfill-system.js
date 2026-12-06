@@ -389,7 +389,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
         const attempt=(prior?.attempt||0)+1,nextRetryAt=Date.now()+retryDelay(attempt);
         failed.push(task.key);
         await writeTask(backDB,{id:task.key,...task,status:"failed",historyCursor:result.historyCursor,attempt,nextRetryAt,lastError:"Historical boundary requires an independent second verification",updatedAt:Date.now()});
-        emit({status:"backfill-history-boundary-pending",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,nextRetryAt});
+        emit({status:"backfill-series-failed",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,error:"Historical boundary requires an independent second verification",retryPending:true,nextRetryAt});
         continue;
        }
        if(result?.more){
