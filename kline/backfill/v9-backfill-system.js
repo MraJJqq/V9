@@ -1,9 +1,10 @@
-import { aggregate2H, buildPatrolPlan, candleSourceWins, expectedLatestCandleTimestamp, findCandleGaps, isValidCandle, twoHourRangeWindows } from "../gate-kline-controller.js?v=v9-local-kline-20261206-1";
+import { aggregate2H, buildPatrolPlan, candleSourceWins, expectedLatestCandleTimestamp, findCandleGaps, isValidCandle, twoHourRangeWindows } from "../gate-kline-controller.js?v=v9-local-kline-20261206-2";
 import { withKlineSeriesLock } from "../series-coordinator.js";
+import { requestGateJSON } from "../gate-request-scheduler.js?v=v9-kline-coordination-20261206-3";
 
 const MARKET_DB="vegas-v9-market-cache", MARKET_VERSION=3, BACKFILL_DB="vegas-v9-backfill", BACKFILL_VERSION=2;
 const ROWS="candleRows", META="seriesMeta", TASKS="tasks", STAGING="staging", LOCKS="locks";
-const API="https://api.gateio.ws/api/v4/futures/usdt", PAGE=2000, CONCURRENCY=2;
+const API="https://api.gateio.ws/api/v4/futures/usdt", PAGE=2000, CONCURRENCY=2, HISTORY_SOURCE_AUDIT_INTERVAL=7*24*60*60*1000;
 const TF=Object.freeze(["1H","2H","4H","8H","D"]);
 const STEP=Object.freeze({"1H":3600,"2H":7200,"4H":14400,"8H":28800,"D":86400});
 const INTERVAL=Object.freeze({"1H":"1h","2H":"1h","4H":"4h","8H":"8h","D":"1d"});
@@ -30,8 +31,9 @@ function openMarketDB(){return openDB(MARKET_DB,MARKET_VERSION,db=>{if(!db.objec
 function readAll(db,store,index,key){return new Promise((resolve,reject)=>{let tx;try{tx=db.transaction([store],"readonly")}catch(e){reject(e);return}const source=index?tx.objectStore(store).index(index):tx.objectStore(store),req=index?source.getAll(key):source.getAll();req.onsuccess=()=>resolve(req.result||[]);req.onerror=()=>reject(req.error||tx.error);tx.onabort=()=>reject(tx.error||new Error("IndexedDB read aborted"))})}
 function readOne(db,store,key){return new Promise((resolve,reject)=>{let tx;try{tx=db.transaction([store],"readonly")}catch(e){reject(e);return}const req=tx.objectStore(store).get(key);req.onsuccess=()=>resolve(req.result||null);req.onerror=()=>reject(req.error||tx.error);tx.onabort=()=>reject(tx.error||new Error("IndexedDB read aborted"))})}
 function writeTask(db,task){return new Promise((resolve,reject)=>{let tx;try{tx=db.transaction([TASKS],"readwrite")}catch(e){reject(e);return}const record={...task,id:task.id||task.key||keyOf(task.contract,task.timeframe)};if(!record.id){reject(new Error("Backfill task missing stable key: "+JSON.stringify(task)));try{tx.abort()}catch(_){}return}tx.objectStore(TASKS).put(record);tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error||new Error("Backfill task save failed"))})}
-function request(url,signal){
- return (async()=>{let last;for(let attempt=0;attempt<5;attempt++){if(signal?.aborted)throw new Error("Backfill request aborted");const controller=new AbortController(),timer=setTimeout(()=>controller.abort("timeout"),15000);const abort=()=>controller.abort(signal.reason||"paused");signal?.addEventListener("abort",abort,{once:true});if(signal?.aborted)abort();const requestStartedAt=Date.now();try{const res=await fetch(url,{cache:"no-store",headers:{Accept:"application/json"},signal:controller.signal});if(res.status===408||res.status===429||res.status>=500){const e=new Error("Gate HTTP "+res.status);e.retryable=true;e.retryAfter=res.headers?.get?.("Retry-After");throw e}if(!res.ok)throw new Error("Gate HTTP "+res.status);const body=await res.json();if(!Array.isArray(body))throw new Error("Gate returned non-array candlesticks");return body.map(row=>{if(Array.isArray(row)){const stamped=row.slice();stamped._restRequestedAt=requestStartedAt;return stamped}return {...row,_restRequestedAt:requestStartedAt}})}catch(e){last=e;if(signal?.aborted)throw e;const retryable=e.retryable||e instanceof TypeError||controller.signal.aborted;if(!retryable||attempt===4)throw e;const n=Number(e.retryAfter),date=Date.parse(e.retryAfter||"");const delay=Number.isFinite(n)&&n>0?Math.min(30000,n*1000):Number.isFinite(date)?Math.max(0,Math.min(30000,date-Date.now())):Math.min(8000,1000*2**attempt);await new Promise(r=>setTimeout(r,delay))}finally{clearTimeout(timer);signal?.removeEventListener("abort",abort)}}throw last||new Error("Gate request failed")})()
+async function request(url,signal,priority="history",seriesKey=null){
+ const {rows,requestedAt}=await requestGateJSON(url,{signal,priority,seriesKey,shouldContinue:()=>!signal?.aborted});
+ return rows.map(row=>{if(Array.isArray(row)){const stamped=row.slice();stamped._restRequestedAt=requestedAt;return stamped}return {...row,_restRequestedAt:requestedAt}});
 }
 function urlFor(contract,tf,from,to,limit){
  const interval=INTERVAL[tf],timezone=tf==="D"?"&timezone=utc8":"";
@@ -41,23 +43,23 @@ function urlFor(contract,tf,from,to,limit){
  if(limit!==undefined)q+="&limit="+limit;
  return API+"/candlesticks"+q+timezone;
 }
-async function fetchRows(contract,tf,signal,from,to,limit){
- if(tf!=="2H")return normalize(await request(urlFor(contract,tf,from,to,limit),signal),tf);
- if(from===undefined){const hourly=normalize(await request(urlFor(contract,"1H",undefined,undefined,Math.min(PAGE,Math.max(4,(limit||3)*2+2))),signal),"1H");return aggregateComplete2H(hourly)}
- const hourly=normalize(await request(urlFor(contract,"1H",from,to),signal),"1H");return normalize(aggregateComplete2H(hourly),"2H");
+async function fetchRows(contract,tf,signal,from,to,limit,priority="history",seriesKey=keyOf(contract,tf==="2H"?"1H":tf)){
+ if(tf!=="2H")return normalize(await request(urlFor(contract,tf,from,to,limit),signal,priority,seriesKey),tf);
+ if(from===undefined){const hourly=normalize(await request(urlFor(contract,"1H",undefined,undefined,Math.min(PAGE,Math.max(4,(limit||3)*2+2))),signal,priority,seriesKey),"1H");return aggregateComplete2H(hourly)}
+ const hourly=normalize(await request(urlFor(contract,"1H",from,to),signal,priority,seriesKey),"1H");return normalize(aggregateComplete2H(hourly),"2H");
 }
 function assertCoverage(rows,tf,from,to){
  const step=STEP[tf],off=offset(tf),present=new Set(rows.map(r=>r.t));
  const first=Math.ceil((from-off)/step)*step+off;
  for(let t=first;t<=to;t+=step)if(!present.has(t))throw new Error("Gate range incomplete at "+t);
 }
-async function fetchRange(contract,tf,from,to,signal){
+async function fetchRange(contract,tf,from,to,signal,seriesKey=keyOf(contract,tf==="2H"?"1H":tf)){
  const rows=[];if(to<from)return rows;
  if(tf==="2H"){
-  for(const w of twoHourRangeWindows(from,to)){const hourly=normalize(await request(urlFor(contract,"1H",w.from,w.to),signal),"1H");const part=aggregateComplete2H(hourly);rows.push(...part)}
+  for(const w of twoHourRangeWindows(from,to)){const hourly=normalize(await request(urlFor(contract,"1H",w.from,w.to),signal,"history",seriesKey),"1H");const part=aggregateComplete2H(hourly);rows.push(...part)}
  }else{
   const step=STEP[tf];let cursor=from;
-  while(cursor<=to){const end=Math.min(to,cursor+(PAGE-1)*step),part=normalize(await request(urlFor(contract,tf,cursor,end),signal),tf);if(!part.length)throw new Error("Gate history gap could not be filled");rows.push(...part);const next=part.at(-1).t+step;if(next<=cursor)throw new Error("Gate range pagination stalled");cursor=next}
+  while(cursor<=to){const end=Math.min(to,cursor+(PAGE-1)*step),part=normalize(await request(urlFor(contract,tf,cursor,end),signal,"history",seriesKey),tf);if(!part.length)throw new Error("Gate history gap could not be filled");rows.push(...part);const next=part.at(-1).t+step;if(next<=cursor)throw new Error("Gate range pagination stalled");cursor=next}
  }
  const result=merge(rows);assertCoverage(result,tf,from,to);return result;
 }
@@ -195,7 +197,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
  const emit=s=>{try{onState(s)}catch(_){}};
  const canWork=()=>canSchedule()&&!leaseLost;
   async function runTask(task,backDB,marketDB){
-  const {symbol,contract,timeframe:tf,key}=task;const staged=await readAll(backDB,STAGING,"series",key);if(staged.length)await stageAndMerge(backDB,marketDB,key,tf,staged.map(({id,series,...row})=>row));let rawRows=[],rows=[],meta={};
+  const {symbol,contract,timeframe:tf,key}=task;let forceFullHistoryAudit=false;const staged=await readAll(backDB,STAGING,"series",key);if(staged.length)await stageAndMerge(backDB,marketDB,key,tf,staged.map(({id,series,...row})=>row));let rawRows=[],rows=[],meta={};
   await withKlineSeriesLock(key,async()=>{
    rawRows=await readAll(marketDB,ROWS,"series",key);
    rows=normalize(rawRows.map(({id,series,...r})=>r),tf);
@@ -204,6 +206,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
    const structuralMismatch=meta.candleCount!==rows.length||meta.oldestTimestamp!==(rows[0]?.t??null)||meta.newestTimestamp!==(rows.at(-1)?.t??null)||rowKeyMismatch||findCandleGaps(rows,tf).length>0;
    const invalidRawRows=rawRows.filter(row=>!isValidCandle(row,tf)||row?.id!==key+"|"+Number(row?.t)||row?.series!==key);
    if(invalidRawRows.length||structuralMismatch){
+     forceFullHistoryAudit=true;
     await new Promise((resolve,reject)=>{let tx;try{tx=marketDB.transaction([ROWS,META],"readwrite")}catch(error){reject(error);return}const store=tx.objectStore(ROWS);for(const row of invalidRawRows)store.delete(row.id);const patch=structuralMismatch?{historyComplete:false,historyBoundaryReached:false,historyBoundaryStatus:"cache-integrity-mismatch",historyBoundaryProof:null,latestGapStatus:"pending",requestStatus:"cache-integrity-mismatch",cacheIntegrityStatus:"mismatch",structureVerified:false}:{cacheIntegrityStatus:"verified",structureVerified:true,cacheIntegrityIssues:[]};tx.objectStore(META).put({...meta,id:key,...patch,candleCount:rows.length,oldestTimestamp:rows[0]?.t??null,newestTimestamp:rows.at(-1)?.t??null,updatedAt:Date.now(),metadataReconciledAt:Date.now()});tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error||new Error("K-line metadata reconciliation failed"))});
     meta=await readOne(marketDB,META,key)||meta;
    }
@@ -214,7 +217,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
    }
   await stageAndMerge(backDB,marketDB,key,tf,[],{historyComplete:false,latestGapStatus:"pending",requestStatus:"backfill-running"});
   const latestIsFresh=(meta.requestStatus==="latest-verified"||meta.requestStatus==="latest-data-updated-independent")&&Number.isFinite(meta.updatedAt)&&Date.now()-meta.updatedAt<60000&&rows.length>0&&rows.at(-1).t>=expectedLatestCandleTimestamp(tf);
-  const latest=latestIsFresh?[]:await fetchRows(contract,tf,abort.signal,undefined,undefined,rows.length?3:PAGE);
+  const latest=latestIsFresh?[]:await fetchRows(contract,tf,abort.signal,undefined,undefined,rows.length?3:PAGE,"latest");
   rows=merge(rows,latest);if(latest.length)await stageAndMerge(backDB,marketDB,key,tf,latest);
   let gaps=findCandleGaps(rows,tf);
   if(gaps.length){
@@ -233,7 +236,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
   if(last===undefined)throw new Error("Gate returned no candles for "+contract+" "+tf);
   if(last<expected){const tail=await fetchRange(contract,tf,last+step,expected,abort.signal);await stageAndMerge(backDB,marketDB,key,tf,tail);rows=mergePreserve(rows,tail,tf)}
   if(findCandleGaps(rows,tf).length||rows.at(-1).t<expected)throw new Error("Latest/internal gap verification failed");
-  let boundary=false,boundaryStatus="not-yet-confirmed",boundaryProof=null;
+  let boundary=isVerifiedHistoryBoundary(meta,key,rows,tf),boundaryStatus=boundary?(meta.historyBoundaryStatus||"verified-existing-proof"):"not-yet-confirmed",boundaryProof=boundary?meta.historyBoundaryProof:null;
   if(!boundary&&canWork()){
    const oldest=rows[0].t;
    if(oldest<=offset(tf)){boundary=true;boundaryStatus="epoch-floor-reached";boundaryProof={version:1,seriesKey:key,timeframe:tf,oldestTimestamp:oldest,method:boundaryStatus,verifiedAt:Date.now(),probeWindows:[],emptyWindows:0}}
@@ -262,47 +265,54 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
   }
   if(!canWork())return {interrupted:true};
   if(findCandleGaps(rows,tf).length||rows.at(-1).t<expected)throw new Error("Final continuity/latest verification failed");
-  // Every full patrol re-reads the complete cached history range from Gate. Local
-  // completion metadata is never treated as proof that historical OHLCV is current.
-  const historyFrom=rows[0].t;
-  const gateHistory=await fetchRange(contract,tf,historyFrom,expected,abort.signal);
-  if(!gateHistory.length)throw new Error("Gate full-history verification returned no candles");
-  const gateTimes=new Set(gateHistory.map(row=>row.t));
-  const localInRange=rows.filter(row=>row.t>=historyFrom&&row.t<=expected);
-  const sourceChanged=localInRange.length!==gateHistory.length||gateHistory.some((row,index)=>!sameOHLCV(localInRange[index],row));
-  if(sourceChanged){
-   await stageAndMerge(backDB,marketDB,key,tf,gateHistory,{historyComplete:false,latestGapStatus:"pending",requestStatus:"full-history-source-reconciled"},true);
-   await withKlineSeriesLock(key,()=>new Promise((resolve,reject)=>{
-    let tx;try{tx=marketDB.transaction([ROWS,META],"readwrite")}catch(error){reject(error);return}
-    const store=tx.objectStore(ROWS),metaStore=tx.objectStore(META),rowsReq=store.index("series").getAll(key),metaReq=metaStore.get(key);
-    let all=null,metaValue=null,rowsReady=false,metaReady=false;
-    const finish=()=>{
-     if(!rowsReady||!metaReady)return;
-     for(const row of all)if(row.t>=historyFrom&&row.t<=expected&&!gateTimes.has(row.t))store.delete(row.id);
-     const kept=all.filter(row=>!(row.t>=historyFrom&&row.t<=expected&&!gateTimes.has(row.t))&&isValidCandle(row,tf)).sort((a,b)=>a.t-b.t);
-     metaStore.put({...metaValue,id:key,candleCount:kept.length,oldestTimestamp:kept[0]?.t??null,newestTimestamp:kept.at(-1)?.t??null,updatedAt:Date.now()});
-    };
-    rowsReq.onsuccess=()=>{all=rowsReq.result||[];rowsReady=true;finish()};
-    metaReq.onsuccess=()=>{metaValue=metaReq.result||{};metaReady=true;finish()};
-    rowsReq.onerror=metaReq.onerror=()=>{try{tx.abort()}catch(_){}};
-    tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error||new Error("Full-history stale-row reconciliation failed"));
-   }));
+  // Every patrol inspects every local row. Gate's full historical OHLCV audit is
+  // performed on first validation, after structural damage, and at most once per week.
+  // This preserves source reconciliation without downloading the entire history every five minutes.
+  const fullHistoryAuditDue=forceFullHistoryAudit||!Number.isFinite(meta.fullHistoryGateVerifiedAt)||
+    Date.now()-meta.fullHistoryGateVerifiedAt>=HISTORY_SOURCE_AUDIT_INTERVAL;
+  let historyAuditPatch={};
+  if(fullHistoryAuditDue){
+   const historyFrom=rows[0].t,gateHistory=await fetchRange(contract,tf,historyFrom,expected,abort.signal);
+   if(!gateHistory.length)throw new Error("Gate full-history verification returned no candles");
+   const gateTimes=new Set(gateHistory.map(row=>row.t));
+   const localInRange=rows.filter(row=>row.t>=historyFrom&&row.t<=expected);
+   const sourceChanged=localInRange.length!==gateHistory.length||gateHistory.some((row,index)=>!sameOHLCV(localInRange[index],row));
+   if(sourceChanged){
+    await stageAndMerge(backDB,marketDB,key,tf,gateHistory,{historyComplete:false,latestGapStatus:"pending",requestStatus:"full-history-source-reconciled"},true);
+    rows=[...rows.filter(row=>row.t<historyFrom||row.t>expected),...gateHistory].sort((a,b)=>a.t-b.t);
+    await withKlineSeriesLock(key,()=>new Promise((resolve,reject)=>{
+     let tx;try{tx=marketDB.transaction([ROWS,META],"readwrite")}catch(error){reject(error);return}
+     const store=tx.objectStore(ROWS),metaStore=tx.objectStore(META),rowsReq=store.index("series").getAll(key),metaReq=metaStore.get(key);
+     let all=null,metaValue=null,rowsReady=false,metaReady=false;
+     const finish=()=>{
+      if(!rowsReady||!metaReady)return;
+      for(const row of all)if(row.t>=historyFrom&&row.t<=expected&&!gateTimes.has(row.t))store.delete(row.id);
+      const kept=all.filter(row=>!(row.t>=historyFrom&&row.t<=expected&&!gateTimes.has(row.t))&&isValidCandle(row,tf)).sort((a,b)=>a.t-b.t);
+      metaStore.put({...metaValue,id:key,candleCount:kept.length,oldestTimestamp:kept[0]?.t??null,newestTimestamp:kept.at(-1)?.t??null,updatedAt:Date.now()});
+     };
+     rowsReq.onsuccess=()=>{all=rowsReq.result||[];rowsReady=true;finish()};
+     metaReq.onsuccess=()=>{metaValue=metaReq.result||{};metaReady=true;finish()};
+     rowsReq.onerror=metaReq.onerror=()=>{try{tx.abort()}catch(_){}};
+     tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error||new Error("Full-history stale-row reconciliation failed"));
+    }));
+   }
+   historyAuditPatch={fullHistoryGateVerifiedAt:Date.now(),fullHistoryGateVerifiedCount:gateHistory.length,fullHistoryGateFingerprint:fingerprintRows(gateHistory)};
   }
   const persisted=await withKlineSeriesLock(key,async()=>normalize((await readAll(marketDB,ROWS,"series",key)).map(({id,series,...row})=>row),tf));
-  const persistedRange=persisted.filter(row=>row.t>=historyFrom&&row.t<=expected);
-  if(persistedRange.length!==gateHistory.length||!persistedRange.every((row,index)=>sameOHLCV(row,gateHistory[index]))||findCandleGaps(persisted,tf).length||persisted.at(-1).t<expected)throw new Error("Persisted full-history Gate verification failed");
+  const localExpected=rows.filter(row=>row.t<=expected);
+  const persistedRange=persisted.filter(row=>row.t>=rows[0].t&&row.t<=expected);
+  if(persistedRange.length!==localExpected.length||!persistedRange.every((row,index)=>sameOHLCV(row,localExpected[index]))||
+     findCandleGaps(persisted,tf).length||persisted.at(-1).t<expected)throw new Error("Persisted full-local-history verification failed");
   const emaCheck=await verifySeries(task);
-  if(emaCheck===false||(emaCheck&&typeof emaCheck==="object"&&(emaCheck.emaVerified===false||emaCheck.emaUpdated===false)))throw new Error("EMA cache verification failed after full-history Gate scan");
+  if(emaCheck===false||(emaCheck&&typeof emaCheck==="object"&&(emaCheck.emaVerified===false||emaCheck.emaUpdated===false)))throw new Error("EMA cache verification failed after local-history scan");
   if(!boundary){
-   await stageAndMerge(backDB,marketDB,key,tf,[],{historyBoundaryReached:false,historyComplete:false,historyBoundaryStatus:meta.historyBoundaryStatus||"not-yet-confirmed",latestGapStatus:"clear",requestStatus:"history-page-saved",lastError:null});
+   await stageAndMerge(backDB,marketDB,key,tf,[],{historyBoundaryReached:false,historyComplete:false,historyBoundaryStatus:meta.historyBoundaryStatus||"not-yet-confirmed",latestGapStatus:"clear",requestStatus:"history-page-saved",lastError:null,...historyAuditPatch});
    return {more:true,historyCursor:rows[0].t,symbol,contract,timeframe:tf,count:rows.length};
   }
   if(!boundaryProof||boundaryProof.seriesKey!==key||boundaryProof.timeframe!==tf||boundaryProof.oldestTimestamp!==rows[0].t)throw new Error("Historical boundary proof does not match the persisted series");
-   const patch={historyBoundaryReached:true,historyBoundaryStatus:boundaryStatus,historyBoundaryProof:boundaryProof,historyComplete:true,latestGapStatus:"clear",requestStatus:"history-complete-verified",lastError:null};
+   const patch={historyBoundaryReached:true,historyBoundaryStatus:boundaryStatus,historyBoundaryProof:boundaryProof,historyComplete:true,latestGapStatus:"clear",requestStatus:"history-complete-verified",lastError:null,...historyAuditPatch};
   await stageAndMerge(backDB,marketDB,key,tf,[],patch);
-  let handoff={emaUpdated:true,emaVerified:true};
-  if(sourceChanged){handoff=await onSeriesUpdated({contract,timeframe:tf,key,reason:"history-backfill-source-correction"});if(handoff?.emaUpdated===false)throw new Error("EMA cache update or independent verification failed after K-line backfill");}
-  return {symbol,contract,timeframe:tf,count:persisted.length,boundaryReached:true,cacheFingerprint:fingerprintRows(persisted),emaVerified:handoff?.emaVerified===true||handoff?.emaUpdated===true||emaCheck===true};
+  return {symbol,contract,timeframe:tf,count:persisted.length,boundaryReached:true,cacheFingerprint:fingerprintRows(persisted),emaVerified:emaCheck===true||emaCheck?.emaVerified===true||emaCheck?.emaUpdated===true};
  }
  async function runTaskWithSeriesLease(task,backDB,marketDB){
   const seriesOwner=owner+"|"+task.key;

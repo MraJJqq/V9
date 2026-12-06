@@ -120,6 +120,8 @@ test("independent backfill scans all five periods, preserves valid rows, and nev
   assert.ok(verifyCalls>=5,"every completed series must independently verify its EMA cache after the Gate history scan");
   assert.ok(updated.some(item=>item.reason==="two-hour-unpaired-cleanup"),"2H cleanup must refresh the 2H EMA series");
   const callbacksAfterFirstRun=updated.length;
+  const firstFullHistoryAuditAt=(await readOne("seriesMeta",seeded.key)).fullHistoryGateVerifiedAt;
+  assert.ok(Number.isFinite(firstFullHistoryAuditAt),"first full Gate source audit must be persisted");
   const verifyCallsBeforeRestart=verifyCalls;
   await system.start();
   assert.equal(events.filter(x=>x.status==="backfill-series-skipped").length,0,"a completed local cache must never bypass the fresh full-history Gate scan");
@@ -128,7 +130,8 @@ test("independent backfill scans all five periods, preserves valid rows, and nev
   assert.equal(verifyCalls-verifyCallsBeforeRestart,5,"every series must verify its EMA cache after the fresh full-history Gate scan");
   const verifyCallsAfterRestart=verifyCalls;
   await system.start();
-  assert.equal(verifyCalls-verifyCallsAfterRestart,5,"every subsequent full scan must re-fetch and verify the complete historical range");
+  assert.equal(verifyCalls-verifyCallsAfterRestart,5,"every patrol must still independently verify EMA after inspecting local history");
+  assert.equal((await readOne("seriesMeta",seeded.key)).fullHistoryGateVerifiedAt,firstFullHistoryAuditAt,"unchanged full Gate history must not be downloaded again on every patrol");
   const sourceCheck=events.find(x=>x.status==="backfill-two-hour-source-check");
   assert.equal(sourceCheck.verified,true,JSON.stringify(sourceCheck));
   assert.equal(sourceCheck.removedUnpairedRows,1,"stale incomplete 2H candle must be removed after complete 1H source verification");
@@ -352,7 +355,7 @@ test("failed tasks are attempted on every full scan regardless of retry backoff"
   assert.ok(!events.some(event=>event.status==="backfill-series-skipped"),"failed or completed local task state must never bypass a fresh Gate scan");
   assert.ok(!events.some(event=>event.status==="backfill-series-deferred"),"retry backoff must not suppress an explicit full scan");
   assert.ok(requests.some(url=>url.includes("interval=4h"))&&requests.some(url=>url.includes("interval=8h")),"both failed tasks must retry Gate requests immediately on the new scan");
-  assert.equal(events.filter(event=>event.status==="backfill-series-failed").length,5,"failed requests remain failed rather than being falsely promoted to completed");
+  assert.equal(events.filter(event=>event.status==="backfill-series-failed").length,4,"four independently fetchable series remain failed; 2H correctly defers until its 1H source is complete");
   assert.equal((await readOne("candleRows",completeKey+"|"+(t+1))),null,"invalid cached rows must be removed during cache revalidation");
   const backDB=await openBackfillDB();
   const task=await new Promise((resolve,reject)=>{const tx=backDB.transaction(["tasks"],"readonly"),req=tx.objectStore("tasks").get(completeKey);req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error)});

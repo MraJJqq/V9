@@ -168,10 +168,13 @@ if ("const repaired=await repairGaps(c,tf,merged);" not in delegated_block or
 backfill_source = (ROOT / "kline/backfill/v9-backfill-system.js").read_text(encoding="utf-8")
 if "updateEmaCache" in backfill_source or "emaRows" in backfill_source[backfill_source.find("async function stageAndMerge"):backfill_source.find("function retryDelay")]:
     fail("independent backfill must not update EMA rows or EMA metadata")
-if "createV9BackfillSystem" not in runtime or "enableHistoryBackfill:false" not in runtime or "function runKlineMaintenance(){if(destroyed||isRuntimeHidden())return;void controller.refreshAll();void backfill.requestFullScan()}" not in runtime or "refreshCardQuotes();runKlineMaintenance()" not in runtime:
-    fail("runtime must start latest-candle patrol and independent full-history backfill concurrently")
-if "void controller.resume();void controller.refreshAll();void backfill.resume()" not in runtime:
-    fail("page resume must restart latest-candle patrol and independent full-history backfill without serial dependency")
+if ("createV9BackfillSystem" not in runtime or "enableHistoryBackfill:false" not in runtime or
+        "maintenance=createKlineMaintenanceCoordinator({controller,backfill,isHidden:isRuntimeHidden})" not in runtime or
+        "function runKlineMaintenance(){if(destroyed||isRuntimeHidden())return;void maintenance.run()}" not in runtime or
+        "refreshCardQuotes();runKlineMaintenance()" not in runtime):
+    fail("runtime must coordinate latest-candle updates and independent full-history backfill through one maintenance lifecycle")
+if "maintenance.suspend()" not in runtime or "void maintenance.resume()" not in runtime:
+    fail("page lifecycle must suspend and resume both K-line engines through the maintenance coordinator")
 if "newestTimestamp:candles.at(-1)?.t" not in controller:
     fail("controller must expose the actual newest cached candle timestamp")
 if "PAGE=2000" not in controller:
@@ -205,8 +208,8 @@ if "discardedLegacyArray" not in controller:
 # All static CSS/JS entry resources use one cache-busting release token.
 STATIC_ASSET_VERSION = "v9-static-20261203-20"
 KLINE_SYNC_VERSION = "v9-local-kline-20261205-2"
-CONTROLLER_SYNC_VERSION = "v9-local-kline-20261206-1"
-APP_UPDATE_VERSION = "v9-20261206-2"
+CONTROLLER_SYNC_VERSION = "v9-local-kline-20261206-2"
+APP_UPDATE_VERSION = "v9-20261206-3"
 static_versions = set()
 static_version_sources = {}
 for page in html_files:
@@ -259,8 +262,11 @@ if "history-page-saved" not in controller or "historyRoundTimer" not in controll
     fail("historical pagination must rotate fairly across all series")
 if "independent recalculation mismatch" not in controller or "const recalculatedEma=calculateEmaRows(rows)" not in controller:
     fail("persisted EMA values must be independently recalculated before verification")
-if "res.status===408" not in controller or "retryAfter" not in controller:
-    fail("Gate request retry must handle HTTP 408 and Retry-After")
+scheduler = (ROOT / "kline/gate-request-scheduler.js").read_text(encoding="utf-8")
+if "status === 408" not in scheduler or "retryAfter" not in scheduler or "RETRYABLE_STATUS" not in scheduler:
+    fail("shared Gate request scheduler must retry HTTP 408/429/5xx and honor Retry-After")
+if "gate-request-scheduler.js?v=v9-kline-coordination-20261206-3" not in controller or "gate-request-scheduler.js?v=v9-kline-coordination-20261206-3" not in backfill:
+    fail("both K-line engines must load the same current shared Gate scheduler release")
 if "persistRepairTask" not in controller or 'id:"repairTask|"+key' not in controller:
     fail("failed repair tasks are not persisted in IndexedDB")
 if "scheduleHistoryRetry" not in controller or "historyRetryTimer" not in controller:
