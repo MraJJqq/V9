@@ -310,7 +310,7 @@ test("K-line realtime writes and historical backfill share one per-series coordi
   assert.match(controller, /withKlineSeriesLock\(key,\(\)=>writeUnlocked/);
   assert.match(controller, /withKlineSeriesLock\(key,async\(\)=>/);
   assert.match(backfill, /withKlineSeriesLock\(key,\(\)=>stageAndMergeUnlocked/);
-  assert.match(backfill, /withKlineSeriesLock\(task\.key,async\(\)=>/);
+  assert.match(backfill, /withKlineSeriesLock\(key,async\(\)=>/);
   assert.match(backfill, /withKlineSeriesLock\(key,async\(\)=>/);
   assert.match(backfill, /candleSourceWins\(row,req\.result\)/);
   assert.match(backfill, /invalidateEmaCache\(marketDB,key/);
