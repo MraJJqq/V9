@@ -166,9 +166,9 @@ function releaseLease(db,owner,id="global"){return lockRequest(db,"readwrite",st
 function retryDelay(attempt){return Math.min(300000,30000*2**Math.min(4,Math.max(0,attempt||0)))}
 export function isVerifiedHistoryBoundary(meta,key=null,rows=null,tf=null){
  const proof=meta?.historyBoundaryProof;
- if(meta?.historyBoundaryReached!==true||!isValidHistoryBoundaryProof(proof,{key,timeframe:tf,oldestTimestamp:Array.isArray(rows)?normalize(rows,proof?.timeframe)[0]?.t??null:null,status:meta?.historyBoundaryStatus}))return false;
+ if(meta?.historyBoundaryReached!==true||!proof)return false;
  if(Array.isArray(rows)){const valid=normalize(rows,proof.timeframe);if(!valid.length||valid[0].t!==proof.oldestTimestamp)return false}
- return true;
+ return isValidHistoryBoundaryProof(proof,{key,timeframe:tf,oldestTimestamp:Array.isArray(rows)?proof.oldestTimestamp:null,status:meta?.historyBoundaryStatus});
 }
 
 export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUpdated=()=>{},verifySeries=async()=>true,isHidden=()=>document.hidden}={}){
