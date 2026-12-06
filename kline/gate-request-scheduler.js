@@ -43,11 +43,15 @@ function retryDelay(error, attempt) {
   return Math.min(8000, 1000 * 2 ** attempt);
 }
 
-function withCrossTabSlot(work) {
+function withCrossTabSlot(work, seriesKey) {
   const locks = globalThis.navigator?.locks;
-  if (!locks?.request) return work();
-  const slot = slotCursor++ % concurrency;
-  return locks.request("vegas-v9-gate-rest-slot-" + slot, { mode: "exclusive" }, work);
+  const withSlot = () => {
+    if (!locks?.request) return work();
+    const slot = slotCursor++ % concurrency;
+    return locks.request("vegas-v9-gate-rest-slot-" + slot, { mode: "exclusive" }, work);
+  };
+  if (!locks?.request || !seriesKey) return withSlot();
+  return locks.request("vegas-v9-gate-series-" + encodeURIComponent(String(seriesKey)), { mode: "exclusive" }, withSlot);
 }
 
 function pump() {
@@ -156,7 +160,7 @@ export function requestGateJSON(url, {
             clearTimeout(timer);
             signal?.removeEventListener("abort", forwardAbort);
           }
-        });
+        }, seriesKey);
         return { rows: result, requestedAt };
       } catch (error) {
         lastError = error;
