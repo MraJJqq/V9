@@ -154,7 +154,8 @@ export function requestGateJSON(url, {
   if (typeof fetchImpl !== "function") return Promise.reject(new Error("Fetch is unavailable"));
   const dedupeKey = seriesKey ? String(seriesKey) + "|" + url : null;
   const existing = dedupeKey ? inFlightRequests.get(dedupeKey) : null;
-  if (existing) {
+  if (existing?.controller.signal.aborted) inFlightRequests.delete(dedupeKey);
+  if (existing && !existing.controller.signal.aborted) {
     const nextPriority = PRIORITY[priority] ?? PRIORITY.history;
     if (existing.task && nextPriority < existing.task.priority) {
       if (existing.task.active && existing.task.countedHistory && nextPriority === 0) {
