@@ -71,6 +71,22 @@ test("identical requests for one source series share one in-flight Gate fetch", 
   assert.deepEqual(a.rows, b.rows);
 });
 
+test("wrapped fetch implementations use the shared request path and recent response cache", async () => {
+  let calls = 0;
+  const fetchImpl = async () => {
+    calls++;
+    return response([{ t: 99 }]);
+  };
+  const first = await requestGateJSON("https://gate.test/wrapped-fetch-cache", {
+    fetchImpl, seriesKey: "wrapped-fetch-cache"
+  });
+  const second = await requestGateJSON("https://gate.test/wrapped-fetch-cache", {
+    fetchImpl, seriesKey: "wrapped-fetch-cache"
+  });
+  assert.deepEqual(first.rows, second.rows);
+  assert.equal(calls, 1, "a recent identical response should be reused after the first request settles");
+});
+
 test("aborting one deduplicated caller does not cancel another active caller", async () => {
   let calls = 0;
   let startedResolve;
