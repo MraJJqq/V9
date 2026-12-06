@@ -189,6 +189,7 @@ function calculateEmaRows(rows,tf){
 }
 async function ensureEmaSeries(key,rows,db){
  if(!Array.isArray(rows)||!rows.length||!db)return false;
+ const tf=key.slice(key.lastIndexOf(":")+1);
  const cached=await readEmaSeries(key,rows,db);if(cached)return cached;
  return new Promise((resolve,reject)=>{
   let tx;try{tx=db.transaction([EMA_STORE,META_STORE],"readwrite")}catch(error){reject(error);return}
@@ -216,6 +217,7 @@ async function ensureEmaSeries(key,rows,db){
 }
 async function readEmaSeries(key,rows,db){
  if(!Array.isArray(rows)||!rows.length||!db)return null;
+ const tf=key.slice(key.lastIndexOf(":")+1);
  return new Promise(resolve=>{
   let tx,meta=null,records=null,ready=0,finished=false;
   const done=()=>{
@@ -1015,7 +1017,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    for(const period of EMA_PERIODS){
     let invalid=0;
     for(let i=0;i<rows.length;i++){
-     const record=emaByTime.get(rows[i].t),value=record?.["e"+period],shouldExist=i>=period-1;
+     const record=emaByTime.get(rows[i].t),value=record?.["e"+period],closedIndex=isClosedCandle(rows[i],task.timeframe)?i:i-1,shouldExist=closedIndex>=period-1;
      if(!record||record.sourceClose!==rows[i].c||(shouldExist?!(Number.isFinite(value)&&value>0):value!==null))invalid++;
     }
     emaErrors[String(period)]=invalid;
@@ -1023,7 +1025,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    const emaSignatureMatches=!!emaMeta&&emaMeta.version===EMA_VERSION&&emaMeta.candleCount===rows.length&&
     emaMeta.oldestTimestamp===(rows[0]?.t??null)&&emaMeta.newestTimestamp===(rows.at(-1)?.t??null)&&
     emaMeta.newestClose===(rows.at(-1)?.c??null)&&emaMeta.sourceSignature===emaSourceSignature(rows);
-   const recalculatedEma=calculateEmaRows(rows,tf);
+   const recalculatedEma=calculateEmaRows(rows,task.timeframe);
    for(const period of EMA_PERIODS){const expected=recalculatedEma.get(period);for(let i=0;i<rows.length;i++){const actual=emaByTime.get(rows[i].t)?.["e"+period],target=expected?.[i];if(!Number.isFinite(target)?actual!==null:(!Number.isFinite(actual)||Math.abs(actual-target)>Math.max(1e-10,Math.abs(target)*1e-10)))emaErrors[String(period)]++}}
    const emaVerified=emaSignatureMatches&&emaRows.length===rows.length&&Object.values(emaErrors).every(count=>count===0);
    const metaCountMatches=!!meta&&meta.candleCount===rows.length;
