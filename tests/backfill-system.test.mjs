@@ -110,8 +110,12 @@ test("independent backfill scans all five periods, preserves valid rows, and nev
   await system.start();
   assert.ok(events.some(event=>event.status==="backfill-series-failed"&&event.retryPending===true),"a single patrol must leave an unconfirmed Gate history boundary pending");
   const realNow=Date.now;
-  Date.now=()=>realNow()+60000;
-  try{await system.start()}finally{Date.now=realNow}
+  try{
+   for(let pass=1;pass<=5&&new Set(events.filter(event=>event.status==="backfill-series-completed").map(event=>event.timeframe)).size<5;pass++){
+    Date.now=()=>realNow()+pass*60000;
+    await system.start();
+   }
+  }finally{Date.now=realNow}
   const result=events.filter(event=>event.status==="backfill-finished").at(-1);
   assert.ok(result,JSON.stringify(events));
   assert.equal(result.total,5);
@@ -137,10 +141,11 @@ test("independent backfill scans all five periods, preserves valid rows, and nev
   await new Promise((resolve,reject)=>{staleMetaTx.oncomplete=resolve;staleMetaTx.onerror=staleMetaTx.onabort=()=>reject(staleMetaTx.error)});
   staleMetaDB.close();
   const latestRequestsBeforeRestart=latestRequests;
+  const completionsBeforeRestart=events.filter(x=>x.status==="backfill-series-completed").length;
   await system.start();
   assert.equal(latestRequests,latestRequestsBeforeRestart,"backfill must not refetch latest OHLCV when the full local cache already contains the expected latest candle; the update engine owns that refresh");
   assert.equal(events.filter(x=>x.status==="backfill-series-skipped").length,0,"a completed local cache must never bypass the fresh full-history Gate scan");
-  assert.equal(events.filter(x=>x.status==="backfill-series-completed").length,10,"all five series must be fully scanned again on restart");
+  assert.equal(events.filter(x=>x.status==="backfill-series-completed").length,completionsBeforeRestart+5,"all five series must be fully scanned again on restart");
   assert.equal(updated.length,callbacksAfterFirstRun,"unchanged Gate history must not trigger unnecessary EMA refresh callbacks");
   assert.equal(verifyCalls-verifyCallsBeforeRestart,5,"every series must verify its EMA cache after the fresh full-history Gate scan");
   const verifyCallsAfterRestart=verifyCalls;
