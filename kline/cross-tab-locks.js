@@ -97,17 +97,14 @@ export async function withKlineNamedLock(name, work, { signal } = {}) {
   const lockName = String(name);
   const locks = globalThis.navigator?.locks;
   if (locks?.request) return locks.request(lockName, { mode: "exclusive", signal }, () => work(signal));
-  try {
-    return await runWithIndexedDBLease(lockName, work, signal);
-  } catch (error) {
-    if (typeof indexedDB !== "undefined") throw error;
-    const previous = localQueues.get(lockName) || Promise.resolve();
-    let release;
-    const gate = new Promise(resolve => { release = resolve; });
-    const tail = previous.catch(() => {}).then(() => gate);
-    localQueues.set(lockName, tail);
-    await previous.catch(() => {});
-    try { return await work(signal); }
-    finally { release(); if (localQueues.get(lockName) === tail) localQueues.delete(lockName); }
-  }
+  if (typeof indexedDB !== "undefined") return runWithIndexedDBLease(lockName, work, signal);
+
+  const previous = localQueues.get(lockName) || Promise.resolve();
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const tail = previous.catch(() => {}).then(() => gate);
+  localQueues.set(lockName, tail);
+  await previous.catch(() => {});
+  try { return await work(signal); }
+  finally { release(); if (localQueues.get(lockName) === tail) localQueues.delete(lockName); }
 }
