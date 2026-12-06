@@ -117,7 +117,7 @@ test("independent backfill scans all five periods, preserves valid rows, and nev
   assert.equal(await readOne("emaRows",seeded.key+"|"+seeded.t),null,"backfill must not write EMA rows directly");
   const ema=await readOne("emaRows","sentinel");
   assert.equal(ema.e12,777,"backfill must leave existing EMA storage untouched");
-  assert.ok(updated.length>=5,"completed and paged series must hand off through the controller callback");
+  assert.ok(verifyCalls>=5,"every completed series must independently verify its EMA cache after the Gate history scan");
   assert.ok(updated.some(item=>item.reason==="two-hour-unpaired-cleanup"),"2H cleanup must refresh the 2H EMA series");
   const callbacksAfterFirstRun=updated.length;
   const verifyCallsBeforeRestart=verifyCalls;
@@ -329,7 +329,7 @@ test("lease renewal failure aborts the current scan and automatically reacquires
 });
 
 
-test("failed tasks revalidate local cache before honoring retry backoff", async()=>{
+test("failed tasks are attempted on every full scan regardless of retry backoff", async()=>{
  const market=await openMarketDB(),back=await openBackfillDB(),now=Date.now(),t=expectedLatestCandleTimestamp("4H",now);
  const completeKey="gate-usdt:SIM_USDT:4H",deferredKey="gate-usdt:SIM_USDT:8H",retryAt=Date.now()+120000;
  await clearMarketSeries(market,[completeKey,deferredKey]);
@@ -349,10 +349,10 @@ test("failed tasks revalidate local cache before honoring retry backoff", async(
  const system=createV9BackfillSystem({instruments:[{symbol:"SIM",gateContract:"SIM_USDT"}],isHidden:()=>false,onState:s=>events.push(s)});
  try{
   await system.start();
-  assert.ok(events.some(event=>event.status==="backfill-series-skipped"&&event.timeframe==="4H"),"a previously failed task with a verified complete local cache must be promoted to completed");
-  assert.ok(!events.some(event=>event.status==="backfill-series-deferred"&&event.timeframe==="4H"));
-  assert.ok(events.some(event=>event.status==="backfill-series-deferred"&&event.timeframe==="8H"),"an incomplete failed cache must still respect its retry backoff");
-  assert.ok(!requests.some(url=>url.includes("interval=4h")||url.includes("interval=8h")),"verified or deferred series must not issue redundant Gate history requests");
+  assert.ok(!events.some(event=>event.status==="backfill-series-skipped"),"failed or completed local task state must never bypass a fresh Gate scan");
+  assert.ok(!events.some(event=>event.status==="backfill-series-deferred"),"retry backoff must not suppress an explicit full scan");
+  assert.ok(requests.some(url=>url.includes("interval=4h"))&&requests.some(url=>url.includes("interval=8h")),"both failed tasks must retry Gate requests immediately on the new scan");
+  assert.equal(events.filter(event=>event.status==="backfill-series-failed").length,5,"failed requests remain failed rather than being falsely promoted to completed");
   assert.equal((await readOne("candleRows",completeKey+"|"+(t+1))),null,"invalid cached rows must be removed during cache revalidation");
   const backDB=await openBackfillDB();
   const task=await new Promise((resolve,reject)=>{const tx=backDB.transaction(["tasks"],"readonly"),req=tx.objectStore("tasks").get(completeKey);req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error)});
@@ -396,12 +396,13 @@ test("one local cache-check failure is isolated to its series and does not abort
  const system=createV9BackfillSystem({instruments:[{symbol:"FAULT",gateContract:contract}],isHidden:()=>false,onState:event=>events.push(event)});
  try{
   await system.start();
-  assert.equal(injected,2,"the local cache read fault must affect both the initial cache check and retry-backoff inspection");
-  assert.equal(events.filter(event=>event.status==="backfill-series-cache-check-failed").length,1);
-  assert.equal(events.filter(event=>event.status==="backfill-series-cache-read-failed").length,1);
+  assert.equal(injected,1,"the local cache read fault must be isolated to its series during the direct full scan");
+  assert.equal(events.filter(event=>event.status==="backfill-series-cache-check-failed").length,0);
+  assert.equal(events.filter(event=>event.status==="backfill-series-cache-read-failed").length,0);
+  assert.equal(events.filter(event=>event.status==="backfill-series-failed").length,5,"each series failure must be recorded independently without aborting the patrol");
   assert.ok(events.some(event=>event.status==="backfill-finished"&&event.total===5),"the complete patrol must finish despite one cache-check failure");
   assert.equal(events.filter(event=>event.status==="backfill-engine-failed").length,0,"a per-series cache failure must not become an engine failure");
-  assert.ok(events.filter(event=>event.status==="backfill-series-deferred").length>=4,"remaining failed series must be inspected and deferred independently");
+  assert.ok(events.filter(event=>event.status==="backfill-series-failed").length>=4,"remaining failed series must be attempted independently");
  }finally{
   system.destroy();
   IDBIndex.prototype.getAll=originalGetAll;
