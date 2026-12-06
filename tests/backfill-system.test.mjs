@@ -122,12 +122,13 @@ test("independent backfill scans all five periods, preserves valid rows, and nev
   const callbacksAfterFirstRun=updated.length;
   const verifyCallsBeforeRestart=verifyCalls;
   await system.start();
-  assert.equal(events.filter(x=>x.status==="backfill-series-skipped").length,5,"verified completed series must be skipped on restart");
-  assert.equal(updated.length,callbacksAfterFirstRun,"a no-op restart must not trigger EMA refresh callbacks");
-  assert.equal(verifyCalls-verifyCallsBeforeRestart,5,"every completed series must re-verify its current EMA cache on each full scan");
+  assert.equal(events.filter(x=>x.status==="backfill-series-skipped").length,0,"a completed local cache must never bypass the fresh full-history Gate scan");
+  assert.equal(events.filter(x=>x.status==="backfill-series-completed").length,10,"all five series must be fully scanned again on restart");
+  assert.equal(updated.length,callbacksAfterFirstRun,"unchanged Gate history must not trigger unnecessary EMA refresh callbacks");
+  assert.equal(verifyCalls-verifyCallsBeforeRestart,5,"every series must verify its EMA cache after the fresh full-history Gate scan");
   const verifyCallsAfterRestart=verifyCalls;
   await system.start();
-  assert.equal(verifyCalls-verifyCallsAfterRestart,5,"unchanged full-history scans must still verify the current EMA cache without rewriting valid EMA rows");
+  assert.equal(verifyCalls-verifyCallsAfterRestart,5,"every subsequent full scan must re-fetch and verify the complete historical range");
   const sourceCheck=events.find(x=>x.status==="backfill-two-hour-source-check");
   assert.equal(sourceCheck.verified,true,JSON.stringify(sourceCheck));
   assert.equal(sourceCheck.removedUnpairedRows,1,"stale incomplete 2H candle must be removed after complete 1H source verification");
