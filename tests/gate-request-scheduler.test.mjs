@@ -31,7 +31,7 @@ test("shared Gate scheduler caps concurrency and serializes requests for one ser
 });
 
 test("latest requests take priority over queued historical requests", async () => {
-  const blockers = [deferred(), deferred(), deferred()];
+  const blockers = [deferred(), deferred()];
   let started = 0;
   const fetchImpl = async url => {
     if (url.includes("blocker")) {
@@ -44,7 +44,7 @@ test("latest requests take priority over queued historical requests", async () =
   const occupying = blockers.map((_, i) => requestGateJSON("https://gate.test/blocker-" + i, {
     fetchImpl, seriesKey: "blocker-" + i
   }));
-  while (started < 3) await new Promise(resolve => setTimeout(resolve, 0));
+  while (started < 2) await new Promise(resolve => setTimeout(resolve, 0));
   const order = [];
   const history = requestGateJSON("https://gate.test/history", {
     fetchImpl, priority: "history", seriesKey: "history"
