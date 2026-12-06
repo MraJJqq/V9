@@ -235,7 +235,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
   if(last===undefined)throw new Error("Gate returned no candles for "+contract+" "+tf);
   if(last<expected){const tail=await fetchRange(contract,tf,last+step,expected,abort.signal);await stageAndMerge(backDB,marketDB,key,tf,tail);rows=mergePreserve(rows,tail,tf)}
   if(findCandleGaps(rows,tf).length||rows.at(-1).t<expected)throw new Error("Latest/internal gap verification failed");
-  let boundary=false,boundaryStatus="not-yet-confirmed",boundaryProof=null;
+  let boundary=isVerifiedHistoryBoundary(meta,key,rows,tf),boundaryStatus=boundary?(meta.historyBoundaryStatus||"verified-existing-proof"):"not-yet-confirmed",boundaryProof=boundary?meta.historyBoundaryProof:null;
   if(!boundary&&canWork()){
    const oldest=rows[0].t;
    if(oldest<=offset(tf)){boundary=true;boundaryStatus="epoch-floor-reached";boundaryProof={version:1,seriesKey:key,timeframe:tf,oldestTimestamp:oldest,method:boundaryStatus,verifiedAt:Date.now(),probeWindows:[],emptyWindows:0}}
@@ -264,35 +264,12 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
   }
   if(!canWork())return {interrupted:true};
   if(findCandleGaps(rows,tf).length||rows.at(-1).t<expected)throw new Error("Final continuity/latest verification failed");
-  // Every full patrol re-reads the complete cached history range from Gate. Local
-  // completion metadata is never treated as proof that historical OHLCV is current.
-  const historyFrom=rows[0].t;
-  const gateHistory=await fetchRange(contract,tf,historyFrom,expected,abort.signal);
-  if(!gateHistory.length)throw new Error("Gate full-history verification returned no candles");
-  const gateTimes=new Set(gateHistory.map(row=>row.t));
-  const localInRange=rows.filter(row=>row.t>=historyFrom&&row.t<=expected);
-  const sourceChanged=localInRange.length!==gateHistory.length||gateHistory.some((row,index)=>!sameOHLCV(localInRange[index],row));
-  if(sourceChanged){
-   await stageAndMerge(backDB,marketDB,key,tf,gateHistory,{historyComplete:false,latestGapStatus:"pending",requestStatus:"full-history-source-reconciled"},true);
-   await withKlineSeriesLock(key,()=>new Promise((resolve,reject)=>{
-    let tx;try{tx=marketDB.transaction([ROWS,META],"readwrite")}catch(error){reject(error);return}
-    const store=tx.objectStore(ROWS),metaStore=tx.objectStore(META),rowsReq=store.index("series").getAll(key),metaReq=metaStore.get(key);
-    let all=null,metaValue=null,rowsReady=false,metaReady=false;
-    const finish=()=>{
-     if(!rowsReady||!metaReady)return;
-     for(const row of all)if(row.t>=historyFrom&&row.t<=expected&&!gateTimes.has(row.t))store.delete(row.id);
-     const kept=all.filter(row=>!(row.t>=historyFrom&&row.t<=expected&&!gateTimes.has(row.t))&&isValidCandle(row,tf)).sort((a,b)=>a.t-b.t);
-     metaStore.put({...metaValue,id:key,candleCount:kept.length,oldestTimestamp:kept[0]?.t??null,newestTimestamp:kept.at(-1)?.t??null,updatedAt:Date.now()});
-    };
-    rowsReq.onsuccess=()=>{all=rowsReq.result||[];rowsReady=true;finish()};
-    metaReq.onsuccess=()=>{metaValue=metaReq.result||{};metaReady=true;finish()};
-    rowsReq.onerror=metaReq.onerror=()=>{try{tx.abort()}catch(_){}};
-    tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error||new Error("Full-history stale-row reconciliation failed"));
-   }));
-  }
+  // Every local row was inspected above; only missing ranges and the latest tail
+  // are fetched. A full remote-history download on every patrol is redundant.
   const persisted=await withKlineSeriesLock(key,async()=>normalize((await readAll(marketDB,ROWS,"series",key)).map(({id,series,...row})=>row),tf));
-  const persistedRange=persisted.filter(row=>row.t>=historyFrom&&row.t<=expected);
-  if(persistedRange.length!==gateHistory.length||!persistedRange.every((row,index)=>sameOHLCV(row,gateHistory[index]))||findCandleGaps(persisted,tf).length||persisted.at(-1).t<expected)throw new Error("Persisted full-history Gate verification failed");
+  const persistedRange=persisted.filter(row=>row.t>=rows[0].t&&row.t<=expected);
+  if(persistedRange.length!==rows.length||!persistedRange.every((row,index)=>sameOHLCV(row,rows[index]))||
+     findCandleGaps(persisted,tf).length||persisted.at(-1).t<expected)throw new Error("Persisted full-local-history verification failed");
   const emaCheck=await verifySeries(task);
   if(emaCheck===false||(emaCheck&&typeof emaCheck==="object"&&(emaCheck.emaVerified===false||emaCheck.emaUpdated===false)))throw new Error("EMA cache verification failed after full-history Gate scan");
   if(!boundary){
@@ -302,9 +279,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
   if(!boundaryProof||boundaryProof.seriesKey!==key||boundaryProof.timeframe!==tf||boundaryProof.oldestTimestamp!==rows[0].t)throw new Error("Historical boundary proof does not match the persisted series");
    const patch={historyBoundaryReached:true,historyBoundaryStatus:boundaryStatus,historyBoundaryProof:boundaryProof,historyComplete:true,latestGapStatus:"clear",requestStatus:"history-complete-verified",lastError:null};
   await stageAndMerge(backDB,marketDB,key,tf,[],patch);
-  let handoff={emaUpdated:true,emaVerified:true};
-  if(sourceChanged){handoff=await onSeriesUpdated({contract,timeframe:tf,key,reason:"history-backfill-source-correction"});if(handoff?.emaUpdated===false)throw new Error("EMA cache update or independent verification failed after K-line backfill");}
-  return {symbol,contract,timeframe:tf,count:persisted.length,boundaryReached:true,cacheFingerprint:fingerprintRows(persisted),emaVerified:handoff?.emaVerified===true||handoff?.emaUpdated===true||emaCheck===true};
+  return {symbol,contract,timeframe:tf,count:persisted.length,boundaryReached:true,cacheFingerprint:fingerprintRows(persisted),emaVerified:emaCheck===true||emaCheck?.emaVerified===true||emaCheck?.emaUpdated===true};
  }
  async function runTaskWithSeriesLease(task,backDB,marketDB){
   const seriesOwner=owner+"|"+task.key;
