@@ -7,6 +7,7 @@ let active = 0;
 let sequence = 0;
 let slotCursor = 0;
 const queue = [];
+const activeSeries = new Set();
 const concurrency = DEFAULT_CONCURRENCY;
 
 function abortError(signal) {
@@ -50,23 +51,27 @@ function withCrossTabSlot(work) {
 function pump() {
   while (active < concurrency && queue.length) {
     queue.sort((a, b) => a.priority - b.priority || a.sequence - b.sequence);
-    const task = queue.shift();
+    const index = queue.findIndex(item => !item.seriesKey || !activeSeries.has(item.seriesKey));
+    if (index < 0) break;
+    const task = queue.splice(index, 1)[0];
     if (task.signal?.aborted) {
       task.reject(abortError(task.signal));
       continue;
     }
     active++;
+    if (task.seriesKey) activeSeries.add(task.seriesKey);
     Promise.resolve().then(task.run).then(task.resolve, task.reject).finally(() => {
       active--;
+      if (task.seriesKey) activeSeries.delete(task.seriesKey);
       pump();
     });
   }
 }
 
-function enqueue(run, signal, priority) {
+function enqueue(run, signal, priority, seriesKey) {
   if (signal?.aborted) return Promise.reject(abortError(signal));
   return new Promise((resolve, reject) => {
-    const task = { run, signal, priority: PRIORITY[priority] ?? PRIORITY.history, sequence: sequence++, resolve, reject };
+    const task = { run, signal, priority: PRIORITY[priority] ?? PRIORITY.history, sequence: sequence++, seriesKey, resolve, reject };
     const cancel = () => {
       const index = queue.indexOf(task);
       if (index >= 0) {
@@ -97,6 +102,7 @@ function enqueue(run, signal, priority) {
 export function requestGateJSON(url, {
   signal,
   priority = "history",
+  seriesKey = null,
   timeoutMs = REQUEST_TIMEOUT_MS,
   maxAttempts = MAX_ATTEMPTS,
   shouldContinue = () => true,
@@ -148,9 +154,9 @@ export function requestGateJSON(url, {
       }
     }
     throw lastError || new Error("Gate request failed");
-  }, signal, priority);
+  }, signal, priority, seriesKey);
 }
 
 export function gateRequestSchedulerState() {
-  return Object.freeze({ active, queued: queue.length, concurrency, crossTabSlots: concurrency });
+  return Object.freeze({ active, queued: queue.length, activeSeries: activeSeries.size, concurrency, crossTabSlots: concurrency });
 }
