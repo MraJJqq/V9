@@ -279,6 +279,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
    const sourceChanged=localInRange.length!==gateHistory.length||gateHistory.some((row,index)=>!sameOHLCV(localInRange[index],row));
    if(sourceChanged){
     await stageAndMerge(backDB,marketDB,key,tf,gateHistory,{historyComplete:false,latestGapStatus:"pending",requestStatus:"full-history-source-reconciled"},true);
+    rows=[...rows.filter(row=>row.t<historyFrom||row.t>expected),...gateHistory].sort((a,b)=>a.t-b.t);
     await withKlineSeriesLock(key,()=>new Promise((resolve,reject)=>{
      let tx;try{tx=marketDB.transaction([ROWS,META],"readwrite")}catch(error){reject(error);return}
      const store=tx.objectStore(ROWS),metaStore=tx.objectStore(META),rowsReq=store.index("series").getAll(key),metaReq=metaStore.get(key);
