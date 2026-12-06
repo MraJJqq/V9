@@ -168,11 +168,26 @@ export function requestGateJSON(url, {
   if (dedupeKey && !_crossTabManaged) {
     const outerExisting = crossTabRequests.get(dedupeKey);
     if (outerExisting?.controller.signal.aborted) crossTabRequests.delete(dedupeKey);
-    if (outerExisting && !outerExisting.controller.signal.aborted) return subscribe(outerExisting, signal);
+    if (outerExisting && !outerExisting.controller.signal.aborted) {
+      const nextPriority = PRIORITY[priority] ?? PRIORITY.history;
+      if (nextPriority < outerExisting.priority) {
+        outerExisting.priority = nextPriority;
+        const activeInner = inFlightRequests.get(dedupeKey);
+        if (activeInner?.task && nextPriority < activeInner.task.priority) {
+          if (activeInner.task.active && activeInner.task.countedHistory && nextPriority === 0) {
+            activeHistory--;
+            activeInner.task.countedHistory = false;
+          }
+          activeInner.task.priority = nextPriority;
+          pump();
+        }
+      }
+      return subscribe(outerExisting, signal);
+    }
     const controller = new AbortController();
-    const entry = { controller, subscribers: 0, settled: false, promise: null, task: null };
+    const entry = { controller, subscribers: 0, settled: false, promise: null, task: null, priority: PRIORITY[priority] ?? PRIORITY.history };
     entry.promise = withCrossTabRequestCache(dedupeKey, lockSignal => requestGateJSON(url, {
-      signal: lockSignal, priority, seriesKey, timeoutMs, maxAttempts, shouldContinue, fetchImpl,
+      signal: lockSignal, priority: Object.keys(PRIORITY).find(name => PRIORITY[name] === entry.priority) || priority, seriesKey, timeoutMs, maxAttempts, shouldContinue, fetchImpl,
       _crossTabManaged: true
     }), controller.signal);
     crossTabRequests.set(dedupeKey, entry);
