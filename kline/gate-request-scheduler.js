@@ -9,6 +9,7 @@ let sequence = 0;
 let slotCursor = 0;
 const queue = [];
 const activeSeries = new Set();
+const inFlightRequests = new Map();
 const concurrency = DEFAULT_CONCURRENCY;
 
 function abortError(signal) {
@@ -73,8 +74,9 @@ function pump() {
 
 function enqueue(run, signal, priority, seriesKey) {
   if (signal?.aborted) return Promise.reject(abortError(signal));
-  return new Promise((resolve, reject) => {
-    const task = { run, signal, priority: PRIORITY[priority] ?? PRIORITY.history, sequence: sequence++, seriesKey, resolve, reject };
+  let task;
+  const promise = new Promise((resolve, reject) => {
+    task = { run, signal, priority: PRIORITY[priority] ?? PRIORITY.history, sequence: sequence++, seriesKey, resolve, reject };
     const cancel = () => {
       const index = queue.indexOf(task);
       if (index >= 0) {
@@ -95,6 +97,8 @@ function enqueue(run, signal, priority, seriesKey) {
     queue.push(task);
     pump();
   });
+  promise.task = task;
+  return promise;
 }
 
 /**
@@ -112,7 +116,14 @@ export function requestGateJSON(url, {
   fetchImpl = globalThis.fetch
 } = {}) {
   if (typeof fetchImpl !== "function") return Promise.reject(new Error("Fetch is unavailable"));
-  return enqueue(async () => {
+  const dedupeKey = seriesKey ? String(seriesKey) + "|" + url : null;
+  const existing = dedupeKey ? inFlightRequests.get(dedupeKey) : null;
+  if (existing) {
+    const nextPriority = PRIORITY[priority] ?? PRIORITY.history;
+    if (existing.task && nextPriority < existing.task.priority) { existing.task.priority = nextPriority; pump(); }
+    return existing.promise;
+  }
+  const pending = enqueue(async () => {
     let lastError;
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       if (signal?.aborted) throw abortError(signal);
@@ -159,6 +170,12 @@ export function requestGateJSON(url, {
     }
     throw lastError || new Error("Gate request failed");
   }, signal, priority, seriesKey);
+  if (!dedupeKey) return pending;
+  const entry = { promise: pending, task: pending.task };
+  inFlightRequests.set(dedupeKey, entry);
+  const cleanup = () => { if (inFlightRequests.get(dedupeKey) === entry) inFlightRequests.delete(dedupeKey); };
+  pending.then(cleanup, cleanup);
+  return pending;
 }
 
 export function gateRequestSchedulerState() {
