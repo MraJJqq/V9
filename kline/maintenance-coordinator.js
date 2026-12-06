@@ -1,13 +1,14 @@
 export function createKlineMaintenanceCoordinator({controller,backfill,isHidden=()=>false}={}) {
   if (!controller || !backfill) throw new TypeError("K-line maintenance requires both engines");
-  let destroyed=false,suspended=false,cyclePromise=null,integrityRerun=false;
+  let destroyed=false,suspended=false,cyclePromise=null,pendingRun=false,pendingReason="scheduled";
 
   const canRun=()=>!destroyed&&!suspended&&!isHidden();
 
   function run(reason="scheduled") {
     if(!canRun())return Promise.resolve({skipped:true,reason:"not-active"});
     if(cyclePromise){
-      if(reason==="integrity-mismatch")integrityRerun=true;
+      pendingRun=true;
+      if(reason==="integrity-mismatch"||pendingReason!=="integrity-mismatch")pendingReason=reason;
       return cyclePromise;
     }
     const current=Promise.allSettled([
@@ -20,9 +21,11 @@ export function createKlineMaintenanceCoordinator({controller,backfill,isHidden=
       failed:results.filter(item=>item.status==="rejected").length
     })).finally(()=>{
       if(cyclePromise===current)cyclePromise=null;
-      if(integrityRerun&&canRun()){
-        integrityRerun=false;
-        queueMicrotask(()=>{if(canRun())void run("integrity-mismatch")});
+      if(pendingRun&&canRun()){
+        const nextReason=pendingReason;
+        pendingRun=false;
+        pendingReason="scheduled";
+        queueMicrotask(()=>{if(canRun())void run(nextReason)});
       }
     });
     cyclePromise=current;
@@ -49,13 +52,13 @@ export function createKlineMaintenanceCoordinator({controller,backfill,isHidden=
     if(destroyed)return;
     destroyed=true;
     suspended=true;
-    integrityRerun=false;
+    pendingRun=false;
     controller.destroy();
     backfill.destroy();
   }
 
   return Object.freeze({
     run,suspend,resume,destroy,
-    get state(){return Object.freeze({destroyed,suspended,running:!!cyclePromise,integrityRerun})}
+    get state(){return Object.freeze({destroyed,suspended,running:!!cyclePromise,pendingRun,pendingReason})}
   });
 }
