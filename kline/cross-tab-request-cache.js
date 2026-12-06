@@ -4,6 +4,7 @@ const DB_NAME = "vegas-v9-gate-response-cache";
 const DB_VERSION = 1;
 const STORE = "responses";
 const RESPONSE_TTL_MS = 1500;
+const memoryResponses = new Map();
 
 function hashKey(value) {
   let hash = 2166136261;
@@ -81,13 +82,21 @@ export async function withCrossTabRequestCache(key, work, signal) {
   const id = hashKey(String(key));
   return withKlineNamedLock("vegas-v9-gate-request-" + id, async lockSignal => {
     if (lockSignal?.aborted) throw Object.assign(new Error("Gate request aborted"), { name: "AbortError" });
+    const memory = memoryResponses.get(id);
+    if (memory && memory.expiresAt > Date.now()) return memory.value;
+    if (memory) memoryResponses.delete(id);
     try {
       const cached = await readCached(id);
-      if (cached !== null) return cached;
+      if (cached !== null) { memoryResponses.set(id, { value: cached, expiresAt: Date.now() + RESPONSE_TTL_MS }); return cached; }
     } catch (_) {
       // Cache availability must not disable the existing REST request path.
     }
     const value = await work(lockSignal);
+    memoryResponses.set(id, { value, expiresAt: Date.now() + RESPONSE_TTL_MS });
+    if (memoryResponses.size > 256) {
+      for (const [cacheKey, record] of memoryResponses) if (record.expiresAt <= Date.now()) memoryResponses.delete(cacheKey);
+      while (memoryResponses.size > 256) memoryResponses.delete(memoryResponses.keys().next().value);
+    }
     try { await writeCached(id, value); } catch (_) {}
     return value;
   }, { signal });
