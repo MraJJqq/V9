@@ -59,3 +59,46 @@ test("maintenance coordinator owns suspend, resume and destroy lifecycle", async
   assert.deepEqual(calls.slice(-2), ["update-destroy", "backfill-destroy"]);
   assert.equal(coordinator.state.destroyed, true);
 });
+
+
+test("one device-local inventory is shared by both independent engines", async () => {
+  const inventory = new Map([["series-A", { cacheMode: "indexeddb", candles: [] }]]);
+  const calls = [];
+  const controller = {
+    async createLocalInventory() { calls.push("inventory"); return inventory; },
+    async refreshAll(snapshot) { calls.push(["update", snapshot]); return true; },
+    suspend() {}, resume: async () => true, destroy() {}
+  };
+  const backfill = {
+    async requestFullScan(reason, snapshot) { calls.push(["backfill", reason, snapshot]); return true; },
+    suspend() {}, resume: async () => true, destroy() {}
+  };
+  const coordinator = createKlineMaintenanceCoordinator({ controller, backfill, isHidden: () => false });
+  await coordinator.run("open");
+  assert.equal(calls[0], "inventory");
+  assert.equal(calls[1][0], "update");
+  assert.equal(calls[1][1], inventory);
+  assert.equal(calls[2][0], "backfill");
+  assert.equal(calls[2][2], inventory);
+  coordinator.destroy();
+});
+
+test("inventory failure does not block either independent maintenance engine", async () => {
+  const calls = [];
+  const controller = {
+    async createLocalInventory() { throw new Error("IndexedDB inventory unavailable"); },
+    async refreshAll(snapshot) { calls.push(["update", snapshot]); return true; },
+    suspend() {}, resume: async () => true, destroy() {}
+  };
+  const backfill = {
+    async requestFullScan(reason, snapshot) { calls.push(["backfill", snapshot]); return true; },
+    suspend() {}, resume: async () => true, destroy() {}
+  };
+  const coordinator = createKlineMaintenanceCoordinator({ controller, backfill, isHidden: () => false });
+  const result = await coordinator.run();
+  assert.equal(result.inventory.status, "rejected");
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0][1], null);
+  assert.equal(calls[1][1], null);
+  coordinator.destroy();
+});
