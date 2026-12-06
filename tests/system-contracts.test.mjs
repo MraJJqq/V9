@@ -387,8 +387,8 @@ test("five-minute Gate latest patrol checks all 22 instruments across all five p
   assert.match(controller, /Math\.min\(2,plan\.length\)/);
   assert.match(controller, /latest-patrol-finished/);
   assert.doesNotMatch(controller, /auditHistoricalSample|historicalAuditBatch/);
-  assert.match(backfill, /HISTORY_SOURCE_AUDIT_INTERVAL=30\*60\*1000/);
-  assert.match(backfill, /fullHistoryGateVerifiedAt/);
+  assert.match(backfill, /fullHistoryAuditDue=forceFullHistoryAudit\|\|!Number\.isFinite\(meta\.fullHistoryGateVerifiedAt\)/);
+  assert.doesNotMatch(backfill, /HISTORY_SOURCE_AUDIT_INTERVAL/);
   assert.match(controller, /latestPatrolOffset/);
   assert.match(controller, /refreshAllRequested=true/);
   assert.match(controller, /async function queueEmaRepair\(key,error\)/);
