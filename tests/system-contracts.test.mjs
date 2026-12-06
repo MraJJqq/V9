@@ -294,9 +294,11 @@ test("V9 startup checks the local cache once and symbol rotation never owns the 
   assert.match(rotation, /controller\.select\(/);
   assert.doesNotMatch(rotation, /backfill\.(start|suspend|resume|destroy)\(/);
   const suspend = runtime.slice(runtime.indexOf("function suspendRuntime("), runtime.indexOf("function resumeRuntime("));
-  assert.match(suspend, /controller\.suspend\(\);backfill\.suspend\(\)/);
+  assert.match(suspend, /maintenance\.suspend\(\)/);
   const resume = runtime.slice(runtime.indexOf("function resumeRuntime("), runtime.indexOf("function teardown("));
-  assert.match(resume, /maintenance\.resume\(\)/);\n  assert.match(runtime, /maintenance\.suspend\(\)/);\n  assert.match(runtime, /maintenance\.destroy\(\)/);
+  assert.match(resume, /maintenance\.resume\(\)/);
+  assert.match(runtime, /maintenance\.suspend\(\)/);
+  assert.match(runtime, /maintenance\.destroy\(\)/);
   assert.match(backfill, /const MARKET_DB="vegas-v9-market-cache".*BACKFILL_DB="vegas-v9-backfill"/);
   assert.match(backfill, /if\(!canSchedule\(\)\|\|running\)return runPromise/);
   assert.doesNotMatch(backfill, /latestSweepAbort|reconcileLatest|latest-open-sweep/);
