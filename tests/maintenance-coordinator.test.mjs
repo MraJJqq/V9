@@ -61,7 +61,7 @@ test("maintenance coordinator owns suspend, resume and destroy lifecycle", async
 });
 
 
-test("one device-local inventory is shared by both independent engines", async () => {
+test("latest-update engine uses the device-local inventory while backfill rereads persisted rows", async () => {
   const inventory = new Map([["series-A", { cacheMode: "indexeddb", candles: [] }]]);
   const calls = [];
   const controller = {
@@ -79,7 +79,8 @@ test("one device-local inventory is shared by both independent engines", async (
   assert.equal(calls[1][0], "update");
   assert.equal(calls[1][1], inventory);
   assert.equal(calls[2][0], "backfill");
-  assert.equal(calls[2][2], inventory);
+  assert.equal(calls[2][1], "open");
+  assert.equal(calls[2].length, 2, "backfill must not consume a pre-update inventory snapshot");
   coordinator.destroy();
 });
 
@@ -99,12 +100,12 @@ test("inventory failure does not block either independent maintenance engine", a
   assert.equal(result.inventory.status, "rejected");
   assert.equal(calls.length, 2);
   assert.equal(calls[0][1], null);
-  assert.equal(calls[1][1], null);
+  assert.equal(calls[1][1], undefined, "backfill must read persisted rows directly");
   coordinator.destroy();
 });
 
 
-test("resume reuses one fresh device-local inventory for update and backfill", async () => {
+test("resume uses a fresh device-local inventory for latest update and backfill rereads storage", async () => {
   const inventory = new Map([["series-resume", { candles: [] }]]);
   const calls = [];
   const controller = {
@@ -114,13 +115,13 @@ test("resume reuses one fresh device-local inventory for update and backfill", a
   };
   const backfill = {
     async requestFullScan() {},
-    async resume(snapshot) { calls.push(["backfill-resume", snapshot]); },
+    async resume(...args) { calls.push(["backfill-resume", ...args]); },
     suspend() {}, destroy() {}
   };
   const coordinator = createKlineMaintenanceCoordinator({ controller, backfill, isHidden: () => false });
   coordinator.suspend();
   await coordinator.resume();
-  assert.deepEqual(calls, ["resume", "inventory", ["update", inventory], ["backfill-resume", inventory]]);
+  assert.deepEqual(calls, ["resume", "inventory", ["update", inventory], ["backfill-resume"]]);
   coordinator.destroy();
 });
 
