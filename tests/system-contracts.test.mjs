@@ -371,7 +371,8 @@ test("each foreground K-line refresh scans all local history while Gate source r
   assert.match(backfill, /fullHistoryAuditDue=forceFullHistoryAudit/);
   assert.match(backfill, /latestCoveragePresent=rows\.length>0&&rows\.at\(-1\)\.t>=expectedLatestCandleTimestamp\(tf\)/);
   assert.match(backfill, /candleSourceWins\(row,localExpected\.find\(item=>item\.t===row\.t\)\)/);
-  assert.match(backfill, /HISTORY_SOURCE_AUDIT_INTERVAL=30\*60\*1000/);
+  assert.match(backfill, /fullHistoryAuditDue=forceFullHistoryAudit\|\|!Number\.isFinite\(meta\.fullHistoryGateVerifiedAt\)/);
+  assert.doesNotMatch(backfill, /HISTORY_SOURCE_AUDIT_INTERVAL/);
   assert.doesNotMatch(backfill, /async function isSeriesComplete/);
   assert.match(backfill, /if\(!canSchedule\(\)\|\|running\)return runPromise/);
 });
