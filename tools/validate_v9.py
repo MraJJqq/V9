@@ -270,10 +270,10 @@ if "status === 408" not in scheduler or "retryAfter" not in scheduler or "RETRYA
     fail("shared Gate request scheduler must retry HTTP 408/429/5xx and honor Retry-After")
 if "latestCoveragePresent=rows.length>0&&rows.at(-1).t>=expectedLatestCandleTimestamp(tf)" not in backfill or "candleSourceWins(row,localExpected.find(item=>item.t===row.t))" not in backfill:
     fail("backfill must leave latest refresh to the update engine and reconcile concurrent fresher cache writes")
-if "gate-request-scheduler.js?v=v9-kline-coordination-20261206-8" not in controller or "gate-request-scheduler.js?v=v9-kline-coordination-20261206-6" not in backfill:
+if "gate-request-scheduler.js?v=v9-kline-coordination-20261206-8" not in controller or "gate-request-scheduler.js?v=v9-kline-coordination-20261206-8" not in backfill:
     fail("both K-line engines must load the same current shared Gate scheduler release")
 series_coordinator = (ROOT / "kline/series-coordinator.js").read_text(encoding="utf-8")
-if "cross-tab-locks.js?v=v9-cross-tab-locks-20261206-3" not in series_coordinator or "cross-tab-locks.js?v=v9-cross-tab-locks-20261206-2" not in scheduler or "failClosed: false" not in series_coordinator:
+if "cross-tab-locks.js?v=v9-cross-tab-locks-20261206-3" not in series_coordinator or "cross-tab-locks.js?v=v9-cross-tab-locks-20261206-3" not in scheduler or "failClosed: false" not in series_coordinator:
     fail("K-line series mutations must use the current cross-tab lease coordinator with same-tab fallback when cross-tab storage is unavailable")
 if "persistRepairTask" not in controller or 'id:"repairTask|"+key' not in controller:
     fail("failed repair tasks are not persisted in IndexedDB")
