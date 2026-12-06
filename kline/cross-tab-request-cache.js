@@ -45,7 +45,7 @@ function abortError(signal) {
  * shares only a currently-running request result with its joined callers. Completed
  * results are never retained, so a later independent request always reaches Gate.
  */
-export async function withCrossTabRequestCache(key, work, signal) {
+export async function withCrossTabRequestCache(key, work, signal, recoveryAttempt = 0) {
   if (signal?.aborted) throw abortError(signal);
   const requestKey = String(key);
   const lockName = "vegas-v9-gate-request-" + requestKey;
@@ -100,11 +100,17 @@ export async function withCrossTabRequestCache(key, work, signal) {
       if (signal?.aborted) throw abortError(signal);
       if (waiter.joined) {
         // If the owner tab disappears mid-request, retry after a bounded wait.
-        const joinedResult = await Promise.race([
-          resultPromise,
-          new Promise((_, reject) => { timeout = setTimeout(() => reject(Object.assign(new Error("Cross-tab request owner timed out"), { retryable: true })), 30000); })
-        ]);
-        return joinedResult;
+        try {
+          return await Promise.race([
+            resultPromise,
+            new Promise((_, reject) => { timeout = setTimeout(() => reject(Object.assign(new Error("Cross-tab request owner timed out"), { retryable: true })), 30000); })
+          ]);
+        } catch (waitError) {
+          if (waitError?.message === "Cross-tab request owner timed out" && recoveryAttempt < 2 && !signal?.aborted) {
+            return withCrossTabRequestCache(requestKey, work, signal, recoveryAttempt + 1);
+          }
+          throw waitError;
+        }
       }
       if (error?.name === "CoordinationUnavailableError") return work(signal);
       if (error?.name === "AbortError" && lockController.signal.aborted) {
