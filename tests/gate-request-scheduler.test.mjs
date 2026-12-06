@@ -71,6 +71,37 @@ test("identical requests for one source series share one in-flight Gate fetch", 
   assert.deepEqual(a.rows, b.rows);
 });
 
+test("aborting one deduplicated caller does not cancel another active caller", async () => {
+  let calls = 0;
+  let startedResolve;
+  const started = new Promise(resolve => { startedResolve = resolve; });
+  const controller = new AbortController();
+  const fetchImpl = async (_url, options) => {
+    calls++;
+    startedResolve();
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(resolve, 12);
+      options.signal.addEventListener("abort", () => {
+        clearTimeout(timer);
+        reject(new DOMException("aborted", "AbortError"));
+      }, { once: true });
+    });
+    return response([{ t: 4 }]);
+  };
+  const first = requestGateJSON("https://gate.test/shared-cancel", {
+    fetchImpl, seriesKey: "shared-cancel", signal: controller.signal
+  });
+  const second = requestGateJSON("https://gate.test/shared-cancel", {
+    fetchImpl, seriesKey: "shared-cancel"
+  });
+  await started;
+  controller.abort("first-caller-left");
+  await assert.rejects(first, error => error.name === "AbortError");
+  const result = await second;
+  assert.equal(result.rows[0].t, 4);
+  assert.equal(calls, 1);
+});
+
 test("shared Gate scheduler retries 429 responses and honors aborts", async () => {
   let attempts = 0;
   const retried = await requestGateJSON("https://gate.test/retry", {
