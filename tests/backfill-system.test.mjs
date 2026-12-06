@@ -89,6 +89,7 @@ test("independent backfill scans all five periods, preserves valid rows, and nev
  const hourly=Array.from({length:12},(_,i)=>candle(currentHour-(11-i)*hour));
  globalThis.fetch=async input=>{
   const url=new URL(String(input)),interval=url.searchParams.get("interval");
+  if(!url.searchParams.has("from"))latestRequests++;
   if(url.searchParams.has("from")){
    const from=Number(url.searchParams.get("from")),to=Number(url.searchParams.get("to"));
    if(interval==="4h"&&!historical4hPageSent){historical4hPageSent=true;return response([candle(Math.floor(to/(4*hour))*4*hour)])}
