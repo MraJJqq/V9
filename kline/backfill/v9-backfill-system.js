@@ -317,7 +317,12 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
     async function worker(){while(canWork()){
       const task=queue.shift();if(!task)return;
       const prior=old.get(task.key);
-      const cacheCheck=await isSeriesComplete(task,marketDB,prior);
+      let cacheCheck=null;
+      try{
+       cacheCheck=await isSeriesComplete(task,marketDB,prior);
+      }catch(error){
+       emit({status:"backfill-series-cache-check-failed",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,error:String(error?.message||error)});
+      }
       if(cacheCheck){
        const previousResult=prior?.result||{};
        let cacheVerified=false;
