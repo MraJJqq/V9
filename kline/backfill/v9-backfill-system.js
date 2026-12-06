@@ -190,7 +190,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
   const {symbol,contract,timeframe:tf,key}=task;let forceFullHistoryAudit=false;const staged=await readAll(backDB,STAGING,"series",key);if(staged.length)await stageAndMerge(backDB,marketDB,key,tf,staged.map(({id,series,...row})=>row));let rawRows=[],rows=[],meta={};
   await withKlineSeriesLock(key,async()=>{
    const seeded=inventory?.get?.(key);
-   if(seeded?.cacheMode==="indexeddb"&&Array.isArray(seeded.rawRows)){
+   if(!staged.length&&seeded?.cacheMode==="indexeddb"&&Array.isArray(seeded.rawRows)){
     rawRows=seeded.rawRows.slice();rows=normalize(seeded.candles||[],tf);meta=seeded.meta||seeded;
    }else{
     rawRows=await readAll(marketDB,ROWS,"series",key);
