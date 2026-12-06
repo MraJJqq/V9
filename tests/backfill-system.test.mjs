@@ -450,9 +450,11 @@ test("one local cache read failure is isolated to its series and does not abort 
 });
 
 
-test("failed Gate history pages still reconcile EMA from the persisted partial K-line series", async () => {
+test("failed Gate requests reconcile EMA from the persisted partial K-line series", async () => {
  const oldFetch=globalThis.fetch,events=[],handoffs=[];
- globalThis.fetch=async()=>response([]);
+ // A transport failure exercises the worker catch/recovery path for every timeframe.
+ // Empty historical pages can instead enter the separate two-round boundary-confirmation path.
+ globalThis.fetch=async()=>{throw new Error("synthetic Gate transport failure")};
  const system=createV9BackfillSystem({
   instruments:[{symbol:"SIM",gateContract:"SIM_USDT"}],
   isHidden:()=>false,
@@ -461,11 +463,11 @@ test("failed Gate history pages still reconcile EMA from the persisted partial K
  });
  try{
   await system.start();
-  const failed=events.filter(event=>event.status==="backfill-series-failed");
-  assert.ok(failed.length>=4,"each independently failing timeframe should record its Gate failure");
-  assert.equal(handoffs.length,failed.length,"each failed task must hand off its persisted series for EMA reconciliation");
+  const failed=events.filter(event=>event.status==="backfill-series-failed"&&!event.retryPending);
+  assert.equal(failed.length,5,"all five independently failing timeframes must record their Gate transport failure");
   const failureRecoveries=handoffs.filter(item=>item.reason==="backfill-failure-ema-recovery");
-  assert.equal(failureRecoveries.length,failed.length,"each failed task must trigger its own EMA recovery handoff");
+  assert.equal(failureRecoveries.length,5,"each thrown Gate failure must trigger EMA recovery from persisted rows");
+  assert.ok(failureRecoveries.every(item=>item.key&&item.timeframe),"each recovery handoff must identify its exact series");
   assert.ok(events.some(event=>event.status==="backfill-finished"&&event.total===5));
  }finally{
   system.destroy();
