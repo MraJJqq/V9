@@ -1,4 +1,5 @@
 import { withKlineNamedLock } from "./cross-tab-locks.js?v=v9-cross-tab-locks-20261206-2";
+import { withCrossTabRequestCache } from "./cross-tab-request-cache.js?v=v9-gate-response-cache-20261206-1";
 const DEFAULT_CONCURRENCY = 3;
 const REQUEST_TIMEOUT_MS = 15000;
 const MAX_ATTEMPTS = 5;
@@ -143,11 +144,18 @@ export function requestGateJSON(url, {
   timeoutMs = REQUEST_TIMEOUT_MS,
   maxAttempts = MAX_ATTEMPTS,
   shouldContinue = () => true,
-  fetchImpl = globalThis.fetch
+  fetchImpl = globalThis.fetch,
+  _crossTabManaged = false
 } = {}) {
   if (signal?.aborted) return Promise.reject(abortError(signal));
   if (typeof fetchImpl !== "function") return Promise.reject(new Error("Fetch is unavailable"));
   const dedupeKey = seriesKey ? String(seriesKey) + "|" + url : null;
+  if (dedupeKey && !_crossTabManaged) {
+    return withCrossTabRequestCache(dedupeKey, lockSignal => requestGateJSON(url, {
+      signal: lockSignal, priority, seriesKey, timeoutMs, maxAttempts, shouldContinue, fetchImpl,
+      _crossTabManaged: true
+    }), signal);
+  }
   const existing = dedupeKey ? inFlightRequests.get(dedupeKey) : null;
   if (existing?.controller.signal.aborted) inFlightRequests.delete(dedupeKey);
   if (existing && !existing.controller.signal.aborted) {
