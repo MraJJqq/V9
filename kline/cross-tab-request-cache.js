@@ -3,14 +3,10 @@ import { withKlineNamedLock } from "./cross-tab-locks.js";
 const DB_NAME = "vegas-v9-gate-response-cache";
 const DB_VERSION = 1;
 const STORE = "responses";
-const RESPONSE_TTL_MS = 50;
+// Keep a short freshness window so a tab waiting for the request lock can
+// reuse the completed response instead of issuing the same REST request again.
+const RESPONSE_TTL_MS = 2000;
 const memoryResponses = new Map();
-
-function hashKey(value) {
-  let hash = 2166136261;
-  for (let i = 0; i < value.length; i++) hash = Math.imul(hash ^ value.charCodeAt(i), 16777619);
-  return (hash >>> 0).toString(36);
-}
 
 function openDB() {
   if (typeof indexedDB === "undefined") return Promise.reject(new Error("IndexedDB unavailable"));
@@ -29,17 +25,17 @@ function openDB() {
   });
 }
 
-async function readCached(id, key) {
+async function readCached(key) {
   const db = await openDB();
   try {
     return await new Promise((resolve, reject) => {
       let tx;
       try { tx = db.transaction([STORE], "readonly"); }
       catch (error) { reject(error); return; }
-      const request = tx.objectStore(STORE).get(id);
+      const request = tx.objectStore(STORE).get(key);
       request.onsuccess = () => {
         const record = request.result;
-        resolve(record && record.key === key && record.expiresAt > Date.now() ? record.value : null);
+        resolve(record && record.expiresAt > Date.now() ? record.value : null);
       };
       request.onerror = () => reject(request.error || tx.error || new Error("Gate response cache read failed"));
       tx.onabort = () => reject(tx.error || new Error("Gate response cache read aborted"));
@@ -49,7 +45,7 @@ async function readCached(id, key) {
   }
 }
 
-async function writeCached(id, key, value) {
+async function writeCached(key, value) {
   const db = await openDB();
   try {
     await new Promise((resolve, reject) => {
@@ -57,7 +53,7 @@ async function writeCached(id, key, value) {
       try { tx = db.transaction([STORE], "readwrite"); }
       catch (error) { reject(error); return; }
       const store = tx.objectStore(STORE);
-      store.put({ id, key, value, expiresAt: Date.now() + RESPONSE_TTL_MS });
+      store.put({ id: key, value, expiresAt: Date.now() + RESPONSE_TTL_MS });
       const cursor = store.openCursor();
       cursor.onsuccess = () => {
         const item = cursor.result;
@@ -75,29 +71,33 @@ async function writeCached(id, key, value) {
 
 /**
  * Coalesces identical Gate REST reads across same-origin tabs.
- * The lock protects the cache-check/fetch/write sequence; only successful
- * responses are cached, and the short TTL bounds market-data staleness.
+ * The named lock protects the cache-check/fetch/write sequence. Cache keys
+ * retain the complete request identity (no lossy hash), and only successful
+ * responses are cached for a bounded freshness window.
  */
 export async function withCrossTabRequestCache(key, work, signal) {
-  const id = hashKey(String(key));
-  return withKlineNamedLock("vegas-v9-gate-request-" + id, async lockSignal => {
+  const cacheKey = String(key);
+  return withKlineNamedLock("vegas-v9-gate-request-" + cacheKey, async lockSignal => {
     if (lockSignal?.aborted) throw Object.assign(new Error("Gate request aborted"), { name: "AbortError" });
-    const memory = memoryResponses.get(String(key));
+    const memory = memoryResponses.get(cacheKey);
     if (memory && memory.expiresAt > Date.now()) return memory.value;
-    if (memory) memoryResponses.delete(String(key));
+    if (memory) memoryResponses.delete(cacheKey);
     try {
-      const cached = await readCached(id, String(key));
-      if (cached !== null) { memoryResponses.set(String(key), { value: cached, expiresAt: Date.now() + RESPONSE_TTL_MS }); return cached; }
+      const cached = await readCached(cacheKey);
+      if (cached !== null) {
+        memoryResponses.set(cacheKey, { value: cached, expiresAt: Date.now() + RESPONSE_TTL_MS });
+        return cached;
+      }
     } catch (_) {
-      // Cache availability must not disable the existing REST request path.
+      // Cache failure must not disable the established Gate REST path.
     }
     const value = await work(lockSignal);
-    memoryResponses.set(String(key), { value, expiresAt: Date.now() + RESPONSE_TTL_MS });
+    memoryResponses.set(cacheKey, { value, expiresAt: Date.now() + RESPONSE_TTL_MS });
     if (memoryResponses.size > 256) {
-      for (const [cacheKey, record] of memoryResponses) if (record.expiresAt <= Date.now()) memoryResponses.delete(cacheKey);
+      for (const [entryKey, record] of memoryResponses) if (record.expiresAt <= Date.now()) memoryResponses.delete(entryKey);
       while (memoryResponses.size > 256) memoryResponses.delete(memoryResponses.keys().next().value);
     }
-    try { await writeCached(id, String(key), value); } catch (_) {}
+    try { await writeCached(cacheKey, value); } catch (_) {}
     return value;
-  }, { signal });
+  }, { signal, failClosed: true });
 }
