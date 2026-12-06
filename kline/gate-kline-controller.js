@@ -920,34 +920,15 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   }catch(e){if(current(token))onState({symbol,contract,timeframe,count:candles.length,historyComplete:complete,status:"cache-read-failed",error:String(e?.message||e)});return false}
  }
  async function refresh(){if(stopped||!contract||!canWork())return false;const key=keyOf(contract,timeframe);if(backfillJobs.has(key)||(queueRunning&&!completed.has(key)))return true;return updateLatest(contract,timeframe,selection,true)}
- let allSeriesRefreshPromise=null,refreshAllRequested=false,latestPatrolOffset=0,historicalAuditBatch=0;
- async function auditHistoricalSample(task,cycle){
-  const snapshot=await read(task.key),rows=normalize(snapshot.candles||[],task.timeframe);
-  if(rows.length<6)return {checked:false,reason:"insufficient-history"};
-  const fraction=.15+.175*(cycle%5),index=Math.min(rows.length-2,Math.max(1,Math.floor((rows.length-1)*fraction))),cached=rows[index],step=MS[task.timeframe]/1000;
-  const gateRows=await range(task.contract,task.timeframe,cached.t,cached.t+step-1),gate=gateRows.find(row=>row.t===cached.t);
-  if(!gate)return {checked:false,reason:"exchange-sample-unavailable"};
-  if(areCandleSeriesEqual([cached],[gate],task.timeframe)){onState({status:"historical-sample-verified",key:task.key,timeframe:task.timeframe,timestamp:cached.t,cycle});return {checked:true,corrected:false}}
-  await write(task.key,[gate],snapshot.historyBoundaryReached===true,"historical-source-correction");
-  const after=await read(task.key),persisted=normalize(after.candles||[],task.timeframe),db=await getDB();
-  if(!db||!areCandleSeriesEqual([persisted.find(row=>row.t===gate.t)],[gate],task.timeframe))throw new Error("Historical Gate correction failed persisted read-back verification");
-  const emaValues=await updateEmaCache(task.key,persisted,true);
-  if(!emaValues)throw new Error("Historical Gate correction EMA rebuild failed");
-  if(!await readEmaSeries(task.key,persisted,db))throw new Error("Historical Gate correction EMA verification failed");
-  if(isActive(task.contract,task.timeframe)){candles=persisted;loadedKey=task.key;complete=after.historyComplete===true;render(persisted,selection,task.timeframe,emaValues)}
-  onState({status:"historical-source-corrected",key:task.key,timeframe:task.timeframe,timestamp:gate.t,emaVerified:true});
-  return {checked:true,corrected:true};
- }
+ let allSeriesRefreshPromise=null,refreshAllRequested=false,latestPatrolOffset=0;
  async function refreshAll(){
   if(stopped||!canWork())return {total:0,updated:0,failed:0,skipped:true};
   if(allSeriesRefreshPromise){refreshAllRequested=true;return allSeriesRefreshPromise;}
   const basePlan=buildPatrolPlan(instruments,symbol,timeframe),offset=basePlan.length?latestPatrolOffset%basePlan.length:0;
   const plan=basePlan.slice(offset).concat(basePlan.slice(0,offset));
-  const auditStart=(historicalAuditBatch*22)%Math.max(1,plan.length),auditKeys=new Set(plan.slice(auditStart,auditStart+22).map(task=>task.key));
-  const auditCycle=historicalAuditBatch;historicalAuditBatch=(historicalAuditBatch+1)%Math.max(1,Math.ceil(plan.length/22));
   const job=(async()=>{
-   let cursor=0,processed=0,updated=0,failed=0,audited=0,auditMismatches=0,auditFailures=0;const finishedIndexes=new Set();
-   onState({status:"latest-patrol-started",total:plan.length,concurrency:2,historicalAuditBatch:auditCycle,auditSeries:auditKeys.size});
+   let cursor=0,processed=0,updated=0,failed=0;const finishedIndexes=new Set();
+   onState({status:"latest-patrol-started",total:plan.length,concurrency:2});
    const worker=async()=>{
     while(cursor<plan.length&&canWork()&&!stopped){
      const taskIndex=cursor++,task=plan[taskIndex];
@@ -955,16 +936,15 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
      try{
       ok=Date.now()-(latestCheckedAt.get(task.key)||0)<60000?true:await updateLatest(task.contract,task.timeframe,null,true);
      }catch(error){ok=false;onState({status:"latest-patrol-series-failed",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,error:String(error?.message||error)})}
-     if(ok&&auditKeys.has(task.key)){try{const audit=await auditHistoricalSample(task,auditCycle);if(audit.checked)audited++;if(audit.corrected)auditMismatches++;}catch(error){auditFailures++;onState({status:"historical-sample-failed",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,error:String(error?.message||error)})}}
      if(ok)updated++;else failed++;
      if(canWork()){processed++;finishedIndexes.add(taskIndex)}
-     onState({status:"latest-patrol-progress",symbol:task.symbol,timeframe:task.timeframe,completed:processed,total:plan.length,updated,failed,audited,auditMismatches,auditFailures});
+     onState({status:"latest-patrol-progress",symbol:task.symbol,timeframe:task.timeframe,completed:processed,total:plan.length,updated,failed});
     }
    };
    await Promise.all(Array.from({length:Math.min(2,plan.length)},worker));
    let completedPrefix=0;while(finishedIndexes.has(completedPrefix))completedPrefix++;
    latestPatrolOffset=(offset+completedPrefix)%Math.max(1,basePlan.length);
-   const result={total:plan.length,updated,failed,audited,auditMismatches,auditFailures,interrupted:completedPrefix<plan.length||!canWork()};
+   const result={total:plan.length,updated,failed,interrupted:completedPrefix<plan.length||!canWork()};
    onState({status:"latest-patrol-finished",...result});
    return result;
   })().finally(()=>{if(allSeriesRefreshPromise===job)allSeriesRefreshPromise=null;if(refreshAllRequested&&canWork()&&!stopped){refreshAllRequested=false;queueMicrotask(()=>{if(canWork()&&!stopped)void refreshAll()})}});
