@@ -208,6 +208,11 @@ test("same-timestamp merge keeps the newer WebSocket candle over a later stale R
   const websocket = { ...candle(100, 150), _wsReceivedAt: 2000 };
   assert.equal(mergeCandleRows([websocket], [rest])[0].c, websocket.c);
   assert.equal(mergeCandleRows([rest], [{ ...candle(100, 160), _wsReceivedAt: 3000 }])[0].c, 161);
+  const olderWs = { ...candle(100, 170), _wsReceivedAt: 4000 };
+  const newerRest = { ...candle(100, 180), _restRequestedAt: 5000 };
+  assert.equal(mergeCandleRows([olderWs], [newerRest])[0].c, newerRest.c, "newer REST reconciliation must be authoritative");
+  const tiedRest = { ...candle(100, 190), _restRequestedAt: 4000 };
+  assert.equal(mergeCandleRows([olderWs], [tiedRest])[0].c, tiedRest.c, "REST wins an exact freshness tie");
 });
 
 test("a stale REST response cannot overwrite a WebSocket candle already persisted", async () => {
