@@ -102,6 +102,27 @@ test("aborting one deduplicated caller does not cancel another active caller", a
   assert.equal(calls, 1);
 });
 
+test("promoting an active historical request to latest releases its history slot", async () => {
+  const started = deferred(), release = deferred();
+  const fetchImpl = async () => {
+    started.resolve();
+    await release.promise;
+    return response([{ t: 4 }]);
+  };
+  const history = requestGateJSON("https://gate.test/promote", {
+    fetchImpl, seriesKey: "promote-series", priority: "history"
+  });
+  await started.promise;
+  assert.equal(gateRequestSchedulerState().activeHistory, 1);
+  const latest = requestGateJSON("https://gate.test/promote", {
+    fetchImpl, seriesKey: "promote-series", priority: "latest"
+  });
+  assert.equal(gateRequestSchedulerState().activeHistory, 0);
+  release.resolve();
+  await Promise.all([history, latest]);
+  assert.equal(gateRequestSchedulerState().activeHistory, 0);
+});
+
 test("shared Gate scheduler retries 429 responses and honors aborts", async () => {
   let attempts = 0;
   const retried = await requestGateJSON("https://gate.test/retry", {
