@@ -270,7 +270,7 @@ if "status === 408" not in scheduler or "retryAfter" not in scheduler or "RETRYA
     fail("shared Gate request scheduler must retry HTTP 408/429/5xx and honor Retry-After")
 if "latestCoveragePresent=rows.length>0&&rows.at(-1).t>=expectedLatestCandleTimestamp(tf)" not in backfill or "candleSourceWins(row,localExpected.find(item=>item.t===row.t))" not in backfill:
     fail("backfill must leave latest refresh to the update engine and reconcile concurrent fresher cache writes")
-if "gate-request-scheduler.js?v=v9-kline-coordination-20261206-4" not in controller or "gate-request-scheduler.js?v=v9-kline-coordination-20261206-4" not in backfill:
+if "gate-request-scheduler.js?v=v9-kline-coordination-20261206-5" not in controller or "gate-request-scheduler.js?v=v9-kline-coordination-20261206-5" not in backfill:
     fail("both K-line engines must load the same current shared Gate scheduler release")
 if "persistRepairTask" not in controller or 'id:"repairTask|"+key' not in controller:
     fail("failed repair tasks are not persisted in IndexedDB")
