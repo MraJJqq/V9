@@ -168,10 +168,13 @@ if ("const repaired=await repairGaps(c,tf,merged);" not in delegated_block or
 backfill_source = (ROOT / "kline/backfill/v9-backfill-system.js").read_text(encoding="utf-8")
 if "updateEmaCache" in backfill_source or "emaRows" in backfill_source[backfill_source.find("async function stageAndMerge"):backfill_source.find("function retryDelay")]:
     fail("independent backfill must not update EMA rows or EMA metadata")
-if "createV9BackfillSystem" not in runtime or "enableHistoryBackfill:false" not in runtime or "function runKlineMaintenance(){if(destroyed||isRuntimeHidden())return;void controller.refreshAll();void backfill.requestFullScan()}" not in runtime or "refreshCardQuotes();runKlineMaintenance()" not in runtime:
-    fail("runtime must start latest-candle patrol and independent full-history backfill concurrently")
-if "void controller.resume();void controller.refreshAll();void backfill.resume()" not in runtime:
-    fail("page resume must restart latest-candle patrol and independent full-history backfill without serial dependency")
+if ("createV9BackfillSystem" not in runtime or "enableHistoryBackfill:false" not in runtime or
+        "maintenance=createKlineMaintenanceCoordinator({controller,backfill,isHidden:isRuntimeHidden})" not in runtime or
+        "function runKlineMaintenance(){if(destroyed||isRuntimeHidden())return;void maintenance.run()}" not in runtime or
+        "refreshCardQuotes();runKlineMaintenance()" not in runtime):
+    fail("runtime must coordinate latest-candle updates and independent full-history backfill through one maintenance lifecycle")
+if "maintenance.suspend()" not in runtime or "void maintenance.resume()" not in runtime:
+    fail("page lifecycle must suspend and resume both K-line engines through the maintenance coordinator")
 if "newestTimestamp:candles.at(-1)?.t" not in controller:
     fail("controller must expose the actual newest cached candle timestamp")
 if "PAGE=2000" not in controller:
