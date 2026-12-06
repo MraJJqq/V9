@@ -71,20 +71,21 @@ test("identical requests for one source series share one in-flight Gate fetch", 
   assert.deepEqual(a.rows, b.rows);
 });
 
-test("wrapped fetch implementations use the shared request path and recent response cache", async () => {
+test("wrapped fetch implementations share in-flight work but later requests fetch fresh data", async () => {
   let calls = 0;
   const fetchImpl = async () => {
     calls++;
-    return response([{ t: 99 }]);
+    return response([{ t: calls }]);
   };
-  const first = await requestGateJSON("https://gate.test/wrapped-fetch-cache", {
-    fetchImpl, seriesKey: "wrapped-fetch-cache"
+  const first = await requestGateJSON("https://gate.test/wrapped-fetch-fresh", {
+    fetchImpl, seriesKey: "wrapped-fetch-fresh"
   });
-  const second = await requestGateJSON("https://gate.test/wrapped-fetch-cache", {
-    fetchImpl, seriesKey: "wrapped-fetch-cache"
+  const second = await requestGateJSON("https://gate.test/wrapped-fetch-fresh", {
+    fetchImpl, seriesKey: "wrapped-fetch-fresh"
   });
-  assert.deepEqual(first.rows, second.rows);
-  assert.equal(calls, 1, "a recent identical response should be reused after the first request settles");
+  assert.deepEqual(first.rows, [{ t: 1 }]);
+  assert.deepEqual(second.rows, [{ t: 2 }]);
+  assert.equal(calls, 2, "a settled response must never be reused as fresh exchange data");
 });
 
 test("aborting one deduplicated caller does not cancel another active caller", async () => {
