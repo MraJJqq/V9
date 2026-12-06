@@ -323,7 +323,7 @@ test("K-line realtime writes and historical backfill share one per-series coordi
   assert.match(coordinator, /withKlineNamedLock/);
   assert.match(crossTabLocks, /navigator\?\.locks/);
   assert.match(crossTabLocks, /indexedDB\.open/);
-  assert.match(coordinator, /localQueues/);
+  assert.match(crossTabLocks, /localQueues/);
 });
 
 test("historical candle mutations invalidate EMA metadata until a verified rebuild", async () => {
