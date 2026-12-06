@@ -129,7 +129,7 @@ test("resume uses a fresh device-local inventory for latest update and backfill 
 test("resume waits for an active cycle and never overlaps update or backfill", async () => {
   const updateGate = deferred();
   let updateCalls = 0, activeUpdates = 0, maxActiveUpdates = 0;
-  let activeBackfills = 0, maxActiveBackfills = 0, resumeCalls = 0;
+  let activeBackfills = 0, maxActiveBackfills = 0, resumeCalls = 0, fullScanCalls = 0;
   const controller = {
     async refreshAll() {
       updateCalls++;
@@ -147,6 +147,7 @@ test("resume waits for an active cycle and never overlaps update or backfill", a
   };
   const backfill = {
     async requestFullScan() {
+      fullScanCalls++;
       activeBackfills++;
       maxActiveBackfills = Math.max(maxActiveBackfills, activeBackfills);
       await new Promise(resolve => setImmediate(resolve));
@@ -170,6 +171,7 @@ test("resume waits for an active cycle and never overlaps update or backfill", a
   await Promise.all([first, resumed]);
   assert.equal(resumeCalls, 1);
   assert.equal(updateCalls, 2);
+  assert.equal(fullScanCalls, 0, "the suspended pre-resume cycle must not launch its backfill phase");
   assert.equal(maxActiveUpdates, 1);
   assert.equal(maxActiveBackfills, 1);
   coordinator.destroy();
