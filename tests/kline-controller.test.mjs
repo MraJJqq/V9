@@ -391,6 +391,7 @@ test("2H controller subscribes to Gate 1H websocket, renders live candles, and p
     assert.ok(socket, "controller creates a websocket for 2H");
     socket.open();
     assert.ok(socket.sent.some(item => item.event === "subscribe" && item.payload[0] === "1h" && item.payload[1] === contract), "2H subscribes to Gate 1H updates");
+    Date.now = () => Date.parse("2026-11-21T22:30:01Z");
     socket.message({ channel: "futures.candlesticks", event: "update", result: [{ n: "1h_" + contract, t: start, o: 100, h: 105, l: 98, c: 104, v: 2 }] });
     await new Promise(resolve => setTimeout(resolve, 900));
     assert.equal(rendered.find(row => row.t === start)?.c, 104, "first hourly update appears in the provisional 2H candle after local persistence");
