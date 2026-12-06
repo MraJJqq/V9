@@ -77,7 +77,7 @@ export function areCandleSeriesEqual(actualRows,expectedRows,tf){
  });
 }
 export function historyRetryDelay(attempt){return Math.min(300000,30000*2**Math.min(Math.max(0,Number(attempt)||0),4));}
-export function isTwoHourSourceCheckVerified(check){return !!check&&Number(check.hourlySourceRows)>0&&Number(check.checkedRows)>0&&check.missingOrExtraPairs===0&&check.ohlcvMismatches===0&&check.volumeVerification==="verified";}
+export function isTwoHourSourceCheckVerified(check){return !!check&&check.hourlyHistoryComplete===true&&Number(check.hourlySourceRows)>0&&Number(check.checkedRows)>0&&check.missingOrExtraPairs===0&&check.ohlcvMismatches===0&&check.volumeVerification==="verified";}
 const keyOf=(contract,tf)=>"gate-usdt:"+contract+":"+tf;
 export function buildPatrolPlan(instruments=[],activeSymbol="",activeTimeframe="4H"){
  const active=instruments.find(item=>item.symbol===activeSymbol);
@@ -180,13 +180,13 @@ async function ensureEmaSeries(key,rows,db){
  const cached=await readEmaSeries(key,rows,db);if(cached)return cached;
  return new Promise((resolve,reject)=>{
   let tx;try{tx=db.transaction([EMA_STORE,META_STORE],"readwrite")}catch(error){reject(error);return}
-  const store=tx.objectStore(EMA_STORE),metaStore=tx.objectStore(META_STORE),validTimes=new Set(rows.map(row=>row.t));
+  const store=tx.objectStore(EMA_STORE),metaStore=tx.objectStore(META_STORE),rowsByTime=new Map(rows.map(row=>[row.t,row])),validTimes=new Set(rowsByTime.keys());
   let cursorDone=false,finished=false,result=null;
   const fail=error=>{if(finished)return;finished=true;try{tx.abort()}catch(_){}reject(error||new Error("EMA cache transaction failed"))};
   const cursorReq=store.index("series").openCursor(IDBKeyRange.only(key));
   cursorReq.onsuccess=()=>{
    const cursor=cursorReq.result;
-   if(cursor){if(!validTimes.has(cursor.value.t))cursor.delete();cursor.continue();return}
+   if(cursor){const row=cursor.value,source=rowsByTime.get(row.t);if(!source||row.id!==key+"|"+row.t||row.series!==key||row.sourceClose!==source.c)cursor.delete();cursor.continue();return}
    if(cursorDone||finished)return;
    cursorDone=true;
    const values=calculateEmaRows(rows),periods=EMA_PERIODS;result=Object.fromEntries(periods.map(period=>[String(period),[]]));
@@ -217,7 +217,7 @@ async function readEmaSeries(key,rows,db){
    const periods=EMA_PERIODS,values=Object.fromEntries(periods.map(period=>[String(period),[]]));
    for(let i=0;i<rows.length;i++){
     const record=records[i],candle=rows[i];
-    if(record?.t!==candle.t||record?.sourceClose!==candle.c){resolve(null);return}
+    if(record?.id!==key+"|"+candle.t||record?.series!==key||record?.t!==candle.t||record?.sourceClose!==candle.c){resolve(null);return}
     for(const period of periods){
      const value=record["e"+period],shouldExist=i>=period-1;
      if(shouldExist?!(Number.isFinite(value)&&value>0):value!==null){resolve(null);return}
@@ -240,13 +240,13 @@ async function verifyLatestEma(key,rows,db){
  if(!Array.isArray(rows)||!rows.length||!db)return false;
  const last=rows[rows.length-1],signature=emaSourceSignature(rows);
  return new Promise(resolve=>{
-  let tx,metaReady=false,rowReady=false,meta=null,record=null,finished=false;
+  let tx,metaReady=false,rowReady=false,countReady=false,meta=null,record=null,recordCount=0,finished=false;
   const done=()=>{
-   if(finished||!metaReady||!rowReady)return;
+   if(finished||!metaReady||!rowReady||!countReady)return;
    finished=true;
    if(!meta||meta.version!==EMA_VERSION||meta.valid!==true||meta.candleCount!==rows.length||
       meta.oldestTimestamp!==rows[0].t||meta.newestTimestamp!==last.t||
-      meta.newestClose!==last.c||meta.sourceSignature!==signature||
+      meta.newestClose!==last.c||meta.sourceSignature!==signature||recordCount!==rows.length||
       !record||record.id!==key+"|"+last.t||record.series!==key||
       record.t!==last.t||record.sourceClose!==last.c){resolve(false);return}
    for(const period of EMA_PERIODS){
@@ -257,10 +257,11 @@ async function verifyLatestEma(key,rows,db){
   };
   try{tx=db.transaction([EMA_STORE,META_STORE],"readonly")}catch(_){resolve(false);return}
   const metaReq=tx.objectStore(META_STORE).get("ema|"+key);
-  const rowReq=tx.objectStore(EMA_STORE).get(key+"|"+last.t);
+  const emaStore=tx.objectStore(EMA_STORE),rowReq=emaStore.get(key+"|"+last.t),countReq=emaStore.index("series").count(key);
   metaReq.onsuccess=()=>{meta=metaReq.result||null;metaReady=true;done()};
   rowReq.onsuccess=()=>{record=rowReq.result||null;rowReady=true;done()};
-  metaReq.onerror=rowReq.onerror=()=>{if(!finished){finished=true;resolve(false)}};
+  countReq.onsuccess=()=>{recordCount=countReq.result||0;countReady=true;done()};
+  metaReq.onerror=rowReq.onerror=countReq.onerror=()=>{if(!finished){finished=true;resolve(false)}};
   tx.onerror=tx.onabort=()=>{if(!finished){finished=true;resolve(false)}};
  });
 }
@@ -868,8 +869,14 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
  async function reconcileBackfillUpdate(nextContract,tf){
   if(!nextContract||!TIMEFRAMES.includes(tf))throw new Error("Invalid backfill cache handoff");
   const key=keyOf(nextContract,tf),snapshot=await read(key),rows=merge(snapshot.candles||[]);
-  const emaValues=rows.length?await updateEmaCache(key,rows,true):null;
-  const verifiedEma=rows.length?await readEmaSeries(key,rows,await getDB()):null;
+  const db=await getDB();
+  let emaValues=rows.length&&db?await readEmaSeries(key,rows,db):null;
+  let verifiedEma=emaValues;
+  if(rows.length&&!verifiedEma){
+   emaValues=await updateEmaCache(key,rows,true);
+   const refreshedDB=await getDB();
+   verifiedEma=refreshedDB?await readEmaSeries(key,rows,refreshedDB):null;
+  }
   if(rows.length&&!verifiedEma)throw new Error("Backfill handoff EMA cache failed independent verification for "+key);
   if(contract===nextContract&&timeframe===tf){
    candles=rows;loadedKey=key;complete=snapshot.historyComplete===true;
@@ -976,7 +983,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   const db=await getDB();
   if(!db)throw new Error("IndexedDB unavailable; local cache diagnostics cannot be read");
   const plan=buildPatrolPlan(instruments,symbol,timeframe),series=[];
-  const hourlyByContract=new Map();
+  const hourlyByContract=new Map(),hourlyCompleteByContract=new Map();
   for(const task of plan){
    const result=await new Promise((resolve,reject)=>{
     let tx;
@@ -1037,7 +1044,10 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     cacheMode:meta?.cacheMode??"missing"
    };
    series.push(entry);
-   if(task.timeframe==="1H")hourlyByContract.set(task.contract,rows);
+   if(task.timeframe==="1H"){
+    hourlyByContract.set(task.contract,rows);
+    hourlyCompleteByContract.set(task.contract,isHistorySnapshotVerified(meta,rows,"1H")&&isHistoryCacheConsistent(meta,rows,"1H")&&gaps.length===0);
+   }
   }
   const byKey=new Map(series.map(item=>[item.key,item]));
   for(const task of plan.filter(item=>item.timeframe==="2H")){
@@ -1049,16 +1059,21 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     req.onerror=()=>reject(req.error||tx.error||new Error("2H diagnostic read failed"));
     tx.onerror=tx.onabort=()=>reject(tx.error||new Error("2H diagnostic transaction failed"));
    });
-   const expected=aggregate2H(hourly),expectedByTime=new Map(expected.map(row=>[row.t,row])),actualByTime=new Map(actualRowsResult.map(row=>[row.t,row]));
-   let missingPairs=0,mismatches=0,checked=0;
-   for(const pair of expected){
-    const row=actualByTime.get(pair.t);
-    if(!row){missingPairs++;continue}
-    checked++;
-    if(row.o!==pair.o||row.h!==pair.h||row.l!==pair.l||row.c!==pair.c||row.v!==pair.v)mismatches++;
+   const hourlyHistoryComplete=hourlyCompleteByContract.get(task.contract)===true;
+   if(!hourlyHistoryComplete){
+    actual.twoHourSourceCheck={hourlySourceRows:hourly.length,hourlyHistoryComplete:false,checkedRows:0,missingOrExtraPairs:0,ohlcvMismatches:0,volumeVerification:"source-incomplete"};
+   }else{
+    const expected=aggregate2H(hourly),expectedByTime=new Map(expected.map(row=>[row.t,row])),actualByTime=new Map(actualRowsResult.map(row=>[row.t,row]));
+    let missingPairs=0,mismatches=0,checked=0;
+    for(const pair of expected){
+     const row=actualByTime.get(pair.t);
+     if(!row){missingPairs++;continue}
+     checked++;
+     if(row.o!==pair.o||row.h!==pair.h||row.l!==pair.l||row.c!==pair.c||row.v!==pair.v)mismatches++;
+    }
+    for(const row of actualRowsResult)if(!expectedByTime.has(row.t))missingPairs++;
+    actual.twoHourSourceCheck={hourlySourceRows:hourly.length,hourlyHistoryComplete:true,checkedRows:checked,missingOrExtraPairs:missingPairs,ohlcvMismatches:mismatches,volumeVerification:hourly.length===0||checked===0?"source-incomplete":(missingPairs===0&&mismatches===0?"verified":"failed")};
    }
-   for(const row of actualRowsResult)if(!expectedByTime.has(row.t))missingPairs++;
-   actual.twoHourSourceCheck={hourlySourceRows:hourly.length,checkedRows:checked,missingOrExtraPairs:missingPairs,ohlcvMismatches:mismatches,volumeVerification:hourly.length===0||checked===0?"source-incomplete":(missingPairs===0&&mismatches===0?"verified":"failed")};
    actual.fullyVerified=actual.fullyVerified&&isTwoHourSourceCheckVerified(actual.twoHourSourceCheck);
   }
   const complete=series.filter(item=>item.fullyVerified).length;

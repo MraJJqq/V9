@@ -51,6 +51,16 @@ async function openTestDB() {
   });
 }
 
+async function readSeries(storeName,key){
+  const db=await openTestDB();
+  return new Promise((resolve,reject)=>{
+    const tx=db.transaction([storeName],"readonly"),request=tx.objectStore(storeName).index("series").getAll(key);
+    request.onsuccess=()=>{const rows=request.result||[];db.close();resolve(rows)};
+    request.onerror=()=>{db.close();reject(request.error)};
+    tx.onerror=tx.onabort=()=>{db.close();reject(tx.error||new Error("IndexedDB series read failed"))};
+  });
+}
+
 function readStore(storeName, key) {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open("vegas-v9-market-cache", 3);
@@ -703,6 +713,7 @@ test("repairs the EMA cache after a full load and incrementally advances it by o
     await new Promise((resolve, reject) => {
       const tx = db.transaction(["seriesMeta"], "readwrite");
       tx.objectStore("seriesMeta").put({ ...firstMeta, sourceSignature: "interrupted-ema-write" });
+      tx.objectStore("emaRows").put({id:"orphan-ema-row-with-valid-time",series:key,t:initial.at(-1).t,sourceClose:initial.at(-1).c,e12:999});
       tx.oncomplete = resolve;
       tx.onerror = tx.onabort = () => reject(tx.error);
     });
@@ -710,6 +721,9 @@ test("repairs the EMA cache after a full load and incrementally advances it by o
     await wait(controller.refresh());
     const rebuiltMeta = await readStore("seriesMeta", "ema|" + key);
     assert.notEqual(rebuiltMeta.sourceSignature, "interrupted-ema-write");
+    const rebuiltRows=await readSeries("emaRows",key);
+    assert.equal(rebuiltRows.length,700,"full EMA rebuild must remove orphan rows even when their timestamp matches a valid candle");
+    assert.equal(rebuiltRows.some(row=>row.id==="orphan-ema-row-with-valid-time"),false);
     rows = [...initial, candle(current)];
     await wait(controller.refresh());
     const updatedMeta = await readStore("seriesMeta", "ema|" + key);
@@ -978,8 +992,11 @@ test("2H source mismatch prevents diagnostic series verification", () => {
     missingOrExtraPairs: 0, ohlcvMismatches: 0, volumeVerification: "verified"
   }), false, "empty source counters must not be treated as verified");
   assert.equal(isTwoHourSourceCheckVerified({
-    hourlySourceRows: 4, checkedRows: 2, missingOrExtraPairs: 0, ohlcvMismatches: 0, volumeVerification: "verified"
+    hourlySourceRows: 4, hourlyHistoryComplete: true, checkedRows: 2, missingOrExtraPairs: 0, ohlcvMismatches: 0, volumeVerification: "verified"
   }), true);
+  assert.equal(isTwoHourSourceCheckVerified({
+    hourlySourceRows: 4, hourlyHistoryComplete: false, checkedRows: 2, missingOrExtraPairs: 0, ohlcvMismatches: 0, volumeVerification: "verified"
+  }), false, "partial 1H history must not authorize a full 2H source comparison");
   assert.equal(isTwoHourSourceCheckVerified({
     missingOrExtraPairs: 1, ohlcvMismatches: 0, volumeVerification: "failed"
   }), false);
