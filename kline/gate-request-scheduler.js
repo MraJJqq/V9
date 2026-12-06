@@ -4,6 +4,7 @@ const MAX_ATTEMPTS = 5;
 const RETRYABLE_STATUS = status => status === 408 || status === 429 || status >= 500;
 const PRIORITY = Object.freeze({ latest: 0, recovery: 0, history: 10, background: 20 });
 let active = 0;
+let activeHistory = 0;
 let sequence = 0;
 let slotCursor = 0;
 const queue = [];
@@ -51,7 +52,7 @@ function withCrossTabSlot(work) {
 function pump() {
   while (active < concurrency && queue.length) {
     queue.sort((a, b) => a.priority - b.priority || a.sequence - b.sequence);
-    const index = queue.findIndex(item => !item.seriesKey || !activeSeries.has(item.seriesKey));
+    const index = queue.findIndex(item => (!item.seriesKey || !activeSeries.has(item.seriesKey)) && (item.priority === 0 || activeHistory < concurrency - 1));
     if (index < 0) break;
     const task = queue.splice(index, 1)[0];
     if (task.signal?.aborted) {
@@ -60,9 +61,11 @@ function pump() {
     }
     active++;
     if (task.seriesKey) activeSeries.add(task.seriesKey);
+    if (task.priority > 0) activeHistory++;
     Promise.resolve().then(task.run).then(task.resolve, task.reject).finally(() => {
       active--;
       if (task.seriesKey) activeSeries.delete(task.seriesKey);
+      if (task.priority > 0) activeHistory--;
       pump();
     });
   }
@@ -158,5 +161,5 @@ export function requestGateJSON(url, {
 }
 
 export function gateRequestSchedulerState() {
-  return Object.freeze({ active, queued: queue.length, activeSeries: activeSeries.size, concurrency, crossTabSlots: concurrency });
+  return Object.freeze({ active, queued: queue.length, activeSeries: activeSeries.size, activeHistory, concurrency, crossTabSlots: concurrency });
 }
