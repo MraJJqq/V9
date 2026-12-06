@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createKlineMaintenanceCoordinator } from "../kline/maintenance-coordinator.js";
-import { candleSourceWins } from "../kline/gate-kline-controller.js";
+import { candleSourceWins, calculateEmaRows } from "../kline/gate-kline-controller.js";
 
 function deferred(){
   let resolve;
@@ -71,4 +71,28 @@ test("newer REST responses win over older REST responses",()=>{
   const newRest={t:100,o:10,h:13,l:9,c:12,v:120,_restRequestedAt:2000};
   assert.equal(candleSourceWins(newRest,oldRest),true);
   assert.equal(candleSourceWins(oldRest,newRest),false);
+});
+
+test("EMA ignores the unfinished candle close and carries the last confirmed value",()=>{
+  const step=3600;
+  const now=15*step*1000+30*60*1000;
+  const candles=Array.from({length:15},(_,index)=>({
+    t:(index+1)*step,
+    o:100+index,
+    h:102+index,
+    l:99+index,
+    c:101+index,
+    v:10
+  }));
+  const changedOpen=[...candles];
+  changedOpen[14]={...changedOpen[14],c:999,h:1000};
+  const first=calculateEmaRows(candles,"1H",now);
+  const second=calculateEmaRows(changedOpen,"1H",now);
+  for(const period of [12,36,43,144,169,576,676]){
+    const a=first.get(period),b=second.get(period);
+    assert.equal(a.length,candles.length);
+    assert.equal(a[14],a[13]);
+    assert.equal(b[14],b[13]);
+    assert.equal(a[14],b[14]);
+  }
 });
