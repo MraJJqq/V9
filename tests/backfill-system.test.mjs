@@ -448,3 +448,26 @@ test("one local cache read failure is isolated to its series and does not abort 
   globalThis.fetch=originalFetch;
  }
 });
+
+
+test("failed Gate history pages still reconcile EMA from the persisted partial K-line series", async () => {
+ const oldFetch=globalThis.fetch,events=[],handoffs=[];
+ globalThis.fetch=async()=>response([]);
+ const system=createV9BackfillSystem({
+  instruments:[{symbol:"SIM",gateContract:"SIM_USDT"}],
+  isHidden:()=>false,
+  onSeriesUpdated:async detail=>{handoffs.push(detail);return {emaUpdated:true,emaVerified:true}},
+  onState:event=>events.push(event)
+ });
+ try{
+  await system.start();
+  const failed=events.filter(event=>event.status==="backfill-series-failed");
+  assert.equal(failed.length,5,"all five timeframe tasks should record their independent Gate failure");
+  assert.equal(handoffs.length,5,"each failed timeframe must hand off its persisted series for EMA reconciliation");
+  assert.ok(handoffs.every(item=>item.reason==="backfill-failure-ema-recovery"));
+  assert.ok(events.some(event=>event.status==="backfill-finished"&&event.total===5));
+ }finally{
+  system.destroy();
+  globalThis.fetch=oldFetch;
+ }
+});
