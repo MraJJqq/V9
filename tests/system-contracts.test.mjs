@@ -414,6 +414,16 @@ test("five-minute Gate latest patrol checks all 22 instruments across all five p
 });
 
 
+test("cross-tab Gate deduplication shares only active requests and never completed responses", async () => {
+  const cache = await source("kline/cross-tab-request-cache.js");
+  assert.match(cache, /new BroadcastChannel\(CHANNEL_NAME\)/);
+  assert.match(cache, /type: "join"/);
+  assert.match(cache, /type: "started"/);
+  assert.match(cache, /type: "result"/);
+  assert.match(cache, /localActive\.delete\(requestKey\)/);
+  assert.doesNotMatch(cache, /CACHE_TTL|responseCache|expiresAt/);
+});
+
 test("both K-line engines share one prioritized Gate request scheduler", async () => {
   const controller = await source("kline/gate-kline-controller.js");
   const backfill = await source("kline/backfill/v9-backfill-system.js");
