@@ -265,6 +265,8 @@ if "independent recalculation mismatch" not in controller or "const recalculated
 scheduler = (ROOT / "kline/gate-request-scheduler.js").read_text(encoding="utf-8")
 if "status === 408" not in scheduler or "retryAfter" not in scheduler or "RETRYABLE_STATUS" not in scheduler:
     fail("shared Gate request scheduler must retry HTTP 408/429/5xx and honor Retry-After")
+if "gate-request-scheduler.js?v=v9-kline-coordination-20261206-3" not in controller or "gate-request-scheduler.js?v=v9-kline-coordination-20261206-3" not in backfill:
+    fail("both K-line engines must load the same current shared Gate scheduler release")
 if "persistRepairTask" not in controller or 'id:"repairTask|"+key' not in controller:
     fail("failed repair tasks are not persisted in IndexedDB")
 if "scheduleHistoryRetry" not in controller or "historyRetryTimer" not in controller:
