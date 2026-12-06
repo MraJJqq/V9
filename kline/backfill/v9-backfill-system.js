@@ -336,7 +336,17 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
         continue;
        }
       }
-      if(prior?.status==="failed"&&prior.nextRetryAt>Date.now()){const local=normalize((await readAll(marketDB,ROWS,"series",task.key)).map(({id,series,...row})=>row),task.timeframe),meta=await readOne(marketDB,META,task.key)||{};failed.push(task.key);emit({status:"backfill-series-deferred",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,reason:"retry-backoff",localRows:local.length,gapCount:findCandleGaps(local,task.timeframe).length,latestCovered:local.length>0&&local.at(-1).t>=expectedLatestCandleTimestamp(task.timeframe),historyBoundaryReached:meta.historyBoundaryReached===true,nextRetryAt:prior.nextRetryAt});continue}
+      if(prior?.status==="failed"&&prior.nextRetryAt>Date.now()){
+       try{
+        const local=normalize((await readAll(marketDB,ROWS,"series",task.key)).map(({id,series,...row})=>row),task.timeframe),meta=await readOne(marketDB,META,task.key)||{};
+        failed.push(task.key);
+        emit({status:"backfill-series-deferred",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,reason:"retry-backoff",localRows:local.length,gapCount:findCandleGaps(local,task.timeframe).length,latestCovered:local.length>0&&local.at(-1).t>=expectedLatestCandleTimestamp(task.timeframe),historyBoundaryReached:meta.historyBoundaryReached===true,nextRetryAt:prior.nextRetryAt});
+       }catch(error){
+        failed.push(task.key);
+        emit({status:"backfill-series-cache-read-failed",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,reason:"retry-backoff-cache-inspection-failed",error:String(error?.message||error),nextRetryAt:prior.nextRetryAt});
+       }
+       continue;
+      }
       await writeTask(backDB,{id:task.key,...task,status:"running",historyCursor:task.historyCursor??prior?.historyCursor??null,updatedAt:Date.now()});
       try{
        const result=await runTaskWithSeriesLease(task,backDB,marketDB);
