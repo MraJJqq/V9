@@ -64,7 +64,7 @@ export function hasLatestCoverage(rows,tf,now=Date.now(),graceMs=120000){
 }
 export function isHistoryCacheConsistent(meta,rows,tf){
  if(!meta||meta.historyBoundaryReached!==true)return true;
- const valid=normalize(rows,tf),proof=meta.historyBoundaryProof,windows=proof?.probeWindows;
+ const valid=normalize(rows,tf),proof=meta.historyBoundaryProof;
  const proofValid=isValidHistoryBoundaryProof(proof,{key:meta.id,timeframe:tf,oldestTimestamp:valid[0]?.t??null,status:meta.historyBoundaryStatus});
  return meta.candleCount===valid.length&&meta.oldestTimestamp===(valid[0]?.t??null)&&meta.newestTimestamp===(valid.at(-1)?.t??null)&&proofValid;
 }
