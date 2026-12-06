@@ -1,6 +1,6 @@
 export function createKlineMaintenanceCoordinator({controller,backfill,isHidden=()=>false}={}) {
   if (!controller || !backfill) throw new TypeError("K-line maintenance requires both engines");
-  let destroyed=false,suspended=false,cyclePromise=null,pendingRun=false,pendingReason="scheduled";
+  let destroyed=false,suspended=false,cyclePromise=null,resumePromise=null,pendingRun=false,pendingReason="scheduled";
 
   const canRun=()=>!destroyed&&!suspended&&!isHidden();
   const settle=work=>Promise.resolve().then(work).then(
@@ -8,16 +8,19 @@ export function createKlineMaintenanceCoordinator({controller,backfill,isHidden=
     reason=>({status:"rejected",reason})
   );
 
-  async function executeCycle(reason) {
-    // One device-local snapshot seeds both independent engines. Writes and
-    // post-merge verification still read fresh data; this snapshot is never
-    // reused to certify a completed backfill.
+  async function executeCycle(reason,resuming=false) {
+    if(resuming) await controller.resume();
+    if(!canRun())return {skipped:true,reason:"not-active"};
+    // A single device-local inventory seeds both engines. Writes and
+    // post-merge verification continue to read fresh persisted data.
     const inventoryResult=typeof controller.createLocalInventory==="function"
       ?await settle(()=>controller.createLocalInventory()):{status:"fulfilled",value:null};
     const inventory=inventoryResult.status==="fulfilled"?inventoryResult.value:null;
     const update=await settle(()=>controller.refreshAll(inventory));
     if(!canRun())return {skipped:true,reason:"not-active",update,inventory:inventoryResult};
-    const backfillResult=await settle(()=>backfill.requestFullScan(reason,inventory));
+    const backfillResult=await settle(()=>resuming
+      ?backfill.resume(inventory)
+      :backfill.requestFullScan(reason,inventory));
     return {
       skipped:false,
       inventory:inventoryResult,
@@ -27,6 +30,20 @@ export function createKlineMaintenanceCoordinator({controller,backfill,isHidden=
     };
   }
 
+  function startCycle(reason,resuming=false) {
+    const current=executeCycle(reason,resuming).finally(()=>{
+      if(cyclePromise===current)cyclePromise=null;
+      if(pendingRun&&!resumePromise&&canRun()){
+        const nextReason=pendingReason;
+        pendingRun=false;
+        pendingReason="scheduled";
+        queueMicrotask(()=>{if(canRun()&&!cyclePromise)void startCycle(nextReason,false)});
+      }
+    });
+    cyclePromise=current;
+    return current;
+  }
+
   function run(reason="scheduled") {
     if(!canRun())return Promise.resolve({skipped:true,reason:"not-active"});
     if(cyclePromise){
@@ -34,17 +51,7 @@ export function createKlineMaintenanceCoordinator({controller,backfill,isHidden=
       if(reason==="integrity-mismatch"||pendingReason!=="integrity-mismatch")pendingReason=reason;
       return cyclePromise;
     }
-    const current=executeCycle(reason).finally(()=>{
-      if(cyclePromise===current)cyclePromise=null;
-      if(pendingRun&&canRun()){
-        const nextReason=pendingReason;
-        pendingRun=false;
-        pendingReason="scheduled";
-        queueMicrotask(()=>{if(canRun())void run(nextReason)});
-      }
-    });
-    cyclePromise=current;
-    return current;
+    return startCycle(reason,false);
   }
 
   function suspend(){
@@ -56,20 +63,33 @@ export function createKlineMaintenanceCoordinator({controller,backfill,isHidden=
     backfill.suspend();
   }
 
-  async function resume(){
-    if(destroyed||isHidden())return false;
+  function resume(){
+    if(destroyed||isHidden())return Promise.resolve(false);
+    if(resumePromise)return resumePromise;
     suspended=false;
-    pendingRun=false;
-    pendingReason="scheduled";
-    await controller.resume();
-    if(!canRun())return false;
-    const inventoryResult=typeof controller.createLocalInventory==="function"
-      ?await settle(()=>controller.createLocalInventory()):{status:"fulfilled",value:null};
-    const inventory=inventoryResult.status==="fulfilled"?inventoryResult.value:null;
-    const update=await settle(()=>controller.refreshAll(inventory));
-    if(!canRun())return false;
-    await settle(()=>backfill.resume(inventory));
-    return true;
+    const current=(async()=>{
+      // Wait for any pre-suspend cycle to settle before starting the single
+      // resume cycle. This prevents refreshAll and backfill from overlapping.
+      while(cyclePromise){
+        const active=cyclePromise;
+        try{await active}catch(_){}
+      }
+      if(!canRun())return false;
+      pendingRun=false;
+      pendingReason="scheduled";
+      await startCycle("resume",true);
+      return true;
+    })().finally(()=>{
+      if(resumePromise===current)resumePromise=null;
+      if(pendingRun&&canRun()&&!cyclePromise){
+        const nextReason=pendingReason;
+        pendingRun=false;
+        pendingReason="scheduled";
+        queueMicrotask(()=>{if(canRun()&&!cyclePromise)void startCycle(nextReason,false)});
+      }
+    });
+    resumePromise=current;
+    return current;
   }
 
   function destroy(){
