@@ -711,7 +711,7 @@ test("repairs the EMA cache after a full load and incrementally advances it by o
     assert.equal(firstMeta.candleCount, 700);
     const db = await openTestDB();
     await new Promise((resolve, reject) => {
-      const tx = db.transaction(["seriesMeta"], "readwrite");
+      const tx = db.transaction(["seriesMeta","emaRows"], "readwrite");
       tx.objectStore("seriesMeta").put({ ...firstMeta, sourceSignature: "interrupted-ema-write" });
       tx.objectStore("emaRows").put({id:"orphan-ema-row-with-valid-time",series:key,t:initial.at(-1).t,sourceClose:initial.at(-1).c,e12:999});
       tx.oncomplete = resolve;
