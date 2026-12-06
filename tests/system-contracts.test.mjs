@@ -250,7 +250,9 @@ test("EMA renders from available local history while backfill continues", async 
   assert.match(controller, /aggregate2HLive\(twoHourHourly\)/);
   assert.match(controller, /mergePendingWriteRows\(pendingWrites\.get\(key\)/);
   assert.match(controller, /w\.setVegasEmaCandles\?\.\(displayRows,emaValues\)/);
-  assert.match(controller, /w\.setVegasEmaCandles\?\.\(displayRows\)/);
+  assert.match(controller, /else if\(deferEma\)w\.setVegasEmaCandles\?\.\(\[\],\{\}\)/);
+  assert.match(controller, /function isClosedCandle\(/);
+  assert.match(controller, /function calculateEmaRows\(/);
   assert.doesNotMatch(controller, /w\.setVegasEmaCandles\?\.\(complete\?rows:\[\]\)/);
   assert.doesNotMatch(controller, /payload\.ema|cloudEma/);
   assert.match(controller, /from "\.\/ema-engine\.js\?v=/);
