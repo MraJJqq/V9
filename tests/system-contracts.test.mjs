@@ -405,7 +405,7 @@ test("five-minute Gate latest patrol checks all 22 instruments across all five p
   assert.match(controller, /emaRepair\|/);
   assert.match(controller, /EMA persistence failed independent read-back verification/);
   const maintenance = await source("kline/maintenance-coordinator.js");
-  assert.match(maintenance, /controller\.refreshAll\(\)/);
+  assert.match(maintenance, /controller\.refreshAll\(inventory\)/);
   assert.match(maintenance, /backfill\.requestFullScan\(reason,inventory\)/);
   assert.match(runtime, /maintenance\.run\(\)/);
   assert.match(runtime, /void selectSymbol\(sessionQueue\[logoIndex\]\.symbol,true\);runKlineMaintenance\(\)/);
