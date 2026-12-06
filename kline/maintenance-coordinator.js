@@ -63,9 +63,12 @@ export function createKlineMaintenanceCoordinator({controller,backfill,isHidden=
     pendingReason="scheduled";
     await controller.resume();
     if(!canRun())return false;
-    const update=await settle(()=>controller.refreshAll());
+    const inventoryResult=typeof controller.createLocalInventory==="function"
+      ?await settle(()=>controller.createLocalInventory()):{status:"fulfilled",value:null};
+    const inventory=inventoryResult.status==="fulfilled"?inventoryResult.value:null;
+    const update=await settle(()=>controller.refreshAll(inventory));
     if(!canRun())return false;
-    await settle(()=>backfill.resume());
+    await settle(()=>backfill.resume(inventory));
     return true;
   }
 
