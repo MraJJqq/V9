@@ -1177,7 +1177,7 @@ test("full 110-series patrol isolates one failed series and completes the remain
     assert.ok(result, "the patrol must finish after resume");
     assert.equal(result.total, 110);
     assert.equal(result.concurrency, 2);
-    assert.equal(result.completed, 109, JSON.stringify(result));
+    assert.equal(result.completed, 109, JSON.stringify({result,failedStates:states.filter(state=>/fail|error/i.test(state.status||""))}));
     assert.equal(result.failed, 1, JSON.stringify(result));
     assert.equal(states.filter(state => state.status === "gap-patrol-started").length, 2, "duplicate selection must not start a second concurrent patrol");
     assert.equal(controller.state.historyQueue.total, 110);
