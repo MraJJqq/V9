@@ -181,7 +181,7 @@ function isClosedCandle(row,tf,now=Date.now()){return !!row&&row.t<=expectedLate
 export function closedEmaSourceSignature(rows,tf){return emaSourceSignature(rows.filter(row=>isClosedCandle(row,tf)))}
 function candleSnapshot(row){return row?{t:row.t,o:row.o,h:row.h,l:row.l,c:row.c,v:row.v}:null}
 function sameCandleSnapshot(a,b){return !!a&&!!b&&a.t===b.t&&a.o===b.o&&a.h===b.h&&a.l===b.l&&a.c===b.c&&a.v===b.v}
-function calculateEmaRows(rows,tf,now=Date.now()){
+export function calculateEmaRows(rows,tf,now=Date.now()){
  const source=Array.isArray(rows)?rows:[],closedCount=source.reduce((count,row)=>count+(isClosedCandle(row,tf,now)?1:0),0),closed=source.slice(0,closedCount),calculated=calculateVegasEma(closed);
  return new Map(EMA_PERIODS.map(period=>{
   const values=new Float64Array(source.length);values.fill(NaN);
