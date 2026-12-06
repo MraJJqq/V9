@@ -231,7 +231,7 @@ async function readEmaSeries(key,rows,db){
     const record=records[i],candle=rows[i];
     if(record?.id!==key+"|"+candle.t||record?.series!==key||record?.t!==candle.t||record?.sourceClose!==candle.c){resolve(null);return}
     for(const period of periods){
-     const value=record["e"+period],shouldExist=i>=period-1;
+     const value=record["e"+period],closedIndex=isClosedCandle(candle,tf)?i:i-1,shouldExist=closedIndex>=period-1;
      if(shouldExist?!(Number.isFinite(value)&&value>0):value!==null){resolve(null);return}
      values[String(period)].push(shouldExist?value:null);
     }
@@ -250,7 +250,7 @@ async function readEmaSeries(key,rows,db){
 }
 async function verifyLatestEma(key,rows,db){
  if(!Array.isArray(rows)||!rows.length||!db)return false;
- const last=rows[rows.length-1],signature=emaSourceSignature(rows);
+ const last=rows[rows.length-1],tf=key.slice(key.lastIndexOf(":")+1),closedCount=rows.filter(row=>isClosedCandle(row,tf)).length,signature=emaSourceSignature(rows);
  return new Promise(resolve=>{
   let tx,metaReady=false,rowReady=false,countReady=false,meta=null,record=null,recordCount=0,finished=false;
   const done=()=>{
@@ -263,7 +263,7 @@ async function verifyLatestEma(key,rows,db){
       record.t!==last.t||record.sourceClose!==last.c){resolve(false);return}
    for(const period of EMA_PERIODS){
     const value=record["e"+period];
-    if(rows.length>=period?!(Number.isFinite(value)&&value>0):value!==null){resolve(false);return}
+    if(closedCount>=period?!(Number.isFinite(value)&&value>0):value!==null){resolve(false);return}
    }
    resolve(true);
   };
@@ -288,8 +288,20 @@ async function updateLatestEma(key,rows,db){
   metaReq.onsuccess=()=>{
    meta=metaReq.result||null;ready=true;
    if(!meta||meta.version!==EMA_VERSION||meta.valid!==true||!meta.candleCount){full();return}
-   const sourceSignature=emaSourceSignature(rows),last=rows[rows.length-1],same=meta.newestTimestamp===last.t;
+   const sourceSignature=emaSourceSignature(rows),last=rows[rows.length-1],same=meta.newestTimestamp===last.t,tf=key.slice(key.lastIndexOf(":")+1);
    if(meta.sourceSignature===sourceSignature&&meta.candleCount===rows.length){finished=true;resolve(true);return}
+   if(!isClosedCandle(last,tf)){
+    if(meta.candleCount!==rows.length||!same){full();return}
+    const latestReq=store.get(key+"|"+last.t);
+    latestReq.onsuccess=()=>{
+     const existing=latestReq.result;
+     if(!existing||existing.id!==key+"|"+last.t||existing.series!==key||existing.t!==last.t){full();return}
+     store.put({...existing,sourceClose:last.c});
+     metaStore.put({...meta,id:"ema|"+key,newestClose:last.c,sourceSignature,updatedAt:Date.now()});
+    };
+    latestReq.onerror=()=>fail(tx.error);
+    return;
+   }
    if(rows.length!==meta.candleCount+1||same||meta.sourceSignature!==emaSourceSignature(rows.slice(0,-1))){full();return}
    const previousTime=rows[rows.length-2]?.t,previousReq=previousTime?store.get(key+"|"+previousTime):null;
    const apply=record=>{
@@ -573,7 +585,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   return rows;
  }
  function isActive(c,tf){return !stopped&&c===contract&&tf===timeframe}
- function render(rows,token=selection,tf=timeframe,emaValues=null,deferEma=false,preserveViewport=true){if(stopped||token!==selection||tf!==timeframe)return;const w=frame?.contentWindow;if(!w)return;const live=tf==="2H"?aggregate2HLive(twoHourHourly):[],displayRows=live.length?merge(rows.filter(row=>row.t!==live[0].t),live):rows;w.setCandles?.(displayRows,{preserveViewport});if(live.length)w.setVegasEmaCandles?.(rows);else if(emaValues)w.setVegasEmaCandles?.(displayRows,emaValues);else if(deferEma)w.setVegasEmaCandles?.([],{});else w.setVegasEmaCandles?.(displayRows);w.setHistoryStatus?.(symbol,displayRows.length,complete,complete?"ready":"loading","",tf)}
+ function render(rows,token=selection,tf=timeframe,emaValues=null,deferEma=false,preserveViewport=true){if(stopped||token!==selection||tf!==timeframe)return;const w=frame?.contentWindow;if(!w)return;const live=tf==="2H"?aggregate2HLive(twoHourHourly):[],displayRows=live.length?merge(rows.filter(row=>row.t!==live[0].t),live):rows,closedEma=emaValues||Object.fromEntries([...calculateEmaRows(rows,tf)].map(([period,values])=>[String(period),Array.from(values,value=>Number.isFinite(value)?value:null)]));w.setCandles?.(displayRows,{preserveViewport});if(live.length)w.setVegasEmaCandles?.(rows,closedEma);else if(deferEma)w.setVegasEmaCandles?.([],{});else w.setVegasEmaCandles?.(displayRows,closedEma);w.setHistoryStatus?.(symbol,displayRows.length,complete,complete?"ready":"loading","",tf)}
  async function repairGaps(c,tf,source){
   let rows=source,guard=0;const key=keyOf(c,tf);
   while(canWork()&&guard++<10000){
