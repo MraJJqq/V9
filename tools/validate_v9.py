@@ -265,6 +265,8 @@ if "independent recalculation mismatch" not in controller or "const recalculated
 scheduler = (ROOT / "kline/gate-request-scheduler.js").read_text(encoding="utf-8")
 if "status === 408" not in scheduler or "retryAfter" not in scheduler or "RETRYABLE_STATUS" not in scheduler:
     fail("shared Gate request scheduler must retry HTTP 408/429/5xx and honor Retry-After")
+if "latestCoveragePresent=rows.length>0&&rows.at(-1).t>=expectedLatestCandleTimestamp(tf)" not in backfill or "candleSourceWins(row,localExpected.find(item=>item.t===row.t))" not in backfill:
+    fail("backfill must leave latest refresh to the update engine and reconcile concurrent fresher cache writes")
 if "gate-request-scheduler.js?v=v9-kline-coordination-20261206-3" not in controller or "gate-request-scheduler.js?v=v9-kline-coordination-20261206-3" not in backfill:
     fail("both K-line engines must load the same current shared Gate scheduler release")
 if "persistRepairTask" not in controller or 'id:"repairTask|"+key' not in controller:
