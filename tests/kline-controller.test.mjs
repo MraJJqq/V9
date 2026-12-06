@@ -242,7 +242,7 @@ test("a stale REST response cannot overwrite a WebSocket candle already persiste
     releaseRest(response(restRows));
     await wait(selecting);
     const finalRow = await readStore("candleRows", key + "|" + current);
-    assert.equal(finalRow?.c, 152, "the later stale REST response must not replace the WebSocket row; source conflicts: " + JSON.stringify(states.filter(state => state.status === "candle-source-conflict-rejected" || state.status === "rest-overrode-websocket-candle")));
+    assert.equal(finalRow?.c, 152, "the later stale REST response must not replace the WebSocket row; source trace: " + JSON.stringify(states.filter(state => state.latestSource || state.status === "candle-source-conflict-rejected" || state.status === "rest-overrode-websocket-candle")));
   } finally {
     controller.destroy();
     globalThis.fetch = oldFetch;
