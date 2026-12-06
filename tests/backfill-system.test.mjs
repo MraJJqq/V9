@@ -177,6 +177,7 @@ test("2H completed state is revoked until the 1H source is fully verified", asyn
    assert.equal(task.status,"pending","2H must not remain completed while 1H source is incomplete");
    assert.equal(meta.historyComplete,false,"2H market metadata must also be marked incomplete");
    assert.ok(events.some(event=>event.status==="backfill-two-hour-source-check"&&event.verificationStatus==="source-incomplete"));
+   assert.ok(task.nextRetryAt>Date.now(),"2H source-incomplete state must schedule an automatic retry instead of remaining pending indefinitely");
   }finally{back.close();market.close()}
  }finally{system.destroy()}
 });

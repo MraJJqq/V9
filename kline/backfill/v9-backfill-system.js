@@ -143,15 +143,16 @@ async function verifyTwoHourSources(plan,backDB,marketDB,emit,failed,onSeriesUpd
   if(!verified){
    const sourceIncomplete=!oneHourSourceVerified||!expected.length,attempt=(task?.attempt||0)+(sourceIncomplete?0:1);
    const message=sourceIncomplete?"2H verification deferred: complete 1H source is not yet available":"2H/1H source mismatch: missingOrExtra="+missingOrExtra+", OHLCV="+mismatches;
-   await writeTask(backDB,{id:twoKey,key:twoKey,contract,timeframe:"2H",symbol:plan.find(item=>item.contract===contract)?.symbol||task?.symbol||contract,status:sourceIncomplete?"pending":"failed",historyCursor:task?.historyCursor??null,attempt,nextRetryAt:sourceIncomplete?0:Date.now()+retryDelay(attempt),lastError:message,updatedAt:Date.now()});
+   await writeTask(backDB,{id:twoKey,key:twoKey,contract,timeframe:"2H",symbol:plan.find(item=>item.contract===contract)?.symbol||task?.symbol||contract,status:sourceIncomplete?"pending":"failed",historyCursor:task?.historyCursor??null,attempt,nextRetryAt:Date.now()+retryDelay(Math.max(0,attempt)),lastError:message,updatedAt:Date.now()});
    if(!sourceIncomplete)failed.push(twoKey);
    await stageAndMerge(backDB,marketDB,twoKey,"2H",[],{historyComplete:false,latestGapStatus:"pending",requestStatus:sourceIncomplete?"two-hour-source-verification-deferred":"two-hour-source-verification-failed",lastError:message});
   }
   emit({status:"backfill-two-hour-source-check",contract,verified,verificationStatus:!oneHourSourceVerified||!expected.length?"source-incomplete":(verified?"verified":"mismatch"),oneHourSourceVerified,oneHourRows:hourly.length,twoHourRows:actual.length,expectedRows:expected.length,correctedRows:corrections.length,removedUnpairedRows,checkedRows:checked,missingOrExtra,mismatches});
   }catch(error){
-   const twoKey=keyOf(contract,"2H");
+   const twoKey=keyOf(contract,"2H"),message=String(error?.message||error),task=await readOne(backDB,TASKS,twoKey).catch(()=>null),attempt=(task?.attempt||0)+1,nextRetryAt=Date.now()+retryDelay(attempt);
    failed.push(twoKey);
-   emit({status:"backfill-two-hour-source-check-failed",contract,key:twoKey,error:String(error?.message||error)});
+   await writeTask(backDB,{id:twoKey,key:twoKey,contract,timeframe:"2H",symbol:plan.find(item=>item.contract===contract)?.symbol||task?.symbol||contract,status:"failed",attempt,nextRetryAt,lastError:message,updatedAt:Date.now()}).catch(()=>{});
+   emit({status:"backfill-two-hour-source-check-failed",contract,key:twoKey,error:message});
   }
  }
 }
@@ -381,9 +382,9 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
     if(canWork())await verifyTwoHourSources(plan,backDB,marketDB,emit,failed,onSeriesUpdated);
     emit({status:"backfill-finished",total:plan.length,failed:failed.length,failedKeys:failed,interrupted:!canWork()});
     if(canWork())engineAttempt=0;
-    if(failed.length&&canWork()){
+    if(canWork()){
       const currentTasks=await readAll(backDB,TASKS,null);
-      const retryTimes=currentTasks.filter(task=>task.status==="failed"&&Number.isFinite(task.nextRetryAt)&&task.nextRetryAt>0).map(task=>task.nextRetryAt);
+      const retryTimes=currentTasks.filter(task=>Number.isFinite(task.nextRetryAt)&&task.nextRetryAt>0&&(task.status==="failed"||(task.status==="pending"&&task.timeframe==="2H"&&String(task.lastError||"").startsWith("2H verification deferred:")))).map(task=>task.nextRetryAt);
       if(retryTimes.length)scheduleRetry(Math.max(1000,Math.min(...retryTimes)-Date.now()));
      }
    }catch(error){
