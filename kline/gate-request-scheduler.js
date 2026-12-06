@@ -66,11 +66,13 @@ function pump() {
     }
     active++;
     if (task.seriesKey) activeSeries.add(task.seriesKey);
-    if (task.priority > 0) activeHistory++;
+    if (task.priority > 0) { activeHistory++; task.countedHistory = true; }
+    task.active = true;
     Promise.resolve().then(task.run).then(task.resolve, task.reject).finally(() => {
       active--;
       if (task.seriesKey) activeSeries.delete(task.seriesKey);
-      if (task.priority > 0) activeHistory--;
+      task.active = false;
+      if (task.countedHistory) { activeHistory--; task.countedHistory = false; }
       pump();
     });
   }
@@ -154,7 +156,14 @@ export function requestGateJSON(url, {
   const existing = dedupeKey ? inFlightRequests.get(dedupeKey) : null;
   if (existing) {
     const nextPriority = PRIORITY[priority] ?? PRIORITY.history;
-    if (existing.task && nextPriority < existing.task.priority) { existing.task.priority = nextPriority; pump(); }
+    if (existing.task && nextPriority < existing.task.priority) {
+      if (existing.task.active && existing.task.countedHistory && nextPriority === 0) {
+        activeHistory--;
+        existing.task.countedHistory = false;
+      }
+      existing.task.priority = nextPriority;
+      pump();
+    }
     return subscribe(existing, signal);
   }
   const sharedController = new AbortController();
