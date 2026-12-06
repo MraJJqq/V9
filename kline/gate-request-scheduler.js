@@ -76,6 +76,35 @@ function pump() {
   }
 }
 
+function subscribe(entry, signal) {
+  if (signal?.aborted) return Promise.reject(abortError(signal));
+  entry.subscribers++;
+  return new Promise((resolve, reject) => {
+    let finished = false;
+    const detach = () => {
+      if (finished) return;
+      finished = true;
+      signal?.removeEventListener("abort", cancel);
+      entry.subscribers = Math.max(0, entry.subscribers - 1);
+      if (!entry.settled && entry.subscribers === 0) entry.controller.abort("no-active-subscribers");
+    };
+    const cancel = () => {
+      detach();
+      reject(abortError(signal));
+    };
+    signal?.addEventListener("abort", cancel, { once: true });
+    entry.promise.then(value => {
+      if (finished) return;
+      detach();
+      resolve(value);
+    }, error => {
+      if (finished) return;
+      detach();
+      reject(error);
+    });
+  });
+}
+
 function enqueue(run, signal, priority, seriesKey) {
   if (signal?.aborted) return Promise.reject(abortError(signal));
   let task;
@@ -126,21 +155,23 @@ export function requestGateJSON(url, {
   if (existing) {
     const nextPriority = PRIORITY[priority] ?? PRIORITY.history;
     if (existing.task && nextPriority < existing.task.priority) { existing.task.priority = nextPriority; pump(); }
-    return existing.promise;
+    return subscribe(existing, signal);
   }
+  const sharedController = new AbortController();
+  const entry = { controller: sharedController, subscribers: 0, settled: false, promise: null, task: null };
   const pending = enqueue(async () => {
     let lastError;
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
-      if (signal?.aborted) throw abortError(signal);
+      if (sharedController.signal.aborted) throw abortError(sharedController.signal);
       if (!shouldContinue()) throw new Error("Gate request paused");
       const requestedAt = Date.now();
       try {
         const result = await withCrossTabSlot(async () => {
           const controller = new AbortController();
           const timer = setTimeout(() => controller.abort("gate-request-timeout"), Math.max(1, Number(timeoutMs) || REQUEST_TIMEOUT_MS));
-          const forwardAbort = () => controller.abort(signal?.reason || "aborted");
-          signal?.addEventListener("abort", forwardAbort, { once: true });
-          if (signal?.aborted) forwardAbort();
+          const forwardAbort = () => controller.abort(sharedController.signal.reason || "aborted");
+          sharedController.signal.addEventListener("abort", forwardAbort, { once: true });
+          if (sharedController.signal.aborted) forwardAbort();
           try {
             const response = await fetchImpl(url, {
               headers: { Accept: "application/json" },
@@ -159,28 +190,31 @@ export function requestGateJSON(url, {
             return body;
           } finally {
             clearTimeout(timer);
-            signal?.removeEventListener("abort", forwardAbort);
+            sharedController.signal.removeEventListener("abort", forwardAbort);
           }
-        }, signal);
+        }, seriesKey);
         return { rows: result, requestedAt };
       } catch (error) {
         lastError = error;
-        if (signal?.aborted) throw abortError(signal);
+        if (sharedController.signal.aborted) throw abortError(sharedController.signal);
         if (!shouldContinue()) throw error;
         const timedOut = /timeout/i.test(String(error?.message || error)) || error?.name === "AbortError";
         const retryable = timedOut || error?.retryable === true || error instanceof TypeError;
         if (!retryable || attempt + 1 >= maxAttempts) throw error;
-        await sleep(retryDelay(error, attempt), signal);
+        await sleep(retryDelay(error, attempt), sharedController.signal);
       }
     }
     throw lastError || new Error("Gate request failed");
-  }, signal, priority, seriesKey);
-  if (!dedupeKey) return pending;
-  const entry = { promise: pending, task: pending.task };
-  inFlightRequests.set(dedupeKey, entry);
-  const cleanup = () => { if (inFlightRequests.get(dedupeKey) === entry) inFlightRequests.delete(dedupeKey); };
+  }, sharedController.signal, priority, seriesKey);
+  entry.promise = pending;
+  entry.task = pending.task;
+  if (dedupeKey) inFlightRequests.set(dedupeKey, entry);
+  const cleanup = () => {
+    entry.settled = true;
+    if (dedupeKey && inFlightRequests.get(dedupeKey) === entry) inFlightRequests.delete(dedupeKey);
+  };
   pending.then(cleanup, cleanup);
-  return pending;
+  return subscribe(entry, signal);
 }
 
 export function gateRequestSchedulerState() {
