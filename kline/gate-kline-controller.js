@@ -175,7 +175,18 @@ export function aggregate2HLive(rows,now=Date.now()){
  const wsReceivedAt=Math.max(...items.map(row=>Number(row._wsReceivedAt)||0)),restRequestedAt=Math.max(...items.map(row=>Number(row._restRequestedAt)||0));return [{t:start,o:items[0].o,h:Math.max(...items.map(row=>row.h)),l:Math.min(...items.map(row=>row.l)),c:items[items.length-1].c,v:items.reduce((sum,row)=>sum+row.v,0),...(wsReceivedAt?{_wsReceivedAt:wsReceivedAt}:{}),...(restRequestedAt?{_restRequestedAt:restRequestedAt}:{})}];
 }
 function openDB(){return new Promise((resolve,reject)=>{if(!("indexedDB"in window))return reject(new Error("IndexedDB unavailable; durable K-line cache cannot start"));const q=indexedDB.open(DB_NAME,DB_VERSION);q.onupgradeneeded=()=>{const db=q.result;if(!db.objectStoreNames.contains(STORE)){const rows=db.createObjectStore(STORE,{keyPath:"id"});rows.createIndex("series","series",{unique:false})}if(!db.objectStoreNames.contains(META_STORE))db.createObjectStore(META_STORE,{keyPath:"id"});if(!db.objectStoreNames.contains(EMA_STORE)){const ema=db.createObjectStore(EMA_STORE,{keyPath:"id"});ema.createIndex("series","series",{unique:false})}if(!db.objectStoreNames.contains(LEGACY_STORE))db.createObjectStore(LEGACY_STORE,{keyPath:"id"})};q.onsuccess=()=>{q.result.onversionchange=()=>q.result.close();resolve(q.result)};q.onerror=()=>reject(q.error||new Error("IndexedDB open failed"));q.onblocked=()=>reject(new Error("IndexedDB upgrade blocked"))})}
-function calculateEmaRows(rows){return calculateVegasEma(rows)}
+function isClosedCandle(row,tf,now=Date.now()){return !!row&&row.t<=expectedLatestCandleTimestamp(tf,now)}
+function calculateEmaRows(rows,tf){
+ const source=Array.isArray(rows)?rows:[],closedCount=source.reduce((count,row)=>count+(isClosedCandle(row,tf)?1:0),0),closed=source.slice(0,closedCount),calculated=calculateVegasEma(closed);
+ return new Map(EMA_PERIODS.map(period=>{
+  const values=new Float64Array(source.length);values.fill(NaN);
+  const series=calculated.get(period);
+  for(let i=0;i<closedCount;i++)values[i]=series[i];
+  const carried=closedCount?series[closedCount-1]:NaN;
+  for(let i=closedCount;i<source.length;i++)values[i]=carried;
+  return [period,values];
+ }));
+}
 async function ensureEmaSeries(key,rows,db){
  if(!Array.isArray(rows)||!rows.length||!db)return false;
  const cached=await readEmaSeries(key,rows,db);if(cached)return cached;
@@ -190,7 +201,7 @@ async function ensureEmaSeries(key,rows,db){
    if(cursor){const row=cursor.value,source=rowsByTime.get(row.t);if(!source||row.id!==key+"|"+row.t||row.series!==key||row.sourceClose!==source.c)cursor.delete();cursor.continue();return}
    if(cursorDone||finished)return;
    cursorDone=true;
-   const values=calculateEmaRows(rows),periods=EMA_PERIODS;result=Object.fromEntries(periods.map(period=>[String(period),[]]));
+   const values=calculateEmaRows(rows,tf),periods=EMA_PERIODS;result=Object.fromEntries(periods.map(period=>[String(period),[]]));
    for(let i=0;i<rows.length;i++){
     const record={id:key+"|"+rows[i].t,series:key,t:rows[i].t,sourceClose:rows[i].c};
     for(const period of periods){const value=values.get(period)[i],valid=Number.isFinite(value)?value:null;record["e"+period]=valid;result[String(period)].push(valid)}
@@ -225,7 +236,7 @@ async function readEmaSeries(key,rows,db){
      values[String(period)].push(shouldExist?value:null);
     }
    }
-   const independentlyCalculated=calculateEmaRows(rows);
+   const independentlyCalculated=calculateEmaRows(rows,tf);
    for(const period of periods){const expected=independentlyCalculated.get(period),actual=values[String(period)];for(let i=0;i<rows.length;i++){const target=expected?.[i],value=actual[i];if(!Number.isFinite(target)?value!==null:(!Number.isFinite(value)||Math.abs(value-target)>Math.max(1e-10,Math.abs(target)*1e-10))){resolve(null);return}}}
    resolve(values);
   };
@@ -617,7 +628,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   if(!areCandleSeriesEqual(rows,expected,tf))throw new Error("Persisted K-line OHLC data differs from completed backfill");
   const ema=await readEmaSeries(key,rows,db);
   if(!ema)throw new Error("Persisted EMA cache verification failed");
-  const independentlyCalculated=calculateEmaRows(rows);
+  const independentlyCalculated=calculateEmaRows(rows,tf);
   for(const period of EMA_PERIODS){
    const values=ema[String(period)],expected=independentlyCalculated.get(period);
    if(!Array.isArray(values)||values.length!==rows.length||!expected||expected.length!==rows.length)throw new Error("EMA"+period+" cache length mismatch");
@@ -1000,7 +1011,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    const emaSignatureMatches=!!emaMeta&&emaMeta.version===EMA_VERSION&&emaMeta.candleCount===rows.length&&
     emaMeta.oldestTimestamp===(rows[0]?.t??null)&&emaMeta.newestTimestamp===(rows.at(-1)?.t??null)&&
     emaMeta.newestClose===(rows.at(-1)?.c??null)&&emaMeta.sourceSignature===emaSourceSignature(rows);
-   const recalculatedEma=calculateEmaRows(rows);
+   const recalculatedEma=calculateEmaRows(rows,tf);
    for(const period of EMA_PERIODS){const expected=recalculatedEma.get(period);for(let i=0;i<rows.length;i++){const actual=emaByTime.get(rows[i].t)?.["e"+period],target=expected?.[i];if(!Number.isFinite(target)?actual!==null:(!Number.isFinite(actual)||Math.abs(actual-target)>Math.max(1e-10,Math.abs(target)*1e-10)))emaErrors[String(period)]++}}
    const emaVerified=emaSignatureMatches&&emaRows.length===rows.length&&Object.values(emaErrors).every(count=>count===0);
    const metaCountMatches=!!meta&&meta.candleCount===rows.length;
