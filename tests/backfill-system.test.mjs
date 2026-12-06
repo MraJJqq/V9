@@ -85,7 +85,7 @@ test("backfill exposes only the independent historical lifecycle", () => {
 test("independent backfill scans all five periods, preserves valid rows, and never writes EMA", async()=>{
  const seeded=await seed(),oldFetch=globalThis.fetch,events=[],updated=[];let verifyCalls=0;
  const now=Date.now(),currentHour=Math.floor(now/3600000)*hour;
- let historical4hPageSent=false;
+ let historical4hPageSent=false,latestRequests=0;
  const hourly=Array.from({length:12},(_,i)=>candle(currentHour-(11-i)*hour));
  globalThis.fetch=async input=>{
   const url=new URL(String(input)),interval=url.searchParams.get("interval");
@@ -123,7 +123,15 @@ test("independent backfill scans all five periods, preserves valid rows, and nev
   const firstFullHistoryAuditAt=(await readOne("seriesMeta",seeded.key)).fullHistoryGateVerifiedAt;
   assert.ok(Number.isFinite(firstFullHistoryAuditAt),"first full Gate source audit must be persisted");
   const verifyCallsBeforeRestart=verifyCalls;
+  const staleMetaDB=await openMarketDB();
+  const staleMetaTx=staleMetaDB.transaction(["seriesMeta"],"readwrite");
+  const staleMetaReq=staleMetaTx.objectStore("seriesMeta").get(seeded.key);
+  staleMetaReq.onsuccess=()=>staleMetaTx.objectStore("seriesMeta").put({...staleMetaReq.result,updatedAt:Date.now()-120000});
+  await new Promise((resolve,reject)=>{staleMetaTx.oncomplete=resolve;staleMetaTx.onerror=staleMetaTx.onabort=()=>reject(staleMetaTx.error)});
+  staleMetaDB.close();
+  const latestRequestsBeforeRestart=latestRequests;
   await system.start();
+  assert.equal(latestRequests,latestRequestsBeforeRestart,"backfill must not refetch latest OHLCV when the full local cache already contains the expected latest candle; the update engine owns that refresh");
   assert.equal(events.filter(x=>x.status==="backfill-series-skipped").length,0,"a completed local cache must never bypass the fresh full-history Gate scan");
   assert.equal(events.filter(x=>x.status==="backfill-series-completed").length,10,"all five series must be fully scanned again on restart");
   assert.equal(updated.length,callbacksAfterFirstRun,"unchanged Gate history must not trigger unnecessary EMA refresh callbacks");
