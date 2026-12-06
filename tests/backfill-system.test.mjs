@@ -396,7 +396,7 @@ test("one local cache read failure is isolated to its series and does not abort 
  const system=createV9BackfillSystem({instruments:[{symbol:"FAULT",gateContract:contract}],isHidden:()=>false,onState:event=>events.push(event)});
  try{
   await system.start();
-  assert.equal(injected,1,"the local cache read fault must be isolated to its series during the direct full scan");
+  assert.equal(injected,2,"the local cache read fault must be isolated to its series during the direct scan and the independent 2H source audit");
   assert.equal(events.filter(event=>event.status==="backfill-series-cache-check-failed").length,0);
   assert.equal(events.filter(event=>event.status==="backfill-series-cache-read-failed").length,0);
   assert.equal(events.filter(event=>event.status==="backfill-series-failed").length,5,"each series failure must be recorded independently without aborting the patrol");
