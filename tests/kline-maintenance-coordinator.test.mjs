@@ -44,6 +44,28 @@ test("integrity-mismatch reason is not downgraded by a later scheduled trigger",
   coordinator.destroy();
 });
 
+test("suspension clears stale pending work and resume starts one fresh maintenance pass",async()=>{
+  const gate=deferred();
+  let refreshCalls=0,backfillResumeCalls=0;
+  const controller={refreshAll(){refreshCalls++;return refreshCalls===1?gate.promise:Promise.resolve()},suspend(){},resume(){return Promise.resolve(true)},destroy(){}};
+  const backfill={requestFullScan(){return Promise.resolve()},suspend(){},resume(){backfillResumeCalls++;return Promise.resolve()},destroy(){}};
+  const coordinator=createKlineMaintenanceCoordinator({controller,backfill});
+  const first=coordinator.run("open");
+  coordinator.run("scheduled");
+  assert.equal(coordinator.state.pendingRun,true);
+  coordinator.suspend();
+  assert.equal(coordinator.state.pendingRun,false);
+  gate.resolve();
+  await first;
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(refreshCalls,1);
+  await coordinator.resume();
+  assert.equal(refreshCalls,2);
+  assert.equal(backfillResumeCalls,1);
+  assert.equal(coordinator.state.pendingRun,false);
+  coordinator.destroy();
+});
+
 test("destroy prevents a queued maintenance rerun",async()=>{
   const gate=deferred();
   let refreshCalls=0;
