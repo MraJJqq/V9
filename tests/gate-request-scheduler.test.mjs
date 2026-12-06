@@ -138,9 +138,11 @@ test("shared Gate scheduler retries 429 responses and honors aborts", async () =
 
   const controller = new AbortController();
   controller.abort("test-abort");
+  let abortedFetchCalls = 0;
   await assert.rejects(
-    requestGateJSON("https://gate.test/aborted", { signal: controller.signal, fetchImpl: async () => response([]) }),
+    requestGateJSON("https://gate.test/aborted", { signal: controller.signal, fetchImpl: async () => { abortedFetchCalls++; return response([]); } }),
     error => error.name === "AbortError"
   );
+  assert.equal(abortedFetchCalls, 0, "an already-aborted caller must not start an orphaned network request");
   assert.equal(gateRequestSchedulerState().activeSeries, 0);
 });
