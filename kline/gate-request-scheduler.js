@@ -165,8 +165,7 @@ export function requestGateJSON(url, {
     }
     return subscribe(existing, signal);
   }
-  const nativeFetch = typeof fetchImpl === "function" && /\[native code\]/.test(Function.prototype.toString.call(fetchImpl));
-  if (dedupeKey && !_crossTabManaged && nativeFetch) {
+  if (dedupeKey && !_crossTabManaged) {
     const outerExisting = crossTabRequests.get(dedupeKey);
     if (outerExisting?.controller.signal.aborted) crossTabRequests.delete(dedupeKey);
     if (outerExisting && !outerExisting.controller.signal.aborted) {
