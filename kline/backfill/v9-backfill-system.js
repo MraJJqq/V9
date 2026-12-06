@@ -1,3 +1,4 @@
+import { isValidHistoryBoundaryProof } from "../history-boundary-proof.js?v=v9-history-proof-20261206-1";
 import { aggregate2H, buildPatrolPlan, candleSourceWins, expectedLatestCandleTimestamp, findCandleGaps, isValidCandle, twoHourRangeWindows } from "../gate-kline-controller.js?v=v9-local-kline-20261206-9";
 import { withKlineSeriesLock } from "../series-coordinator.js";
 import { requestGateJSON } from "../gate-request-scheduler.js?v=v9-kline-coordination-20261206-4";
@@ -165,19 +166,7 @@ function releaseLease(db,owner,id="global"){return lockRequest(db,"readwrite",st
 function retryDelay(attempt){return Math.min(300000,30000*2**Math.min(4,Math.max(0,attempt||0)))}
 export function isVerifiedHistoryBoundary(meta,key=null,rows=null,tf=null){
  const proof=meta?.historyBoundaryProof;
- if(meta?.historyBoundaryReached!==true||!proof||(proof.version!==1&&proof.version!==2)||meta.historyBoundaryStatus!==proof.method)return false;
- if(key!==null&&proof.seriesKey!==key)return false;
- if(tf!==null&&proof.timeframe!==tf)return false;
- if(!STEP[proof.timeframe])return false;
- if(!Number.isSafeInteger(proof.oldestTimestamp)||proof.oldestTimestamp<=0||!Number.isFinite(proof.verifiedAt)||proof.verifiedAt<=0)return false;
- if(proof.method==="epoch-floor-reached"){
-  if(proof.version!==1||proof.emptyWindows!==0||proof.oldestTimestamp>offset(proof.timeframe)||!Array.isArray(proof.probeWindows)||proof.probeWindows.length!==0)return false;
- }else if(proof.method==="gate-api-empty-multi-window-confirmed"){
-  if(proof.version!==2||proof.confirmationRounds!==2||!Number.isFinite(proof.firstVerifiedAt)||proof.firstVerifiedAt<=0||proof.firstVerifiedAt>=proof.verifiedAt||proof.verifiedAt-proof.firstVerifiedAt<30000||proof.emptyWindows!==2||!Array.isArray(proof.probeWindows)||proof.probeWindows.length!==2)return false;
-  const [firstWindow,secondWindow]=proof.probeWindows;
-  if(!Number.isSafeInteger(firstWindow.from)||!Number.isSafeInteger(firstWindow.to)||!Number.isSafeInteger(secondWindow.from)||!Number.isSafeInteger(secondWindow.to)||
-   firstWindow.from<0||firstWindow.from>firstWindow.to||secondWindow.from<0||firstWindow.to!==proof.oldestTimestamp-1||secondWindow.to!==firstWindow.from-1||secondWindow.from>secondWindow.to)return false;
- }else return false;
+ if(meta?.historyBoundaryReached!==true||!isValidHistoryBoundaryProof(proof,{key,timeframe:tf,oldestTimestamp:Array.isArray(rows)?normalize(rows,proof?.timeframe)[0]?.t??null:null,status:meta?.historyBoundaryStatus}))return false;
  if(Array.isArray(rows)){const valid=normalize(rows,proof.timeframe);if(!valid.length||valid[0].t!==proof.oldestTimestamp)return false}
  return true;
 }
