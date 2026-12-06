@@ -61,7 +61,7 @@ test("maintenance coordinator owns suspend, resume and destroy lifecycle", async
 });
 
 
-test("one device-local inventory is shared by both independent engines", async () => {
+test("latest-update engine uses the device-local inventory while backfill rereads persisted rows", async () => {
   const inventory = new Map([["series-A", { cacheMode: "indexeddb", candles: [] }]]);
   const calls = [];
   const controller = {
@@ -79,7 +79,8 @@ test("one device-local inventory is shared by both independent engines", async (
   assert.equal(calls[1][0], "update");
   assert.equal(calls[1][1], inventory);
   assert.equal(calls[2][0], "backfill");
-  assert.equal(calls[2][2], inventory);
+  assert.equal(calls[2][1], "open");
+  assert.equal(calls[2][2], undefined, "backfill must not consume a pre-update inventory snapshot");
   coordinator.destroy();
 });
 
@@ -99,6 +100,79 @@ test("inventory failure does not block either independent maintenance engine", a
   assert.equal(result.inventory.status, "rejected");
   assert.equal(calls.length, 2);
   assert.equal(calls[0][1], null);
-  assert.equal(calls[1][1], null);
+  assert.equal(calls[1][1], undefined, "backfill must read persisted rows directly");
+  coordinator.destroy();
+});
+
+
+test("resume uses a fresh device-local inventory for latest update and backfill rereads storage", async () => {
+  const inventory = new Map([["series-resume", { candles: [] }]]);
+  const calls = [];
+  const controller = {
+    async createLocalInventory() { calls.push("inventory"); return inventory; },
+    async refreshAll(snapshot) { calls.push(["update", snapshot]); },
+    suspend() {}, resume: async () => calls.push("resume"), destroy() {}
+  };
+  const backfill = {
+    async requestFullScan() {},
+    async resume(...args) { calls.push(["backfill-resume", ...args]); },
+    suspend() {}, destroy() {}
+  };
+  const coordinator = createKlineMaintenanceCoordinator({ controller, backfill, isHidden: () => false });
+  coordinator.suspend();
+  await coordinator.resume();
+  assert.deepEqual(calls, ["resume", "inventory", ["update", inventory], ["backfill-resume"]]);
+  coordinator.destroy();
+});
+
+
+test("resume waits for an active cycle and never overlaps update or backfill", async () => {
+  const updateGate = deferred();
+  let updateCalls = 0, activeUpdates = 0, maxActiveUpdates = 0;
+  let activeBackfills = 0, maxActiveBackfills = 0, resumeCalls = 0, fullScanCalls = 0;
+  const controller = {
+    async refreshAll() {
+      updateCalls++;
+      activeUpdates++;
+      maxActiveUpdates = Math.max(maxActiveUpdates, activeUpdates);
+      try {
+        if (updateCalls === 1) await updateGate.promise;
+      } finally {
+        activeUpdates--;
+      }
+    },
+    suspend() {},
+    async resume() { resumeCalls++; },
+    destroy() {}
+  };
+  const backfill = {
+    async requestFullScan() {
+      fullScanCalls++;
+      activeBackfills++;
+      maxActiveBackfills = Math.max(maxActiveBackfills, activeBackfills);
+      await new Promise(resolve => setImmediate(resolve));
+      activeBackfills--;
+    },
+    async resume() {
+      activeBackfills++;
+      maxActiveBackfills = Math.max(maxActiveBackfills, activeBackfills);
+      await new Promise(resolve => setImmediate(resolve));
+      activeBackfills--;
+    },
+    suspend() {},
+    destroy() {}
+  };
+  const coordinator = createKlineMaintenanceCoordinator({ controller, backfill, isHidden: () => false });
+  const first = coordinator.run("open");
+  await new Promise(resolve => setImmediate(resolve));
+  coordinator.suspend();
+  const resumed = coordinator.resume();
+  updateGate.resolve();
+  await Promise.all([first, resumed]);
+  assert.equal(resumeCalls, 1);
+  assert.equal(updateCalls, 2);
+  assert.equal(fullScanCalls, 0, "the suspended pre-resume cycle must not launch its backfill phase");
+  assert.equal(maxActiveUpdates, 1);
+  assert.equal(maxActiveBackfills, 1);
   coordinator.destroy();
 });
