@@ -321,7 +321,7 @@ test("rejects version-2 history boundary proofs with empty or reversed probe win
     probeWindows: [{ from: oldest, to: oldest - 1 }, valid.historyBoundaryProof.probeWindows[1]] } };
   assert.equal(isHistoryCacheConsistent(reversedFirst, rows, "1H"), false);
   const reversedSecond = { ...valid, historyBoundaryProof: { ...valid.historyBoundaryProof,
-    probeWindows: [valid.historyBoundaryProof.probeWindows[0], { from: oldest - 1, to: oldest - 2 }] } };
+    probeWindows: [valid.historyBoundaryProof.probeWindows[0], { from: oldest - 7200, to: oldest - 7201 }] } };
   assert.equal(isHistoryCacheConsistent(reversedSecond, rows, "1H"), false);
 });
 
