@@ -123,3 +123,53 @@ test("resume reuses one fresh device-local inventory for update and backfill", a
   assert.deepEqual(calls, ["resume", "inventory", ["update", inventory], ["backfill-resume", inventory]]);
   coordinator.destroy();
 });
+
+
+test("resume waits for an active cycle and never overlaps update or backfill", async () => {
+  const updateGate = deferred();
+  let updateCalls = 0, activeUpdates = 0, maxActiveUpdates = 0;
+  let activeBackfills = 0, maxActiveBackfills = 0, resumeCalls = 0;
+  const controller = {
+    async refreshAll() {
+      updateCalls++;
+      activeUpdates++;
+      maxActiveUpdates = Math.max(maxActiveUpdates, activeUpdates);
+      try {
+        if (updateCalls === 1) await updateGate.promise;
+      } finally {
+        activeUpdates--;
+      }
+    },
+    suspend() {},
+    async resume() { resumeCalls++; },
+    destroy() {}
+  };
+  const backfill = {
+    async requestFullScan() {
+      activeBackfills++;
+      maxActiveBackfills = Math.max(maxActiveBackfills, activeBackfills);
+      await new Promise(resolve => setImmediate(resolve));
+      activeBackfills--;
+    },
+    async resume() {
+      activeBackfills++;
+      maxActiveBackfills = Math.max(maxActiveBackfills, activeBackfills);
+      await new Promise(resolve => setImmediate(resolve));
+      activeBackfills--;
+    },
+    suspend() {},
+    destroy() {}
+  };
+  const coordinator = createKlineMaintenanceCoordinator({ controller, backfill, isHidden: () => false });
+  const first = coordinator.run("open");
+  await new Promise(resolve => setImmediate(resolve));
+  coordinator.suspend();
+  const resumed = coordinator.resume();
+  updateGate.resolve();
+  await Promise.all([first, resumed]);
+  assert.equal(resumeCalls, 1);
+  assert.equal(updateCalls, 2);
+  assert.equal(maxActiveUpdates, 1);
+  assert.equal(maxActiveBackfills, 1);
+  coordinator.destroy();
+});
