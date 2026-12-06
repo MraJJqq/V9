@@ -216,8 +216,8 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
     await writeTask(backDB,{...task,status:"running",historyCursor:rows[0].t,updatedAt:Date.now()});
    }
   await stageAndMerge(backDB,marketDB,key,tf,[],{historyComplete:false,latestGapStatus:"pending",requestStatus:"backfill-running"});
-  const latestIsFresh=(meta.requestStatus==="latest-verified"||meta.requestStatus==="latest-data-updated-independent")&&Number.isFinite(meta.updatedAt)&&Date.now()-meta.updatedAt<60000&&rows.length>0&&rows.at(-1).t>=expectedLatestCandleTimestamp(tf);
-  const latest=latestIsFresh?[]:await fetchRows(contract,tf,abort.signal,undefined,undefined,rows.length?3:PAGE,"latest");
+  const latestCoveragePresent=rows.length>0&&rows.at(-1).t>=expectedLatestCandleTimestamp(tf);
+  const latest=latestCoveragePresent?[]:await fetchRows(contract,tf,abort.signal,undefined,undefined,rows.length?3:PAGE,"latest");
   rows=merge(rows,latest);if(latest.length)await stageAndMerge(backDB,marketDB,key,tf,latest);
   let gaps=findCandleGaps(rows,tf);
   if(gaps.length){
