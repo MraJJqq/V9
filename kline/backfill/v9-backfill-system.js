@@ -46,7 +46,7 @@ function urlFor(contract,tf,from,to,limit){
 async function fetchRows(contract,tf,signal,from,to,limit,priority="history"){
  if(tf!=="2H")return normalize(await request(urlFor(contract,tf,from,to,limit),signal,priority),tf);
  if(from===undefined){const hourly=normalize(await request(urlFor(contract,"1H",undefined,undefined,Math.min(PAGE,Math.max(4,(limit||3)*2+2))),signal,priority),"1H");return aggregateComplete2H(hourly)}
- const hourly=normalize(await request(urlFor(contract,"1H",from,to),signal),"1H");return normalize(aggregateComplete2H(hourly),"2H");
+ const hourly=normalize(await request(urlFor(contract,"1H",from,to),signal,priority),"1H");return normalize(aggregateComplete2H(hourly),"2H");
 }
 function assertCoverage(rows,tf,from,to){
  const step=STEP[tf],off=offset(tf),present=new Set(rows.map(r=>r.t));
@@ -56,7 +56,7 @@ function assertCoverage(rows,tf,from,to){
 async function fetchRange(contract,tf,from,to,signal){
  const rows=[];if(to<from)return rows;
  if(tf==="2H"){
-  for(const w of twoHourRangeWindows(from,to)){const hourly=normalize(await request(urlFor(contract,"1H",w.from,w.to),signal,priority),"1H");const part=aggregateComplete2H(hourly);rows.push(...part)}
+  for(const w of twoHourRangeWindows(from,to)){const hourly=normalize(await request(urlFor(contract,"1H",w.from,w.to),signal),"1H");const part=aggregateComplete2H(hourly);rows.push(...part)}
  }else{
   const step=STEP[tf];let cursor=from;
   while(cursor<=to){const end=Math.min(to,cursor+(PAGE-1)*step),part=normalize(await request(urlFor(contract,tf,cursor,end),signal),tf);if(!part.length)throw new Error("Gate history gap could not be filled");rows.push(...part);const next=part.at(-1).t+step;if(next<=cursor)throw new Error("Gate range pagination stalled");cursor=next}
