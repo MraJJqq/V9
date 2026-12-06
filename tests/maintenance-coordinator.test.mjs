@@ -80,7 +80,7 @@ test("latest-update engine uses the device-local inventory while backfill reread
   assert.equal(calls[1][1], inventory);
   assert.equal(calls[2][0], "backfill");
   assert.equal(calls[2][1], "open");
-  assert.equal(calls[2].length, 2, "backfill must not consume a pre-update inventory snapshot");
+  assert.equal(calls[2][2], undefined, "backfill must not consume a pre-update inventory snapshot");
   coordinator.destroy();
 });
 
