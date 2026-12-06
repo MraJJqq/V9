@@ -1,5 +1,6 @@
 import { EMA_PERIODS, calculateVegasEma, emaSourceSignature, advanceEmaValue, seedEmaValue } from "./ema-engine.js?v=v9-local-kline-20261202-3";
 import { withKlineSeriesLock } from "./series-coordinator.js";
+import { requestGateJSON } from "./gate-request-scheduler.js?v=v9-kline-coordination-20261206";
 const DB_NAME="vegas-v9-market-cache",DB_VERSION=3,LEGACY_STORE="candles",STORE="candleRows",META_STORE="seriesMeta",EMA_STORE="emaRows",EMA_VERSION=2;
 let storageCheckAt=0;
 const INTERVALS=Object.freeze({"1H":"1h","2H":"1h","4H":"4h","8H":"8h","D":"1d"});
@@ -523,36 +524,17 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
  function scheduleWrite(key,rows,done,status="ok",error=null){pendingWrites.set(key,mergePendingWriteRows(pendingWrites.get(key),{rows:rows.slice(),done,status,error}));if(!writeTimer)writeTimer=setTimeout(()=>{void flushPendingWrites()},750)}
  async function flushPendingWrites(){if(writeTimer){clearTimeout(writeTimer);writeTimer=0}const jobs=[...pendingWrites.entries()];pendingWrites.clear();await Promise.all(jobs.map(async([key,p])=>{try{await write(key,p.rows,p.done,p.status,p.error,true);const snapshot=await read(key),emaUpdated=await updateEmaCache(key,snapshot.candles);if(!emaUpdated)throw new Error("EMA persistence returned false after K-line write");const db=await getDB();if(!db||!await readEmaSeries(key,snapshot.candles,db))throw new Error("EMA persistence failed independent read-back verification");onState({status:"realtime-write-verified",key,candleCount:snapshot.candles.length,emaVerified:true})}catch(error){const message=String(error?.message||error);onState({status:"realtime-write-verification-failed",key,error:message,repairRequired:true});void queueEmaRepair(key,error);if(!cacheRetryTimer)markDBUnavailable(error)}}))}
  function mergeLive(rows,incoming){const merged=merge(rows,incoming);rows.splice(0,rows.length,...merged);return rows}
- async function request(url,tf){
-  let lastError;
-  for(let attempt=0;attempt<5;attempt++){
-   if(!canWork())throw new Error("History request paused");
-   const controller=new AbortController();
-   requestControllers.add(controller);
-   const requestStartedAt=Date.now();
-   const timeout=setTimeout(()=>controller.abort("gate-request-timeout"),Math.max(1,Number(requestTimeoutMs)||GATE_REQUEST_TIMEOUT_MS));
-   try{
-    const res=await fetch(url,{headers:{Accept:"application/json"},cache:"no-store",signal:controller.signal});
-    if(res.status===408||res.status===429||res.status>=500){const error=new Error("Gate HTTP "+res.status);error.retryable=true;error.retryAfter=res.headers?.get?.("Retry-After")||null;throw error}
-    if(!res.ok)throw new Error("Gate HTTP "+res.status);
-    const body=await res.json();
-    if(!Array.isArray(body))throw new Error("Gate returned non-array candlesticks");
-    const rows=normalize(body,tf).map(row=>({...row,_restRequestedAt:requestStartedAt}));if(body.length&&!rows.length)throw new Error("Gate returned no valid candlesticks");return rows;
-   }catch(error){
-    lastError=error;
-    const timedOut=controller.signal.aborted&&controller.signal.reason==="gate-request-timeout";
-    if(!canWork()||(controller.signal.aborted&&!timedOut))throw error;
-    const retryable=timedOut||error?.retryable===true||error instanceof TypeError;
-    if(!retryable||attempt===4)break;
-    const retryAfter=Number(lastError?.retryAfter),retryDate=Date.parse(lastError?.retryAfter||"");const retryDelay=Number.isFinite(retryAfter)&&retryAfter>0?Math.min(30000,retryAfter*1000):(Number.isFinite(retryDate)?Math.max(0,Math.min(30000,retryDate-Date.now())):Math.min(8000,1000*2**attempt));await new Promise(r=>setTimeout(r,retryDelay));
-   }finally{
-    clearTimeout(timeout);
-    requestControllers.delete(controller);
-   }
-  }
-  throw lastError||new Error("Gate history request failed");
+ async function request(url,tf,priority="history"){
+  if(!canWork())throw new Error("History request paused");
+  const controller=new AbortController();requestControllers.add(controller);
+  try{
+   const {rows:body,requestedAt}=await requestGateJSON(url,{signal:controller.signal,priority,timeoutMs:requestTimeoutMs,shouldContinue:canWork});
+   const rows=normalize(body,tf).map(row=>({...row,_restRequestedAt:requestedAt}));
+   if(body.length&&!rows.length)throw new Error("Gate returned no valid candlesticks");
+   return rows;
+  }finally{requestControllers.delete(controller)}
  }
- async function latest(c,n,tf){if(tf==="2H"){const count=Math.min(2000,Math.max(4,n*2+2)),u=API+"/candlesticks?contract="+encodeURIComponent(c)+"&interval=1h&limit="+count;return aggregate2H(await request(u,"1H"))}const timezone=tf==="D"?"&timezone=utc8":"";const u=API+"/candlesticks?contract="+encodeURIComponent(c)+"&interval="+INTERVALS[tf]+"&limit="+n+timezone;return merge(await request(u,tf))}
+ async function latest(c,n,tf){if(tf==="2H"){const count=Math.min(2000,Math.max(4,n*2+2)),u=API+"/candlesticks?contract="+encodeURIComponent(c)+"&interval=1h&limit="+count;return aggregate2H(await request(u,"1H","latest"))}const timezone=tf==="D"?"&timezone=utc8":"";const u=API+"/candlesticks?contract="+encodeURIComponent(c)+"&interval="+INTERVALS[tf]+"&limit="+n+timezone;return merge(await request(u,tf,"latest"))}
  async function older(c,tf,oldest,confirmBoundary=false){if(tf==="2H"){const step=3600,from=confirmBoundary?0:Math.max(0,oldest-PAGE*step),to=Math.max(0,oldest-1);if(to<=from)return [];const u=API+"/candlesticks?contract="+encodeURIComponent(c)+"&interval=1h&from="+from+"&to="+to,hourly=await request(u,"1H"),aggregated=aggregate2H(hourly);if(hourly.length&&!aggregated.length)throw new Error("Gate returned incomplete hourly pairs for 2H history");return aggregated}const step=MS[tf]/1000,from=confirmBoundary?0:Math.max(0,oldest-PAGE*step),to=Math.max(0,oldest-1),timezone=tf==="D"?"&timezone=utc8":"";if(to<=from)return [];const u=API+"/candlesticks?contract="+encodeURIComponent(c)+"&interval="+INTERVALS[tf]+"&from="+from+"&to="+to+timezone;return merge(await request(u,tf))}
  async function range(c,tf,from,to){
   let rows=[];
