@@ -54,13 +54,28 @@ function assertCoverage(rows,tf,from,to){
  const first=Math.ceil((from-off)/step)*step+off;
  for(let t=first;t<=to;t+=step)if(!present.has(t))throw new Error("Gate range incomplete at "+t);
 }
+async function requestRangePage(contract,tf,from,to,signal,seriesKey){
+ let rows=[];
+ for(let attempt=0;attempt<3;attempt++){
+  rows=normalize(await request(urlFor(contract,tf,from,to),signal,"history",seriesKey),tf);
+  if(rows.length)return rows;
+  if(attempt<2)await new Promise((resolve,reject)=>{
+   if(signal?.aborted){reject(new Error("Gate range retry aborted"));return}
+   const timer=setTimeout(done,400*(attempt+1));
+   function done(){signal?.removeEventListener("abort",cancel);resolve()}
+   function cancel(){clearTimeout(timer);signal?.removeEventListener("abort",cancel);reject(new Error("Gate range retry aborted"))}
+   signal?.addEventListener("abort",cancel,{once:true});
+  });
+ }
+ return rows;
+}
 async function fetchRange(contract,tf,from,to,signal,seriesKey=keyOf(contract,tf==="2H"?"1H":tf)){
  const rows=[];if(to<from)return rows;
  if(tf==="2H"){
-  for(const w of twoHourRangeWindows(from,to)){const hourly=normalize(await request(urlFor(contract,"1H",w.from,w.to),signal,"history",seriesKey),"1H");const part=aggregateComplete2H(hourly);rows.push(...part)}
+  for(const w of twoHourRangeWindows(from,to)){const hourly=await requestRangePage(contract,"1H",w.from,w.to,signal,seriesKey);const part=aggregateComplete2H(hourly);rows.push(...part)}
  }else{
   const step=STEP[tf];let cursor=from;
-  while(cursor<=to){const end=Math.min(to,cursor+(PAGE-1)*step),part=normalize(await request(urlFor(contract,tf,cursor,end),signal,"history",seriesKey),tf);if(!part.length)throw new Error("Gate history gap could not be filled");rows.push(...part);const next=part.at(-1).t+step;if(next<=cursor)throw new Error("Gate range pagination stalled");cursor=next}
+  while(cursor<=to){const end=Math.min(to,cursor+(PAGE-1)*step),part=await requestRangePage(contract,tf,cursor,end,signal,seriesKey);if(!part.length)throw new Error("Gate history gap could not be filled after 3 empty responses at "+cursor);rows.push(...part);const next=part.at(-1).t+step;if(next<=cursor)throw new Error("Gate range pagination stalled");cursor=next}
  }
  const result=merge(rows);assertCoverage(result,tf,from,to);return result;
 }
@@ -392,7 +407,14 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
        emit({status:"backfill-series-completed",...result});
       }catch(error){
        if(!canWork()||abort?.signal.aborted){await writeTask(backDB,{id:task.key,...task,status:"pending",historyCursor:task.historyCursor??prior?.historyCursor??null,updatedAt:Date.now()});return}
-       const attempt=(prior?.attempt||0)+1,message=String(error?.message||error),nextRetryAt=Date.now()+retryDelay(attempt);
+       let message=String(error?.message||error);
+       // A partial backfill may have changed persisted candles and invalidated EMA
+       // before a later Gate page fails. Reconcile EMA from the persisted snapshot.
+       try{
+        const recovery=await onSeriesUpdated({contract:task.contract,timeframe:task.timeframe,key:task.key,reason:"backfill-failure-ema-recovery"});
+        if(recovery?.emaUpdated===false||recovery?.emaVerified===false)message+="; EMA recovery did not verify";
+       }catch(recoveryError){message+="; EMA recovery failed: "+String(recoveryError?.message||recoveryError)}
+       const attempt=(prior?.attempt||0)+1,nextRetryAt=Date.now()+retryDelay(attempt);
        failed.push(task.key);await writeTask(backDB,{id:task.key,...task,status:"failed",attempt,nextRetryAt,lastError:message,updatedAt:Date.now()});
        emit({status:"backfill-series-failed",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,error:message});
       }
