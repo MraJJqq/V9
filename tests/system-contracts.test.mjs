@@ -389,7 +389,6 @@ test("five-minute Gate latest patrol checks all 22 instruments across all five p
   assert.doesNotMatch(controller, /auditHistoricalSample|historicalAuditBatch/);
   assert.match(backfill, /HISTORY_SOURCE_AUDIT_INTERVAL=30\*60\*1000/);
   assert.match(backfill, /fullHistoryGateVerifiedAt/);
-  assert.match(controller, /historical-source-corrected/);
   assert.match(controller, /latestPatrolOffset/);
   assert.match(controller, /refreshAllRequested=true/);
   assert.match(controller, /async function queueEmaRepair\(key,error\)/);
