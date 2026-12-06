@@ -71,6 +71,89 @@ test("identical requests for one source series share one in-flight Gate fetch", 
   assert.deepEqual(a.rows, b.rows);
 });
 
+test("same-origin tabs share only a currently active Gate request", async () => {
+  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+  const originalChannel = Object.getOwnPropertyDescriptor(globalThis, "BroadcastChannel");
+  const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  const channels = new Map();
+  class TestBroadcastChannel extends EventTarget {
+    constructor(name) {
+      super();
+      this.name = name;
+      let peers = channels.get(name);
+      if (!peers) channels.set(name, peers = new Set());
+      peers.add(this);
+    }
+    postMessage(data) {
+      for (const peer of channels.get(this.name) || []) {
+        if (peer !== this) queueMicrotask(() => peer.dispatchEvent(new MessageEvent("message", { data })));
+      }
+    }
+    close() { channels.get(this.name)?.delete(this); }
+  }
+  const lockTails = new Map();
+  const locks = {
+    request(name, options, callback) {
+      const previous = lockTails.get(name) || Promise.resolve();
+      let release;
+      const gate = new Promise(resolve => { release = resolve; });
+      const tail = previous.catch(() => {}).then(() => gate);
+      lockTails.set(name, tail);
+      tail.then(() => { if (lockTails.get(name) === tail) lockTails.delete(name); });
+      const signal = options?.signal;
+      let abortListener;
+      const aborted = new Promise((_, reject) => {
+        abortListener = () => reject(Object.assign(new Error("Lock request aborted"), { name: "AbortError" }));
+        if (signal?.aborted) abortListener();
+        else signal?.addEventListener("abort", abortListener, { once: true });
+      });
+      return Promise.race([previous.catch(() => {}), aborted]).then(() => {
+        if (signal?.aborted) throw Object.assign(new Error("Lock request aborted"), { name: "AbortError" });
+        return callback();
+      }).finally(() => {
+        signal?.removeEventListener("abort", abortListener);
+        release();
+      });
+    }
+  };
+  Object.defineProperty(globalThis, "window", { configurable: true, value: {} });
+  Object.defineProperty(globalThis, "BroadcastChannel", { configurable: true, value: TestBroadcastChannel });
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: { locks } });
+  try {
+    const tabA = await import("../kline/cross-tab-request-cache.js?test-tab-a");
+    const tabB = await import("../kline/cross-tab-request-cache.js?test-tab-b");
+    let calls = 0, startedResolve, finishResolve;
+    const started = new Promise(resolve => { startedResolve = resolve; });
+    const finish = new Promise(resolve => { finishResolve = resolve; });
+    const first = tabA.withCrossTabRequestCache("same-series|same-url", async () => {
+      calls++;
+      startedResolve();
+      await finish;
+      return [{ t: 1 }];
+    });
+    await started;
+    const second = tabB.withCrossTabRequestCache("same-series|same-url", async () => {
+      calls++;
+      return [{ t: 2 }];
+    });
+    finishResolve();
+    assert.deepEqual(await first, [{ t: 1 }]);
+    assert.deepEqual(await second, [{ t: 1 }]);
+    assert.equal(calls, 1, "concurrent tabs must share one active Gate request");
+    const later = await tabB.withCrossTabRequestCache("same-series|same-url", async () => {
+      calls++;
+      return [{ t: 3 }];
+    });
+    assert.deepEqual(later, [{ t: 3 }]);
+    assert.equal(calls, 2, "a later independent request must fetch fresh Gate data");
+  } finally {
+    for (const peers of channels.values()) for (const peer of peers) peer.close();
+    if (originalWindow) Object.defineProperty(globalThis, "window", originalWindow); else delete globalThis.window;
+    if (originalChannel) Object.defineProperty(globalThis, "BroadcastChannel", originalChannel); else delete globalThis.BroadcastChannel;
+    if (originalNavigator) Object.defineProperty(globalThis, "navigator", originalNavigator); else delete globalThis.navigator;
+  }
+});
+
 test("wrapped fetch implementations share in-flight work but later requests fetch fresh data", async () => {
   let calls = 0;
   const fetchImpl = async () => {
