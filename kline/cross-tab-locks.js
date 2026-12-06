@@ -94,7 +94,7 @@ const runWithIndexedDBLease = createLeaseLockRunner({
 });
 
 export async function withKlineNamedLock(name, work, { signal } = {}) {
-  const lockName = "vegas-v9-coordination:" + String(name);
+  const lockName = String(name);
   const locks = globalThis.navigator?.locks;
   if (locks?.request) return locks.request(lockName, { mode: "exclusive", signal }, () => work(signal));
   try {
