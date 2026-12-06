@@ -239,6 +239,7 @@ test("Gate quotes retain bounded foreground refresh and failure handling", async
 
 test("EMA renders from available local history while backfill continues", async () => {
   const controller = await readFile(new URL("../kline/gate-kline-controller.js", import.meta.url), "utf8");
+  const backfill = await readFile(new URL("../kline/backfill/v9-backfill-system.js", import.meta.url), "utf8");
   const overlay = await readFile(new URL("../kline/v9-vegas-ema.js", import.meta.url), "utf8");
   const view = await readFile(new URL("../kline/v9-kline-view.js", import.meta.url), "utf8");
   assert.doesNotMatch(controller, /cloudDataBase|syncCloudSnapshot|cloudLoaded|cloudDataReady|market-data/);
@@ -384,7 +385,9 @@ test("five-minute Gate latest patrol checks all 22 instruments across all five p
   assert.match(controller, /updateLatest\(task\.contract,task\.timeframe,null,true\)/);
   assert.match(controller, /Math\.min\(2,plan\.length\)/);
   assert.match(controller, /latest-patrol-finished/);
-  assert.match(controller, /async function auditHistoricalSample\(task,cycle\)/);
+  assert.doesNotMatch(controller, /auditHistoricalSample|historicalAuditBatch/);
+  assert.match(backfill, /HISTORY_SOURCE_AUDIT_INTERVAL=30\*60\*1000/);
+  assert.match(backfill, /fullHistoryGateVerifiedAt/);
   assert.match(controller, /historical-source-corrected/);
   assert.match(controller, /latestPatrolOffset/);
   assert.match(controller, /refreshAllRequested=true/);
