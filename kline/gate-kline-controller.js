@@ -180,7 +180,7 @@ async function ensureEmaSeries(key,rows,db){
  const cached=await readEmaSeries(key,rows,db);if(cached)return cached;
  return new Promise((resolve,reject)=>{
   let tx;try{tx=db.transaction([EMA_STORE,META_STORE],"readwrite")}catch(error){reject(error);return}
-  const store=tx.objectStore(EMA_STORE),metaStore=tx.objectStore(META_STORE),rowsByTime=new Map(rows.map(row=>[row.t,row])),validTimes=new Set(rowsByTime.keys());
+  const store=tx.objectStore(EMA_STORE),metaStore=tx.objectStore(META_STORE),rowsByTime=new Map(rows.map(row=>[row.t,row]));
   let cursorDone=false,finished=false,result=null;
   const fail=error=>{if(finished)return;finished=true;try{tx.abort()}catch(_){}reject(error||new Error("EMA cache transaction failed"))};
   const cursorReq=store.index("series").openCursor(IDBKeyRange.only(key));
