@@ -272,7 +272,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
   const sourceChanged=localInRange.length!==gateHistory.length||gateHistory.some((row,index)=>!sameOHLCV(localInRange[index],row));
   if(sourceChanged){
    await stageAndMerge(backDB,marketDB,key,tf,gateHistory,{historyComplete:false,latestGapStatus:"pending",requestStatus:"full-history-source-reconciled"},true);
-   await new Promise((resolve,reject)=>{
+   await withKlineSeriesLock(key,()=>new Promise((resolve,reject)=>{
     let tx;try{tx=marketDB.transaction([ROWS,META],"readwrite")}catch(error){reject(error);return}
     const store=tx.objectStore(ROWS),metaStore=tx.objectStore(META),rowsReq=store.index("series").getAll(key),metaReq=metaStore.get(key);
     let all=null,metaValue=null,rowsReady=false,metaReady=false;
@@ -286,9 +286,9 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
     metaReq.onsuccess=()=>{metaValue=metaReq.result||{};metaReady=true;finish()};
     rowsReq.onerror=metaReq.onerror=()=>{try{tx.abort()}catch(_){}};
     tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error||new Error("Full-history stale-row reconciliation failed"));
-   });
+   }));
   }
-  const persisted=normalize((await readAll(marketDB,ROWS,"series",key)).map(({id,series,...row})=>row),tf);
+  const persisted=await withKlineSeriesLock(key,async()=>normalize((await readAll(marketDB,ROWS,"series",key)).map(({id,series,...row})=>row),tf));
   const persistedRange=persisted.filter(row=>row.t>=historyFrom&&row.t<=expected);
   if(persistedRange.length!==gateHistory.length||!persistedRange.every((row,index)=>sameOHLCV(row,gateHistory[index]))||findCandleGaps(persisted,tf).length||persisted.at(-1).t<expected)throw new Error("Persisted full-history Gate verification failed");
   const emaCheck=await verifySeries(task);
