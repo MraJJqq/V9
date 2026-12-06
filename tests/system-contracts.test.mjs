@@ -391,3 +391,17 @@ test("five-minute Gate latest patrol checks all 22 instruments across all five p
   assert.match(controller, /const TIMEFRAMES=Object\.freeze\(\["1H","2H","4H","8H","D"\]\)/);
   assert.match(runtime, /if\(INSTRUMENTS\.length!==22/);
 });
+
+
+test("both K-line engines share one prioritized Gate request scheduler", async () => {
+  const controller = await source("kline/gate-kline-controller.js");
+  const backfill = await source("kline/backfill/v9-backfill-system.js");
+  const scheduler = await source("kline/gate-request-scheduler.js");
+  assert.match(controller, /requestGateJSON\(url/);
+  assert.match(backfill, /requestGateJSON\(url/);
+  assert.match(scheduler, /activeHistory < concurrency - 1/);
+  assert.match(scheduler, /inFlightRequests/);
+  assert.match(scheduler, /vegas-v9-gate-rest-slot-/);
+  assert.match(controller, /keyOf\(c,"1H"\)/);
+  assert.match(backfill, /tf==="2H"\?"1H":tf/);
+});
