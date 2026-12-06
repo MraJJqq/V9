@@ -325,7 +325,7 @@ test("historical candle mutations invalidate EMA metadata until a verified rebui
   assert.match(controller, /meta\.valid!==true/);
   assert.match(controller, /valid:true,candleCount:rows\.length/);
   assert.match(backfill, /valid:false,invalidatedAt:Date\.now\(\)/);
-  assert.match(backfill, /reason:"history-backfill"/);
+  assert.match(backfill, /reason:"history-backfill-source-correction"/);
 });
 
 test("backfill no longer starts a competing periodic latest-candle patrol", async () => {
@@ -360,9 +360,11 @@ test("each foreground K-line refresh triggers a full-history cache audit without
   assert.match(html, /modules\/v9-runtime\.js\?v=v9-20261206-2/);
   const timer = runtime.slice(runtime.indexOf("function startForegroundTimers()"), runtime.indexOf("function stopForegroundTimers()"));
   assert.match(timer, /runKlineMaintenance\(\)/);
-  const completeCheck = backfill.slice(backfill.indexOf("async function isSeriesComplete"), backfill.indexOf("async function runTask"));
-  assert.match(completeCheck, /readAll\(marketDB,ROWS,"series",task\.key\)/);
-  assert.match(completeCheck, /findCandleGaps\(rows,task\.timeframe\)/);
+  const fullHistoryCheck = backfill.slice(backfill.indexOf("async function runTask("), backfill.indexOf("async function runTaskWithSeriesLease("));
+  assert.match(fullHistoryCheck, /fetchRange\(contract,tf,historyFrom,expected,abort\.signal\)/);
+  assert.match(fullHistoryCheck, /Persisted full-history Gate verification failed/);
+  assert.match(backfill, /Every scheduled full scan performs a fresh Gate history reconciliation/);
+  assert.doesNotMatch(backfill, /async function isSeriesComplete/);
   assert.match(backfill, /if\(!canSchedule\(\)\|\|running\)return runPromise/);
 });
 
