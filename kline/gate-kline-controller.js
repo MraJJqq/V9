@@ -64,9 +64,9 @@ export function hasLatestCoverage(rows,tf,now=Date.now(),graceMs=120000){
 export function isHistoryCacheConsistent(meta,rows,tf){
  if(!meta||meta.historyBoundaryReached!==true)return true;
  const valid=normalize(rows,tf),proof=meta.historyBoundaryProof,windows=proof?.probeWindows;
- const proofValid=proof?.version===1&&meta.historyBoundaryStatus===proof.method&&proof.seriesKey===meta.id&&proof.timeframe===tf&&proof.oldestTimestamp===(valid[0]?.t??null)&&
-  (proof.method==="epoch-floor-reached"?proof.emptyWindows===0&&Array.isArray(windows)&&windows.length===0&&proof.oldestTimestamp<=timeframeOffsetSeconds(tf):
-   proof.method==="gate-api-empty-multi-window-confirmed"&&proof.emptyWindows===2&&Array.isArray(windows)&&windows.length===2&&
+ const proofValid=meta.historyBoundaryStatus===proof?.method&&proof?.seriesKey===meta.id&&proof?.timeframe===tf&&proof?.oldestTimestamp===(valid[0]?.t??null)&&
+  (proof?.method==="epoch-floor-reached"?proof.version===1&&proof.emptyWindows===0&&Array.isArray(windows)&&windows.length===0&&proof.oldestTimestamp<=timeframeOffsetSeconds(tf):
+   proof?.method==="gate-api-empty-multi-window-confirmed"&&proof.version===2&&proof.confirmationRounds===2&&Number.isFinite(proof.firstVerifiedAt)&&proof.firstVerifiedAt>0&&proof.firstVerifiedAt<proof.verifiedAt&&proof.verifiedAt-proof.firstVerifiedAt>=30000&&proof.emptyWindows===2&&Array.isArray(windows)&&windows.length===2&&
    Number.isSafeInteger(windows[0]?.from)&&Number.isSafeInteger(windows[0]?.to)&&Number.isSafeInteger(windows[1]?.from)&&Number.isSafeInteger(windows[1]?.to)&&
    windows[0].from>=0&&windows[0].to===proof.oldestTimestamp-1&&windows[1].from>=0&&windows[1].to===windows[0].from-1);
  return meta.candleCount===valid.length&&meta.oldestTimestamp===(valid[0]?.t??null)&&meta.newestTimestamp===(valid.at(-1)?.t??null)&&proofValid;
