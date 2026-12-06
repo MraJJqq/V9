@@ -43,7 +43,7 @@ function urlFor(contract,tf,from,to,limit){
  if(limit!==undefined)q+="&limit="+limit;
  return API+"/candlesticks"+q+timezone;
 }
-async function fetchRows(contract,tf,signal,from,to,limit,priority="history",seriesKey=keyOf(contract,tf)){
+async function fetchRows(contract,tf,signal,from,to,limit,priority="history",seriesKey=keyOf(contract,tf==="2H"?"1H":tf)){
  if(tf!=="2H")return normalize(await request(urlFor(contract,tf,from,to,limit),signal,priority,seriesKey),tf);
  if(from===undefined){const hourly=normalize(await request(urlFor(contract,"1H",undefined,undefined,Math.min(PAGE,Math.max(4,(limit||3)*2+2))),signal,priority,seriesKey),"1H");return aggregateComplete2H(hourly)}
  const hourly=normalize(await request(urlFor(contract,"1H",from,to),signal,priority,seriesKey),"1H");return normalize(aggregateComplete2H(hourly),"2H");
