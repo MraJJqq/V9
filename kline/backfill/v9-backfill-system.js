@@ -53,7 +53,7 @@ function assertCoverage(rows,tf,from,to){
  const first=Math.ceil((from-off)/step)*step+off;
  for(let t=first;t<=to;t+=step)if(!present.has(t))throw new Error("Gate range incomplete at "+t);
 }
-async function fetchRange(contract,tf,from,to,signal,seriesKey=keyOf(contract,tf)){
+async function fetchRange(contract,tf,from,to,signal,seriesKey=keyOf(contract,tf==="2H"?"1H":tf)){
  const rows=[];if(to<from)return rows;
  if(tf==="2H"){
   for(const w of twoHourRangeWindows(from,to)){const hourly=normalize(await request(urlFor(contract,"1H",w.from,w.to),signal,"history",seriesKey),"1H");const part=aggregateComplete2H(hourly);rows.push(...part)}
