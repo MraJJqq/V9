@@ -99,5 +99,5 @@ export async function withCrossTabRequestCache(key, work, signal) {
     }
     try { await writeCached(cacheKey, value); } catch (_) {}
     return value;
-  }, { signal, failClosed: true });
+  }, { signal });
 }
