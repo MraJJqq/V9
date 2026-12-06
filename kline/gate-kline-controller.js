@@ -600,7 +600,8 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    if(!canWork())return rows;
    const next=merge(rows,added);
    if(next.length===rows.length)throw new Error("Gate history gap remains unresolved");
-   rows=next;await write(key,added,false);if(dbRetryAt>Date.now())return rows;
+   await write(key,added,false);if(dbRetryAt>Date.now())return rows;
+   rows=normalize((await read(key)).candles||[],tf);
    if(isActive(c,tf)){candles=rows;loadedKey=keyOf(c,tf);complete=false;render(rows,selection,tf)}
   }
   if(guard>=10000)throw new Error("Gate history gap repair limit reached");
@@ -613,7 +614,8 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     if(!canWork())return rows;
     const next=merge(rows,added);
     if(next.length===rows.length||next[next.length-1].t<expected)throw new Error("Gate latest candle gap could not be filled");
-    rows=next;await write(key,added,false,"latest-tail-repaired");
+    await write(key,added,false,"latest-tail-repaired");
+    rows=normalize((await read(key)).candles||[],tf);
     if(isActive(c,tf)){candles=rows;complete=false;render(candles,selection,tf)}
    }
   }
@@ -627,7 +629,8 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    if(!canWork())return rows;
    const next=merge(rows,added);
    if(next.length===rows.length)throw new Error("Gate history gap remains unresolved");
-   rows=next;await write(key,added,false);
+   await write(key,added,false);
+   rows=normalize((await read(key)).candles||[],tf);
    if(dbRetryAt>Date.now())return rows;
   }
   if(finalGuard>=10000)throw new Error("Gate final continuity verification limit reached");
