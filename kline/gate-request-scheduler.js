@@ -48,7 +48,7 @@ function withCrossTabSlot(work, seriesKey) {
   const withSlot = () => {
     if (!locks?.request) return work();
     const slot = slotCursor++ % concurrency;
-    return locks.request("vegas-v9-gate-rest-slot-" + slot, { mode: "exclusive" }, work);
+    return locks.request("vegas-v9-gate-rest-slot-" + slot, { mode: "exclusive", signal }, work);
   };
   if (!locks?.request || !seriesKey) return withSlot();
   return locks.request("vegas-v9-gate-series-" + encodeURIComponent(String(seriesKey)), { mode: "exclusive" }, withSlot);
@@ -119,6 +119,7 @@ export function requestGateJSON(url, {
   shouldContinue = () => true,
   fetchImpl = globalThis.fetch
 } = {}) {
+  if (signal?.aborted) return Promise.reject(abortError(signal));
   if (typeof fetchImpl !== "function") return Promise.reject(new Error("Fetch is unavailable"));
   const dedupeKey = seriesKey ? String(seriesKey) + "|" + url : null;
   const existing = dedupeKey ? inFlightRequests.get(dedupeKey) : null;
