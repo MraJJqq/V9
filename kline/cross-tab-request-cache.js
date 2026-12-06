@@ -1,18 +1,121 @@
 import { withKlineNamedLock } from "./cross-tab-locks.js?v=v9-cross-tab-locks-20261206-3";
 
+const CHANNEL_NAME = "vegas-v9-gate-inflight";
+const localActive = new Map();
+const waiters = new Map();
+const channel = typeof window !== "undefined" && typeof BroadcastChannel === "function"
+  ? new BroadcastChannel(CHANNEL_NAME)
+  : null;
+channel?.addEventListener("message", event => {
+  const message = event.data;
+  if (!message || typeof message !== "object") return;
+  if (message.type === "join") {
+    const active = localActive.get(message.key);
+    if (active) {
+      active.waiters.add(message.requestId);
+      channel.postMessage({ type: "started", key: message.key, requestId: message.requestId });
+    }
+    return;
+  }
+  const waiter = waiters.get(message.requestId);
+  if (!waiter || waiter.key !== message.key) return;
+  if (message.type === "started") {
+    waiter.joined = true;
+    waiter.abortLock();
+  } else if (message.type === "result") {
+    waiter.resolve(message.value);
+  } else if (message.type === "error") {
+    const error = new Error(message.error || "Cross-tab Gate request failed");
+    error.retryable = true;
+    waiter.reject(error);
+  }
+});
+
+const makeId = () => globalThis.crypto?.randomUUID?.()
+  || ("v9-gate-" + Date.now() + "-" + Math.random().toString(36).slice(2));
+
+function abortError(signal) {
+  const error = new Error(String(signal?.reason || "Gate request aborted"));
+  error.name = "AbortError";
+  return error;
+}
+
 /**
- * Coalesces identical in-flight Gate REST reads across same-origin tabs.
- * It deliberately does not persist completed responses: every later request
- * obtains a fresh exchange response. If browser-level coordination is
- * unavailable, the caller still proceeds locally so K-line maintenance stays
- * available; cross-tab deduplication is then explicitly not guaranteed.
+ * Same-tab requests are coalesced by the scheduler. Across tabs, BroadcastChannel
+ * shares only a currently-running request result with its joined callers. Completed
+ * results are never retained, so a later independent request always reaches Gate.
  */
 export async function withCrossTabRequestCache(key, work, signal) {
-  const lockName = "vegas-v9-gate-request-" + String(key);
+  if (signal?.aborted) throw abortError(signal);
+  const requestKey = String(key);
+  const lockName = "vegas-v9-gate-request-" + requestKey;
+
+  if (!channel) {
+    return withKlineNamedLock(lockName, () => work(signal), { signal });
+  }
+
+  const requestId = makeId();
+  const lockController = new AbortController();
+  let resolveResult, rejectResult, timeout;
+  const resultPromise = new Promise((resolve, reject) => {
+    resolveResult = resolve;
+    rejectResult = reject;
+  });
+  const waiter = {
+    key: requestKey,
+    joined: false,
+    abortLock: () => lockController.abort("another-tab-owns-inflight-request"),
+    resolve: resolveResult,
+    reject: rejectResult
+  };
+  waiters.set(requestId, waiter);
+  const abort = () => lockController.abort(signal?.reason || "aborted");
+  signal?.addEventListener("abort", abort, { once: true });
+  channel.postMessage({ type: "join", key: requestKey, requestId });
+
   try {
-    return await withKlineNamedLock(lockName, work, { signal, failClosed: true });
-  } catch (error) {
-    if (signal?.aborted || error?.name !== "CoordinationUnavailableError") throw error;
-    return work(signal);
+    const ownWork = withKlineNamedLock(lockName, async () => {
+      if (waiter.joined) throw Object.assign(new Error("Joined another tab's request"), { name: "AbortError" });
+      const active = { waiters: new Set() };
+      localActive.set(requestKey, active);
+      try {
+        const value = await work(signal);
+        for (const target of active.waiters) {
+          channel.postMessage({ type: "result", key: requestKey, requestId: target, value });
+        }
+        return value;
+      } catch (error) {
+        for (const target of active.waiters) {
+          channel.postMessage({ type: "error", key: requestKey, requestId: target, error: error?.message || String(error) });
+        }
+        throw error;
+      } finally {
+        if (localActive.get(requestKey) === active) localActive.delete(requestKey);
+      }
+    }, { signal: lockController.signal, failClosed: true });
+
+    try {
+      return await ownWork;
+    } catch (error) {
+      if (signal?.aborted) throw abortError(signal);
+      if (waiter.joined) {
+        // If the owner tab disappears mid-request, retry after a bounded wait.
+        const joinedResult = await Promise.race([
+          resultPromise,
+          new Promise((_, reject) => { timeout = setTimeout(() => reject(Object.assign(new Error("Cross-tab request owner timed out"), { retryable: true })), 30000); })
+        ]);
+        return joinedResult;
+      }
+      if (error?.name === "CoordinationUnavailableError") return work(signal);
+      if (error?.name === "AbortError" && lockController.signal.aborted) {
+        if (waiter.joined) return resultPromise;
+        throw abortError(signal);
+      }
+      throw error;
+    }
+  } finally {
+    clearTimeout(timeout);
+    signal?.removeEventListener("abort", abort);
+    waiters.delete(requestId);
   }
 }
