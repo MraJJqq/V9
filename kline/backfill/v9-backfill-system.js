@@ -382,7 +382,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
     if(canWork())await verifyTwoHourSources(plan,backDB,marketDB,emit,failed,onSeriesUpdated);
     emit({status:"backfill-finished",total:plan.length,failed:failed.length,failedKeys:failed,interrupted:!canWork()});
     if(canWork())engineAttempt=0;
-    if(failed.length&&canWork()){
+    if(canWork()){
       const currentTasks=await readAll(backDB,TASKS,null);
       const retryTimes=currentTasks.filter(task=>Number.isFinite(task.nextRetryAt)&&task.nextRetryAt>0&&(task.status==="failed"||(task.status==="pending"&&task.timeframe==="2H"&&String(task.lastError||"").startsWith("2H verification deferred:")))).map(task=>task.nextRetryAt);
       if(retryTimes.length)scheduleRetry(Math.max(1000,Math.min(...retryTimes)-Date.now()));
