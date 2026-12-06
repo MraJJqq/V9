@@ -304,7 +304,7 @@ test("preserves version-2 Gate history boundary proof during routine REST update
 });
 
 test("rejects version-2 history boundary proofs with empty or reversed probe windows", () => {
-  const key = "gate-usdt:SIM_PROOF_WINDOW_USDT:1H", oldest = hour, now = Date.now();
+  const key = "gate-usdt:SIM_PROOF_WINDOW_USDT:1H", oldest = 10 * hour, now = Date.now();
   const valid = {
     id: key, historyBoundaryReached: true, historyBoundaryStatus: "gate-api-empty-multi-window-confirmed",
     candleCount: 2, oldestTimestamp: oldest, newestTimestamp: 2 * hour,
