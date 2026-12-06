@@ -205,8 +205,8 @@ if "discardedLegacyArray" not in controller:
 # All static CSS/JS entry resources use one cache-busting release token.
 STATIC_ASSET_VERSION = "v9-static-20261203-20"
 KLINE_SYNC_VERSION = "v9-local-kline-20261205-2"
-CONTROLLER_SYNC_VERSION = "v9-local-kline-20261206-1"
-APP_UPDATE_VERSION = "v9-20261206-2"
+CONTROLLER_SYNC_VERSION = "v9-local-kline-20261206-2"
+APP_UPDATE_VERSION = "v9-20261206-3"
 static_versions = set()
 static_version_sources = {}
 for page in html_files:
@@ -259,8 +259,9 @@ if "history-page-saved" not in controller or "historyRoundTimer" not in controll
     fail("historical pagination must rotate fairly across all series")
 if "independent recalculation mismatch" not in controller or "const recalculatedEma=calculateEmaRows(rows)" not in controller:
     fail("persisted EMA values must be independently recalculated before verification")
-if "res.status===408" not in controller or "retryAfter" not in controller:
-    fail("Gate request retry must handle HTTP 408 and Retry-After")
+scheduler = (ROOT / "kline/gate-request-scheduler.js").read_text(encoding="utf-8")
+if "status === 408" not in scheduler or "retryAfter" not in scheduler or "RETRYABLE_STATUS" not in scheduler:
+    fail("shared Gate request scheduler must retry HTTP 408/429/5xx and honor Retry-After")
 if "persistRepairTask" not in controller or 'id:"repairTask|"+key' not in controller:
     fail("failed repair tasks are not persisted in IndexedDB")
 if "scheduleHistoryRetry" not in controller or "historyRetryTimer" not in controller:
