@@ -797,9 +797,10 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   const job=(async()=>{
    const cached=await read(key);if(!canWork())return false;
    const freshRows=await latest(c,cached.candles?.length?3:PAGE,tf);if(!freshRows.length)throw new Error("Latest market data request returned empty");if(!canWork())return false;
-   const base=isActive(c,tf)?candles:cached.candles;
+   // Re-read after REST returns because WebSocket rows may have been persisted while the request was in flight.
+   const latestPersisted=await read(key),base=merge(isActive(c,tf)?candles:cached.candles,latestPersisted.candles);
    let merged=merge(base,freshRows);
-   await write(key,freshRows,cached.historyBoundaryReached===true,enableHistoryBackfill?"latest-data-updated":"latest-data-updated-independent");
+   await write(key,merged,cached.historyBoundaryReached===true,enableHistoryBackfill?"latest-data-updated":"latest-data-updated-independent");
    latestCheckedAt.set(key,Date.now());
    if(isActive(c,tf)&&current(token)){
     const saved=await read(key);candles=merge(saved.candles);if(candles.length)loadedKey=key;complete=saved.historyComplete===true;render(candles,token,tf);
