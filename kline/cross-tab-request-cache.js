@@ -78,12 +78,19 @@ export async function withCrossTabRequestCache(key, work, signal, recoveryAttemp
   channel.postMessage({ type: "join", key: requestKey, requestId });
 
   try {
-    const ownWork = withKlineNamedLock(lockName, async () => {
+    const ownWork = withKlineNamedLock(lockName, async lockSignal => {
       if (waiter.joined) throw Object.assign(new Error("Joined another tab's request"), { name: "AbortError" });
       const active = { waiters: new Set() };
       localActive.set(requestKey, active);
+      const requestController = new AbortController();
+      const abortFromCaller = () => requestController.abort(signal?.reason || "aborted");
+      const abortFromLock = () => requestController.abort(lockSignal?.reason || "cross-tab-lock-lost");
+      signal?.addEventListener("abort", abortFromCaller, { once: true });
+      lockSignal?.addEventListener("abort", abortFromLock, { once: true });
+      if (signal?.aborted) abortFromCaller();
+      if (lockSignal?.aborted) abortFromLock();
       try {
-        const value = await work(signal);
+        const value = await work(requestController.signal);
         for (const target of active.waiters) {
           channel.postMessage({ type: "result", key: requestKey, requestId: target, value });
         }
@@ -94,6 +101,8 @@ export async function withCrossTabRequestCache(key, work, signal, recoveryAttemp
         }
         throw error;
       } finally {
+        signal?.removeEventListener("abort", abortFromCaller);
+        lockSignal?.removeEventListener("abort", abortFromLock);
         if (localActive.get(requestKey) === active) localActive.delete(requestKey);
       }
     }, { signal: lockController.signal, failClosed: true });
