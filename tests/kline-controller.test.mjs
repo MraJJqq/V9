@@ -307,7 +307,7 @@ test("rejects version-2 history boundary proofs with empty or reversed probe win
   const key = "gate-usdt:SIM_PROOF_WINDOW_USDT:1H", oldest = 10 * hour, now = Date.now();
   const valid = {
     id: key, historyBoundaryReached: true, historyBoundaryStatus: "gate-api-empty-multi-window-confirmed",
-    candleCount: 2, oldestTimestamp: oldest, newestTimestamp: 2 * hour,
+    candleCount: 2, oldestTimestamp: oldest, newestTimestamp: oldest + hour,
     historyBoundaryProof: {
       version: 2, seriesKey: key, timeframe: "1H", oldestTimestamp: oldest,
       method: "gate-api-empty-multi-window-confirmed", firstVerifiedAt: now - 60000,
@@ -315,7 +315,7 @@ test("rejects version-2 history boundary proofs with empty or reversed probe win
       probeWindows: [{ from: oldest - 7200, to: oldest - 1 }, { from: oldest - 14400, to: oldest - 7201 }]
     }
   };
-  const rows = [candle(oldest), candle(2 * hour)];
+  const rows = [candle(oldest), candle(oldest + hour)];
   assert.equal(isHistoryCacheConsistent(valid, rows, "1H"), true);
   const reversedFirst = { ...valid, historyBoundaryProof: { ...valid.historyBoundaryProof,
     probeWindows: [{ from: oldest, to: oldest - 1 }, valid.historyBoundaryProof.probeWindows[1]] } };
