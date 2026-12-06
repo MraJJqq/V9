@@ -175,7 +175,7 @@ export function requestGateJSON(url, {
       if (sharedController.signal.aborted) throw abortError(sharedController.signal);
       if (!shouldContinue()) throw new Error("Gate request paused");
       const wall=Date.now(),perf=globalThis.performance,high=Number(perf?.timeOrigin)+Number(perf?.now?.());
-      const requestedAt = Number.isFinite(high) && Math.abs(high-wall)<1000 ? high : wall + (Number(perf?.now?.())%1||0);
+      const requestedAt = Number.isFinite(high) && Math.abs(high-wall)<1000 ? high : wall + (Number(perf?.now?.())||0)/1e6;
       try {
         const result = await withCrossTabSlot(async () => {
           const controller = new AbortController();
