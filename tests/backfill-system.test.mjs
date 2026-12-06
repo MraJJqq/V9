@@ -464,7 +464,8 @@ test("failed Gate history pages still reconcile EMA from the persisted partial K
   const failed=events.filter(event=>event.status==="backfill-series-failed");
   assert.ok(failed.length>=4,"each independently failing timeframe should record its Gate failure");
   assert.equal(handoffs.length,failed.length,"each failed task must hand off its persisted series for EMA reconciliation");
-  assert.ok(handoffs.every(item=>item.reason==="backfill-failure-ema-recovery"));
+  const failureRecoveries=handoffs.filter(item=>item.reason==="backfill-failure-ema-recovery");
+  assert.equal(failureRecoveries.length,failed.length,"each failed task must trigger its own EMA recovery handoff");
   assert.ok(events.some(event=>event.status==="backfill-finished"&&event.total===5));
  }finally{
   system.destroy();
