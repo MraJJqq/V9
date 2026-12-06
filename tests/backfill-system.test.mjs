@@ -355,7 +355,7 @@ test("failed tasks are attempted on every full scan regardless of retry backoff"
   assert.ok(!events.some(event=>event.status==="backfill-series-skipped"),"failed or completed local task state must never bypass a fresh Gate scan");
   assert.ok(!events.some(event=>event.status==="backfill-series-deferred"),"retry backoff must not suppress an explicit full scan");
   assert.ok(requests.some(url=>url.includes("interval=4h"))&&requests.some(url=>url.includes("interval=8h")),"both failed tasks must retry Gate requests immediately on the new scan");
-  assert.equal(events.filter(event=>event.status==="backfill-series-failed").length,5,"failed requests remain failed rather than being falsely promoted to completed");
+  assert.equal(events.filter(event=>event.status==="backfill-series-failed").length,4,"four independently fetchable series remain failed; 2H correctly defers until its 1H source is complete");
   assert.equal((await readOne("candleRows",completeKey+"|"+(t+1))),null,"invalid cached rows must be removed during cache revalidation");
   const backDB=await openBackfillDB();
   const task=await new Promise((resolve,reject)=>{const tx=backDB.transaction(["tasks"],"readonly"),req=tx.objectStore("tasks").get(completeKey);req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error)});
