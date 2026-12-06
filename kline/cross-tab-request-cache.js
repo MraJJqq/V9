@@ -61,6 +61,7 @@ export async function withCrossTabRequestCache(key, work, signal, recoveryAttemp
     resolveResult = resolve;
     rejectResult = reject;
   });
+  resultPromise.catch(() => {});
   const waiter = {
     key: requestKey,
     joined: false,
@@ -69,7 +70,10 @@ export async function withCrossTabRequestCache(key, work, signal, recoveryAttemp
     reject: rejectResult
   };
   waiters.set(requestId, waiter);
-  const abort = () => lockController.abort(signal?.reason || "aborted");
+  const abort = () => {
+    lockController.abort(signal?.reason || "aborted");
+    if (waiter.joined) rejectResult(abortError(signal));
+  };
   signal?.addEventListener("abort", abort, { once: true });
   channel.postMessage({ type: "join", key: requestKey, requestId });
 
