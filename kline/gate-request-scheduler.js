@@ -119,33 +119,34 @@ export function requestGateJSON(url, {
       if (!shouldContinue()) throw new Error("Gate request paused");
       const requestedAt = Date.now();
       try {
-        const response = await withCrossTabSlot(async () => {
+        const result = await withCrossTabSlot(async () => {
           const controller = new AbortController();
           const timer = setTimeout(() => controller.abort("gate-request-timeout"), Math.max(1, Number(timeoutMs) || REQUEST_TIMEOUT_MS));
           const forwardAbort = () => controller.abort(signal?.reason || "aborted");
           signal?.addEventListener("abort", forwardAbort, { once: true });
           if (signal?.aborted) forwardAbort();
           try {
-            return await fetchImpl(url, {
+            const response = await fetchImpl(url, {
               headers: { Accept: "application/json" },
               cache: "no-store",
               signal: controller.signal
             });
+            if (RETRYABLE_STATUS(response.status)) {
+              const error = new Error("Gate HTTP " + response.status);
+              error.retryable = true;
+              error.retryAfter = response.headers?.get?.("Retry-After") || null;
+              throw error;
+            }
+            if (!response.ok) throw new Error("Gate HTTP " + response.status);
+            const body = await response.json();
+            if (!Array.isArray(body)) throw new Error("Gate returned non-array candlesticks");
+            return body;
           } finally {
             clearTimeout(timer);
             signal?.removeEventListener("abort", forwardAbort);
           }
         });
-        if (RETRYABLE_STATUS(response.status)) {
-          const error = new Error("Gate HTTP " + response.status);
-          error.retryable = true;
-          error.retryAfter = response.headers?.get?.("Retry-After") || null;
-          throw error;
-        }
-        if (!response.ok) throw new Error("Gate HTTP " + response.status);
-        const body = await response.json();
-        if (!Array.isArray(body)) throw new Error("Gate returned non-array candlesticks");
-        return { rows: body, requestedAt };
+        return { rows: result, requestedAt };
       } catch (error) {
         lastError = error;
         if (signal?.aborted) throw abortError(signal);
