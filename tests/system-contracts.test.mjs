@@ -325,7 +325,7 @@ test("historical candle mutations invalidate EMA metadata until a verified rebui
   assert.match(controller, /meta\.valid!==true/);
   assert.match(controller, /valid:true,candleCount:rows\.length/);
   assert.match(backfill, /valid:false,invalidatedAt:Date\.now\(\)/);
-  assert.match(backfill, /reason:"history-backfill-source-correction"/);
+  assert.match(backfill, /invalidateEmaCache\(marketDB,key,"backfill-candle-series-changed"\)/);
 });
 
 test("backfill no longer starts a competing periodic latest-candle patrol", async () => {
@@ -353,7 +353,7 @@ test("cache integrity mismatches request a serialized full-history patrol", asyn
   assert.match(backfill, /if\(rerunRequested&&canSchedule\(\)\)\{rerunRequested=false;queueMicrotask/);
 });
  
-test("each foreground K-line refresh triggers a full-history cache audit without overlapping the update", async () => {
+test("each foreground K-line refresh scans all local history while Gate source reconciliation is rate-bounded", async () => {
   const runtime = await source("modules/v9-runtime.js");
   const backfill = await source("kline/backfill/v9-backfill-system.js");
   const html = await source("index.html");
@@ -362,8 +362,8 @@ test("each foreground K-line refresh triggers a full-history cache audit without
   assert.match(timer, /runKlineMaintenance\(\)/);
   const fullHistoryCheck = backfill.slice(backfill.indexOf("async function runTask("), backfill.indexOf("async function runTaskWithSeriesLease("));
   assert.match(fullHistoryCheck, /fetchRange\(contract,tf,historyFrom,expected,abort\.signal\)/);
-  assert.match(fullHistoryCheck, /Persisted full-history Gate verification failed/);
-  assert.match(backfill, /Every scheduled full scan performs a fresh Gate history reconciliation/);
+  assert.match(fullHistoryCheck, /Persisted full-local-history verification failed/);
+  assert.match(backfill, /fullHistoryAuditDue=forceFullHistoryAudit/);\n  assert.match(backfill, /HISTORY_SOURCE_AUDIT_INTERVAL=24\*60\*60\*1000/);
   assert.doesNotMatch(backfill, /async function isSeriesComplete/);
   assert.match(backfill, /if\(!canSchedule\(\)\|\|running\)return runPromise/);
 });
