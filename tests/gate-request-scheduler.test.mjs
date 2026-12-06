@@ -13,15 +13,15 @@ test("shared Gate scheduler caps concurrency and serializes requests for one ser
   let active = 0, maxActive = 0, sameSeriesActive = 0, maxSameSeriesActive = 0;
   const fetchImpl = async (url) => {
     active++; maxActive = Math.max(maxActive, active);
-    if (url.includes("same-series")) {
+    if (url.includes("/same-series/")) {
       sameSeriesActive++; maxSameSeriesActive = Math.max(maxSameSeriesActive, sameSeriesActive);
     }
     await new Promise(resolve => setTimeout(resolve, 8));
-    if (url.includes("same-series")) sameSeriesActive--;
+    if (url.includes("/same-series/")) sameSeriesActive--;
     active--;
     return response([{ t: 1 }]);
   };
-  const jobs = Array.from({ length: 6 }, (_, i) => requestGateJSON("https://gate.test/" + i, {
+  const jobs = Array.from({ length: 6 }, (_, i) => requestGateJSON("https://gate.test/" + (i < 3 ? "same-series/" : "series/") + i, {
     fetchImpl, seriesKey: i < 3 ? "same-series" : "series-" + i
   }));
   const results = await Promise.all(jobs);
