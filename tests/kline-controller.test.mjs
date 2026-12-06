@@ -225,8 +225,7 @@ test("a stale REST response cannot overwrite a WebSocket candle already persiste
   const requested = new Promise(resolve => { markRequested = resolve; });
   const delayedRest = new Promise(resolve => { releaseRest = resolve; });
   globalThis.fetch = async () => { markRequested(); return delayedRest; };
-  const states = [];
-  const controller = createGateKlineController({ instruments: [], isHidden: () => false, enableHistoryBackfill: false, onState: state => states.push(state) });
+  const controller = createGateKlineController({ instruments: [], isHidden: () => false, enableHistoryBackfill: false });
   try {
     const selecting = controller.select("SIM_REST_WS_RACE", contract, "1H");
     await wait(requested);
@@ -242,7 +241,7 @@ test("a stale REST response cannot overwrite a WebSocket candle already persiste
     releaseRest(response(restRows));
     await wait(selecting);
     const finalRow = await readStore("candleRows", key + "|" + current);
-    assert.equal(finalRow?.c, 152, "the later stale REST response must not replace the WebSocket row; source trace: " + JSON.stringify(states.filter(state => state.latestSource || state.status === "candle-source-conflict-rejected" || state.status === "rest-overrode-websocket-candle")));
+    assert.equal(finalRow?.c, 152, "the later stale REST response must not replace the WebSocket row");
   } finally {
     controller.destroy();
     globalThis.fetch = oldFetch;
