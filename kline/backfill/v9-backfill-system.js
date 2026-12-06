@@ -379,7 +379,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
      }
   })();return runPromise;
  }
- function requestFullScan(){if(!canSchedule())return runPromise;if(running){rerunRequested=true;return runPromise}return start()}
+ function requestFullScan(reason="scheduled"){if(!canSchedule())return runPromise;if(running){if(reason==="integrity-mismatch")rerunRequested=true;return runPromise}return start()}
  async function exportDiagnostics(){
   const db=await openBackfillDB();try{
    const [tasks,staged,lease]=await Promise.all([readAll(db,TASKS,null),readAll(db,STAGING,null),readOne(db,LOCKS,"global")]);
