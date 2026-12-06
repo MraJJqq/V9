@@ -376,17 +376,17 @@ test("one local cache-check failure is isolated to its series and does not abort
  const contract="FAULT_USDT",events=[],market=await openMarketDB(),back=await openBackfillDB();
  const tasks=["1H","2H","4H","8H","D"].map(timeframe=>{
   const key="gate-usdt:"+contract+":"+timeframe;
-  return {id:key,key,symbol:"FAULT",contract,timeframe,status:"completed",attempt:0,nextRetryAt:0,historyCursor:null};
+  return {id:key,key,symbol:"FAULT",contract,timeframe,status:"failed",attempt:1,nextRetryAt:Date.now()+120000,historyCursor:null};
  });
  const tx=back.transaction(["tasks"],"readwrite");
  for(const task of tasks)tx.objectStore("tasks").put(task);
  await new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error)});
  market.close();back.close();
  const originalGetAll=IDBIndex.prototype.getAll,originalFetch=globalThis.fetch;
- let injected=false;
+ let injected=0;
  IDBIndex.prototype.getAll=function(key){
-  if(!injected&&this.name==="series"&&String(key||"").startsWith("gate-usdt:"+contract+":")){
-   injected=true;
+  if(injected<2&&this.name==="series"&&String(key||"").startsWith("gate-usdt:"+contract+":1H")){
+   injected++;
    throw new Error("simulated local IndexedDB cache read failure");
   }
   return originalGetAll.call(this,key);
@@ -395,11 +395,12 @@ test("one local cache-check failure is isolated to its series and does not abort
  const system=createV9BackfillSystem({instruments:[{symbol:"FAULT",gateContract:contract}],isHidden:()=>false,onState:event=>events.push(event)});
  try{
   await system.start();
-  assert.equal(injected,true,"the local cache read fault must be exercised");
+  assert.equal(injected,2,"the local cache read fault must affect both the initial cache check and retry-backoff inspection");
   assert.equal(events.filter(event=>event.status==="backfill-series-cache-check-failed").length,1);
+  assert.equal(events.filter(event=>event.status==="backfill-series-cache-read-failed").length,1);
   assert.ok(events.some(event=>event.status==="backfill-finished"&&event.total===5),"the complete patrol must finish despite one cache-check failure");
   assert.equal(events.filter(event=>event.status==="backfill-engine-failed").length,0,"a per-series cache failure must not become an engine failure");
-  assert.ok(events.filter(event=>event.status==="backfill-series-failed").length>=4,"remaining incomplete series must be processed independently");
+  assert.ok(events.filter(event=>event.status==="backfill-series-deferred").length>=4,"remaining failed series must be inspected and deferred independently");
  }finally{
   system.destroy();
   IDBIndex.prototype.getAll=originalGetAll;
