@@ -102,3 +102,24 @@ test("inventory failure does not block either independent maintenance engine", a
   assert.equal(calls[1][1], null);
   coordinator.destroy();
 });
+
+
+test("resume reuses one fresh device-local inventory for update and backfill", async () => {
+  const inventory = new Map([["series-resume", { candles: [] }]]);
+  const calls = [];
+  const controller = {
+    async createLocalInventory() { calls.push("inventory"); return inventory; },
+    async refreshAll(snapshot) { calls.push(["update", snapshot]); },
+    suspend() {}, resume: async () => calls.push("resume"), destroy() {}
+  };
+  const backfill = {
+    async requestFullScan() {},
+    async resume(snapshot) { calls.push(["backfill-resume", snapshot]); },
+    suspend() {}, destroy() {}
+  };
+  const coordinator = createKlineMaintenanceCoordinator({ controller, backfill, isHidden: () => false });
+  coordinator.suspend();
+  await coordinator.resume();
+  assert.deepEqual(calls, ["resume", "inventory", ["update", inventory], ["backfill-resume", inventory]]);
+  coordinator.destroy();
+});
