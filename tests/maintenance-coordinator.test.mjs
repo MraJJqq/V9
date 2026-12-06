@@ -23,7 +23,10 @@ test("maintenance coordinator deduplicates cycles and schedules an integrity rer
   const first = coordinator.run();
   assert.equal(coordinator.run(), first, "scheduled calls during an active cycle share the same promise");
   assert.equal(coordinator.run("integrity-mismatch"), first, "integrity mismatch marks one follow-up cycle");
+  assert.equal(backfills, 0, "historical audit waits until the latest-data patrol finishes");
   updateGate.resolve("updated");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(backfills, 1, "historical audit starts after the latest-data patrol");
   backfillGate.resolve("backfilled");
   await first;
   await new Promise(resolve => setTimeout(resolve, 0));
