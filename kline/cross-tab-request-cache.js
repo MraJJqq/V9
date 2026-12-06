@@ -3,7 +3,7 @@ import { withKlineNamedLock } from "./cross-tab-locks.js";
 const DB_NAME = "vegas-v9-gate-response-cache";
 const DB_VERSION = 1;
 const STORE = "responses";
-const RESPONSE_TTL_MS = 1500;
+const RESPONSE_TTL_MS = 50;
 const memoryResponses = new Map();
 
 function hashKey(value) {
