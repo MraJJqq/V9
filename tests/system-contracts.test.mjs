@@ -363,7 +363,8 @@ test("each foreground K-line refresh scans all local history while Gate source r
   const fullHistoryCheck = backfill.slice(backfill.indexOf("async function runTask("), backfill.indexOf("async function runTaskWithSeriesLease("));
   assert.match(fullHistoryCheck, /fetchRange\(contract,tf,historyFrom,expected,abort\.signal\)/);
   assert.match(fullHistoryCheck, /Persisted full-local-history verification failed/);
-  assert.match(backfill, /fullHistoryAuditDue=forceFullHistoryAudit/);\n  assert.match(backfill, /HISTORY_SOURCE_AUDIT_INTERVAL=24\*60\*60\*1000/);
+  assert.match(backfill, /fullHistoryAuditDue=forceFullHistoryAudit/);
+  assert.match(backfill, /HISTORY_SOURCE_AUDIT_INTERVAL=24\*60\*60\*1000/);
   assert.doesNotMatch(backfill, /async function isSeriesComplete/);
   assert.match(backfill, /if\(!canSchedule\(\)\|\|running\)return runPromise/);
 });
