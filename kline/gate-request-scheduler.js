@@ -1,0 +1,156 @@
+const DEFAULT_CONCURRENCY = 3;
+const REQUEST_TIMEOUT_MS = 15000;
+const MAX_ATTEMPTS = 5;
+const RETRYABLE_STATUS = status => status === 408 || status === 429 || status >= 500;
+const PRIORITY = Object.freeze({ latest: 0, recovery: 0, history: 10, background: 20 });
+let active = 0;
+let sequence = 0;
+let slotCursor = 0;
+const queue = [];
+const concurrency = DEFAULT_CONCURRENCY;
+
+function abortError(signal) {
+  const error = new Error(String(signal?.reason || "Gate request aborted"));
+  error.name = "AbortError";
+  return error;
+}
+
+function sleep(ms, signal) {
+  if (signal?.aborted) return Promise.reject(abortError(signal));
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(done, Math.max(0, ms));
+    function done() {
+      signal?.removeEventListener("abort", cancel);
+      resolve();
+    }
+    function cancel() {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", cancel);
+      reject(abortError(signal));
+    }
+    signal?.addEventListener("abort", cancel, { once: true });
+  });
+}
+
+function retryDelay(error, attempt) {
+  const value = Number(error?.retryAfter);
+  const date = Date.parse(error?.retryAfter || "");
+  if (Number.isFinite(value) && value > 0) return Math.min(30000, value * 1000);
+  if (Number.isFinite(date)) return Math.max(0, Math.min(30000, date - Date.now()));
+  return Math.min(8000, 1000 * 2 ** attempt);
+}
+
+function withCrossTabSlot(work) {
+  const locks = globalThis.navigator?.locks;
+  if (!locks?.request) return work();
+  const slot = slotCursor++ % concurrency;
+  return locks.request("vegas-v9-gate-rest-slot-" + slot, { mode: "exclusive" }, work);
+}
+
+function pump() {
+  while (active < concurrency && queue.length) {
+    queue.sort((a, b) => a.priority - b.priority || a.sequence - b.sequence);
+    const task = queue.shift();
+    if (task.signal?.aborted) {
+      task.reject(abortError(task.signal));
+      continue;
+    }
+    active++;
+    Promise.resolve().then(task.run).then(task.resolve, task.reject).finally(() => {
+      active--;
+      pump();
+    });
+  }
+}
+
+function enqueue(run, signal, priority) {
+  if (signal?.aborted) return Promise.reject(abortError(signal));
+  return new Promise((resolve, reject) => {
+    const task = { run, signal, priority: PRIORITY[priority] ?? PRIORITY.history, sequence: sequence++, resolve, reject };
+    const cancel = () => {
+      const index = queue.indexOf(task);
+      if (index >= 0) {
+        queue.splice(index, 1);
+        reject(abortError(signal));
+      }
+    };
+    task.signal = signal;
+    task.resolve = value => {
+      signal?.removeEventListener("abort", cancel);
+      resolve(value);
+    };
+    task.reject = error => {
+      signal?.removeEventListener("abort", cancel);
+      reject(error);
+    };
+    signal?.addEventListener("abort", cancel, { once: true });
+    queue.push(task);
+    pump();
+  });
+}
+
+/**
+ * Shared Gate REST admission, retry and concurrency layer for both K-line engines.
+ * The local queue caps one runtime; Web Locks extend the three request slots across
+ * same-origin tabs where the browser supports them.
+ */
+export function requestGateJSON(url, {
+  signal,
+  priority = "history",
+  timeoutMs = REQUEST_TIMEOUT_MS,
+  maxAttempts = MAX_ATTEMPTS,
+  shouldContinue = () => true,
+  fetchImpl = globalThis.fetch
+} = {}) {
+  if (typeof fetchImpl !== "function") return Promise.reject(new Error("Fetch is unavailable"));
+  return enqueue(async () => {
+    let lastError;
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      if (signal?.aborted) throw abortError(signal);
+      if (!shouldContinue()) throw new Error("Gate request paused");
+      const requestedAt = Date.now();
+      try {
+        const response = await withCrossTabSlot(async () => {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort("gate-request-timeout"), Math.max(1, Number(timeoutMs) || REQUEST_TIMEOUT_MS));
+          const forwardAbort = () => controller.abort(signal?.reason || "aborted");
+          signal?.addEventListener("abort", forwardAbort, { once: true });
+          if (signal?.aborted) forwardAbort();
+          try {
+            return await fetchImpl(url, {
+              headers: { Accept: "application/json" },
+              cache: "no-store",
+              signal: controller.signal
+            });
+          } finally {
+            clearTimeout(timer);
+            signal?.removeEventListener("abort", forwardAbort);
+          }
+        });
+        if (RETRYABLE_STATUS(response.status)) {
+          const error = new Error("Gate HTTP " + response.status);
+          error.retryable = true;
+          error.retryAfter = response.headers?.get?.("Retry-After") || null;
+          throw error;
+        }
+        if (!response.ok) throw new Error("Gate HTTP " + response.status);
+        const body = await response.json();
+        if (!Array.isArray(body)) throw new Error("Gate returned non-array candlesticks");
+        return { rows: body, requestedAt };
+      } catch (error) {
+        lastError = error;
+        if (signal?.aborted) throw abortError(signal);
+        if (!shouldContinue()) throw error;
+        const timedOut = /timeout/i.test(String(error?.message || error)) || error?.name === "AbortError";
+        const retryable = timedOut || error?.retryable === true || error instanceof TypeError;
+        if (!retryable || attempt + 1 >= maxAttempts) throw error;
+        await sleep(retryDelay(error, attempt), signal);
+      }
+    }
+    throw lastError || new Error("Gate request failed");
+  }, signal, priority);
+}
+
+export function gateRequestSchedulerState() {
+  return Object.freeze({ active, queued: queue.length, concurrency, crossTabSlots: concurrency });
+}
