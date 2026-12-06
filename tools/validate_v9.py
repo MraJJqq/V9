@@ -166,6 +166,8 @@ if ("const repaired=await repairGaps(c,tf,merged);" not in delegated_block or
         "status:\"latest-gap-repaired\"" not in delegated_block):
     fail("delegated foreground refresh must repair and verify latest K-line continuity and EMA for every timeframe")
 backfill_source = (ROOT / "kline/backfill/v9-backfill-system.js").read_text(encoding="utf-8")
+if "latestCoveragePresent=rows.length>0&&rows.at(-1).t>=expectedLatestCandleTimestamp(tf)" not in backfill_source:
+    fail("backfill must not duplicate the update engine latest OHLCV patrol when the local tail is already present")
 if "updateEmaCache" in backfill_source or "emaRows" in backfill_source[backfill_source.find("async function stageAndMerge"):backfill_source.find("function retryDelay")]:
     fail("independent backfill must not update EMA rows or EMA metadata")
 if ("createV9BackfillSystem" not in runtime or "enableHistoryBackfill:false" not in runtime or
@@ -209,7 +211,7 @@ if "discardedLegacyArray" not in controller:
 STATIC_ASSET_VERSION = "v9-static-20261203-20"
 KLINE_SYNC_VERSION = "v9-local-kline-20261205-2"
 CONTROLLER_SYNC_VERSION = "v9-local-kline-20261206-2"
-APP_UPDATE_VERSION = "v9-20261206-3"
+APP_UPDATE_VERSION = "v9-20261206-4"
 static_versions = set()
 static_version_sources = {}
 for page in html_files:
