@@ -1,6 +1,6 @@
-import { aggregate2H, buildPatrolPlan, candleSourceWins, expectedLatestCandleTimestamp, findCandleGaps, isValidCandle, twoHourRangeWindows } from "../gate-kline-controller.js?v=v9-local-kline-20261206-2";
+import { aggregate2H, buildPatrolPlan, candleSourceWins, expectedLatestCandleTimestamp, findCandleGaps, isValidCandle, twoHourRangeWindows } from "../gate-kline-controller.js?v=v9-local-kline-20261206-4";
 import { withKlineSeriesLock } from "../series-coordinator.js";
-import { requestGateJSON } from "../gate-request-scheduler.js?v=v9-kline-coordination-20261206-3";
+import { requestGateJSON } from "../gate-request-scheduler.js?v=v9-kline-coordination-20261206-4";
 
 const MARKET_DB="vegas-v9-market-cache", MARKET_VERSION=3, BACKFILL_DB="vegas-v9-backfill", BACKFILL_VERSION=2;
 const ROWS="candleRows", META="seriesMeta", TASKS="tasks", STAGING="staging", LOCKS="locks";
@@ -269,8 +269,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
   // Every patrol inspects every local row. Gate's full historical OHLCV audit is
   // performed on first validation, after structural damage, and at the configured audit interval.
   // This preserves source reconciliation without downloading the entire history every five minutes.
-  const fullHistoryAuditDue=forceFullHistoryAudit||!Number.isFinite(meta.fullHistoryGateVerifiedAt)||
-    Date.now()-meta.fullHistoryGateVerifiedAt>=HISTORY_SOURCE_AUDIT_INTERVAL;
+  const fullHistoryAuditDue=forceFullHistoryAudit||!Number.isFinite(meta.fullHistoryGateVerifiedAt)||Date.now()-meta.fullHistoryGateVerifiedAt>=HISTORY_SOURCE_AUDIT_INTERVAL;
   let historyAuditPatch={};
   if(fullHistoryAuditDue){
    const historyFrom=rows[0].t,gateHistory=await fetchRange(contract,tf,historyFrom,expected,abort.signal);

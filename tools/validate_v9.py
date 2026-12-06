@@ -151,11 +151,11 @@ if "modules/logo/host.css" in index_source:
     fail("index.html still loads the Logo-specific host stylesheet")
 
 controller = (ROOT / "kline/gate-kline-controller.js").read_text(encoding="utf-8")
-latest_write = controller.find('await write(key,freshRows,cached.historyBoundaryReached===true,enableHistoryBackfill?"latest-data-updated":"latest-data-updated-independent")')
+latest_write = controller.find('await write(key,merged,cached.historyBoundaryReached===true,enableHistoryBackfill?"latest-data-updated":"latest-data-updated-independent")')
 gap_repair = controller.find("const repaired=await repairGaps(c,tf,merged)")
-latest_ema = controller.find("await updateEmaCache(key,repaired)")
+latest_ema = controller.find("updateEmaCache(key,persistedRows)")
 if min(latest_write, latest_ema, gap_repair) < 0 or not (latest_write < gap_repair < latest_ema):
-    fail("legacy foreground EMA updates must remain after latest gap repair and coverage verification")
+    fail("foreground EMA persistence must remain after latest gap repair and persisted-cache verification")
 delegated_start = controller.find("if(!enableHistoryBackfill){")
 delegated_end = controller.find("\n   }\n   try{\n    const repaired=await repairGaps(c,tf,merged);", delegated_start)
 delegated_block = controller[delegated_start:delegated_end] if delegated_start >= 0 and delegated_end >= 0 else ""
@@ -208,8 +208,8 @@ if "discardedLegacyArray" not in controller:
 # All static CSS/JS entry resources use one cache-busting release token.
 STATIC_ASSET_VERSION = "v9-static-20261203-20"
 KLINE_SYNC_VERSION = "v9-local-kline-20261205-2"
-CONTROLLER_SYNC_VERSION = "v9-local-kline-20261206-2"
-APP_UPDATE_VERSION = "v9-20261206-5"
+CONTROLLER_SYNC_VERSION = "v9-local-kline-20261206-4"
+APP_UPDATE_VERSION = "v9-20261206-6"
 static_versions = set()
 static_version_sources = {}
 for page in html_files:
@@ -260,14 +260,14 @@ if "ohlcvMismatches" not in controller or "sameOHLCV(found,row)" not in backfill
     fail("2H source verification must compare persisted OHLCV and reject empty source checks")
 if "history-page-saved" not in controller or "historyRoundTimer" not in controller:
     fail("historical pagination must rotate fairly across all series")
-if "independent recalculation mismatch" not in controller or "const recalculatedEma=calculateEmaRows(rows)" not in controller:
+if "independent recalculation mismatch" not in controller or "const recalculatedEma=calculateEmaRows(rows,task.timeframe)" not in controller or "closedIndex=isClosedCandle(rows[i],task.timeframe)?i:i-1" not in controller:
     fail("persisted EMA values must be independently recalculated before verification")
 scheduler = (ROOT / "kline/gate-request-scheduler.js").read_text(encoding="utf-8")
 if "status === 408" not in scheduler or "retryAfter" not in scheduler or "RETRYABLE_STATUS" not in scheduler:
     fail("shared Gate request scheduler must retry HTTP 408/429/5xx and honor Retry-After")
 if "latestCoveragePresent=rows.length>0&&rows.at(-1).t>=expectedLatestCandleTimestamp(tf)" not in backfill or "candleSourceWins(row,localExpected.find(item=>item.t===row.t))" not in backfill:
     fail("backfill must leave latest refresh to the update engine and reconcile concurrent fresher cache writes")
-if "gate-request-scheduler.js?v=v9-kline-coordination-20261206-3" not in controller or "gate-request-scheduler.js?v=v9-kline-coordination-20261206-3" not in backfill:
+if "gate-request-scheduler.js?v=v9-kline-coordination-20261206-4" not in controller or "gate-request-scheduler.js?v=v9-kline-coordination-20261206-4" not in backfill:
     fail("both K-line engines must load the same current shared Gate scheduler release")
 if "persistRepairTask" not in controller or 'id:"repairTask|"+key' not in controller:
     fail("failed repair tasks are not persisted in IndexedDB")
