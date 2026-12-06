@@ -2,6 +2,7 @@ import { withKlineNamedLock } from "./cross-tab-locks.js?v=v9-cross-tab-locks-20
 
 const CHANNEL_NAME = "vegas-v9-gate-inflight";
 const localActive = new Map();
+const pendingJoiners = new Map();
 const waiters = new Map();
 let channel = null;
 try {
@@ -19,7 +20,16 @@ channel?.addEventListener("message", event => {
     if (active) {
       active.waiters.add(message.requestId);
       channel.postMessage({ type: "started", key: message.key, requestId: message.requestId });
+    } else {
+      let pending = pendingJoiners.get(message.key);
+      if (!pending) pendingJoiners.set(message.key, pending = new Set());
+      pending.add(message.requestId);
     }
+    return;
+  }
+  if (message.type === "leave") {
+    pendingJoiners.get(message.key)?.delete(message.requestId);
+    localActive.get(message.key)?.waiters.delete(message.requestId);
     return;
   }
   const waiter = waiters.get(message.requestId);
@@ -85,8 +95,12 @@ export async function withCrossTabRequestCache(key, work, signal, recoveryAttemp
   try {
     const ownWork = withKlineNamedLock(lockName, async lockSignal => {
       if (waiter.joined) throw Object.assign(new Error("Joined another tab's request"), { name: "AbortError" });
-      const active = { waiters: new Set() };
+      const active = { waiters: pendingJoiners.get(requestKey) || new Set() };
+      pendingJoiners.delete(requestKey);
       localActive.set(requestKey, active);
+      for (const target of active.waiters) {
+        channel.postMessage({ type: "started", key: requestKey, requestId: target });
+      }
       const requestController = new AbortController();
       const abortFromCaller = () => requestController.abort(signal?.reason || "aborted");
       const abortFromLock = () => requestController.abort(lockSignal?.reason || "cross-tab-lock-lost");
@@ -140,6 +154,7 @@ export async function withCrossTabRequestCache(key, work, signal, recoveryAttemp
   } finally {
     clearTimeout(timeout);
     signal?.removeEventListener("abort", abort);
+    channel.postMessage({ type: "leave", key: requestKey, requestId });
     waiters.delete(requestId);
   }
 }
