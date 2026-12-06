@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createKlineMaintenanceCoordinator } from "../kline/maintenance-coordinator.js";
+import { candleSourceWins } from "../kline/gate-kline-controller.js";
 
 function deferred(){
   let resolve;
@@ -56,4 +57,18 @@ test("destroy prevents a queued maintenance rerun",async()=>{
   await first;
   await new Promise(resolve=>setImmediate(resolve));
   assert.equal(refreshCalls,1);
+});
+
+test("REST candles win conflicts against newer WebSocket timestamps",()=>{
+  const rest={t:100,o:10,h:12,l:9,c:11,v:100,_restRequestedAt:1000};
+  const websocket={t:100,o:10,h:13,l:9,c:12,v:120,_wsReceivedAt:5000};
+  assert.equal(candleSourceWins(rest,websocket),true);
+  assert.equal(candleSourceWins(websocket,rest),false);
+});
+
+test("newer REST responses win over older REST responses",()=>{
+  const oldRest={t:100,o:10,h:12,l:9,c:11,v:100,_restRequestedAt:1000};
+  const newRest={t:100,o:10,h:13,l:9,c:12,v:120,_restRequestedAt:2000};
+  assert.equal(candleSourceWins(newRest,oldRest),true);
+  assert.equal(candleSourceWins(oldRest,newRest),false);
 });
