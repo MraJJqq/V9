@@ -60,10 +60,13 @@ test("destroy prevents a queued maintenance rerun",async()=>{
 });
 
 test("REST candles win conflicts against newer WebSocket timestamps",()=>{
-  const rest={t:100,o:10,h:12,l:9,c:11,v:100,_restRequestedAt:1000};
+  const staleRest={t:100,o:10,h:12,l:9,c:11,v:100,_restRequestedAt:1000};
   const websocket={t:100,o:10,h:13,l:9,c:12,v:120,_wsReceivedAt:5000};
-  assert.equal(candleSourceWins(rest,websocket),true);
-  assert.equal(candleSourceWins(websocket,rest),false);
+  const freshRest={t:100,o:10,h:14,l:9,c:13,v:130,_restRequestedAt:6000};
+  assert.equal(candleSourceWins(staleRest,websocket),false);
+  assert.equal(candleSourceWins(websocket,staleRest),true);
+  assert.equal(candleSourceWins(freshRest,websocket),true);
+  assert.equal(candleSourceWins(websocket,freshRest),false);
 });
 
 test("newer REST responses win over older REST responses",()=>{
