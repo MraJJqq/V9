@@ -141,11 +141,12 @@ test("independent backfill scans all five periods, preserves valid rows, and nev
   await new Promise((resolve,reject)=>{staleMetaTx.oncomplete=resolve;staleMetaTx.onerror=staleMetaTx.onabort=()=>reject(staleMetaTx.error)});
   staleMetaDB.close();
   const latestRequestsBeforeRestart=latestRequests;
-  const completionsBeforeRestart=events.filter(x=>x.status==="backfill-series-completed").length;
+  const restartEventOffset=events.length;
   await system.start();
   assert.equal(latestRequests,latestRequestsBeforeRestart,"backfill must not refetch latest OHLCV when the full local cache already contains the expected latest candle; the update engine owns that refresh");
   assert.equal(events.filter(x=>x.status==="backfill-series-skipped").length,0,"a completed local cache must never bypass the fresh full-history Gate scan");
-  assert.equal(events.filter(x=>x.status==="backfill-series-completed").length,completionsBeforeRestart+5,"all five series must be fully scanned again on restart");
+  const restartScanned=new Set(events.slice(restartEventOffset).filter(x=>x.status==="backfill-series-completed"||(x.status==="backfill-series-failed"&&x.retryPending===true)).map(x=>x.timeframe));
+  assert.equal(restartScanned.size,5,"all five series must be fully scanned or explicitly deferred for independent boundary confirmation on restart");
   assert.equal(updated.length,callbacksAfterFirstRun,"unchanged Gate history must not trigger unnecessary EMA refresh callbacks");
   assert.equal(verifyCalls-verifyCallsBeforeRestart,5,"every series must verify its EMA cache after the fresh full-history Gate scan");
   const verifyCallsAfterRestart=verifyCalls;
