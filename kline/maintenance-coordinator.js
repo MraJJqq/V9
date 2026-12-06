@@ -19,8 +19,8 @@ export function createKlineMaintenanceCoordinator({controller,backfill,isHidden=
     const update=await settle(()=>controller.refreshAll(inventory));
     if(!canRun())return {skipped:true,reason:"not-active",update,inventory:inventoryResult};
     const backfillResult=await settle(()=>resuming
-      ?backfill.resume(inventory)
-      :backfill.requestFullScan(reason,inventory));
+      ?backfill.resume()
+      :backfill.requestFullScan(reason));
     return {
       skipped:false,
       inventory:inventoryResult,
