@@ -1,7 +1,7 @@
 import { EMA_PERIODS, calculateVegasEma, emaSourceSignature, advanceEmaValue, seedEmaValue } from "./ema-engine.js?v=v9-local-kline-20261202-3";
 import { withKlineSeriesLock } from "./series-coordinator.js";
 import { requestGateJSON } from "./gate-request-scheduler.js?v=v9-kline-coordination-20261206-3";
-const DB_NAME="vegas-v9-market-cache",DB_VERSION=3,LEGACY_STORE="candles",STORE="candleRows",META_STORE="seriesMeta",EMA_STORE="emaRows",EMA_VERSION=2;
+const DB_NAME="vegas-v9-market-cache",DB_VERSION=3,LEGACY_STORE="candles",STORE="candleRows",META_STORE="seriesMeta",EMA_STORE="emaRows",EMA_VERSION=3;
 let storageCheckAt=0;
 const INTERVALS=Object.freeze({"1H":"1h","2H":"1h","4H":"4h","8H":"8h","D":"1d"});
 const TIMEFRAMES=Object.freeze(["1H","2H","4H","8H","D"]);
@@ -906,7 +906,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    onState({symbol,contract,timeframe,count:candles.length,historyComplete:complete,status:"cache-loaded"});
    const cachedEma=await readEmaSeries(keyOf(c,tf),candles,await getDB());
    if(!current(token)||!canWork())return false;
-   if(candles.length)frame?.contentWindow?.setVegasEmaCandles?.(candles,cachedEma||undefined);
+   if(candles.length)render(candles,token,tf,cachedEma||null);
    if(tf==="2H"){
     try{const oneKey=keyOf(c,"1H"),hourlyLatest=await latest(c,8,"1H");if(!current(token)||!canWork())return false;await write(oneKey,hourlyLatest,false,"two-hour-live-seed");const oneSnapshot=await read(oneKey);twoHourHourly=merge(oneSnapshot.candles).slice(-12);if(!await updateEmaCache(oneKey,oneSnapshot.candles))throw new Error("1H EMA cache failed during 2H live seed");render(candles,token,tf)}
     catch(error){onState({symbol,contract:c,timeframe:tf,status:"2h-live-seed-failed",error:String(error?.message||error)})}
