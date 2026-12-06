@@ -296,7 +296,7 @@ test("V9 startup checks the local cache once and symbol rotation never owns the 
   const suspend = runtime.slice(runtime.indexOf("function suspendRuntime("), runtime.indexOf("function resumeRuntime("));
   assert.match(suspend, /controller\.suspend\(\);backfill\.suspend\(\)/);
   const resume = runtime.slice(runtime.indexOf("function resumeRuntime("), runtime.indexOf("function teardown("));
-  assert.ok(resume.indexOf("controller.resume()") >= 0 && resume.indexOf("controller.resume()") < resume.indexOf("backfill.resume()"));
+  assert.match(resume, /maintenance\.resume\(\)/);\n  assert.match(runtime, /maintenance\.suspend\(\)/);\n  assert.match(runtime, /maintenance\.destroy\(\)/);
   assert.match(backfill, /const MARKET_DB="vegas-v9-market-cache".*BACKFILL_DB="vegas-v9-backfill"/);
   assert.match(backfill, /if\(!canSchedule\(\)\|\|running\)return runPromise/);
   assert.doesNotMatch(backfill, /latestSweepAbort|reconcileLatest|latest-open-sweep/);
@@ -348,7 +348,7 @@ test("cache integrity mismatches request a serialized full-history patrol", asyn
   const runtime = await source("modules/v9-runtime.js");
   const backfill = await source("kline/backfill/v9-backfill-system.js");
   assert.match(runtime, /status==="cache-integrity-mismatch"\|\|s\.status==="realtime-write-verification-failed"\|\|s\.status==="ema-cache-write-failed"/);
-  assert.match(runtime, /function runKlineMaintenance\(\)\{[^}]*controller\.refreshAll\(\);void backfill\.requestFullScan\(\)/);
+  assert.match(runtime, /function runKlineMaintenance\(\)\{[^}]*maintenance\.run\(\)/);
   assert.match(backfill, /function requestFullScan\(reason="scheduled"\).*if\(running\)\{if\(reason==="integrity-mismatch"\)rerunRequested=true;return runPromise\}/);
   assert.match(backfill, /if\(rerunRequested&&canSchedule\(\)\)\{rerunRequested=false;queueMicrotask/);
 });
@@ -357,7 +357,7 @@ test("each foreground K-line refresh scans all local history while Gate source r
   const runtime = await source("modules/v9-runtime.js");
   const backfill = await source("kline/backfill/v9-backfill-system.js");
   const html = await source("index.html");
-  assert.match(html, /modules\/v9-runtime\.js\?v=v9-20261206-3/);
+  assert.match(html, /modules\/v9-runtime\.js\?v=v9-20261206-4/);
   const timer = runtime.slice(runtime.indexOf("function startForegroundTimers()"), runtime.indexOf("function stopForegroundTimers()"));
   assert.match(timer, /runKlineMaintenance\(\)/);
   const fullHistoryCheck = backfill.slice(backfill.indexOf("async function runTask("), backfill.indexOf("async function runTaskWithSeriesLease("));
