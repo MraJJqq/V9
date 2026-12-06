@@ -141,6 +141,15 @@ test("independent backfill scans all five periods, preserves valid rows, and nev
   await system.start();
   assert.equal(verifyCalls-verifyCallsAfterRestart,5,"every patrol must still independently verify EMA after inspecting local history");
   assert.equal((await readOne("seriesMeta",seeded.key)).fullHistoryGateVerifiedAt,firstFullHistoryAuditAt,"unchanged full Gate history must not be downloaded again on every patrol");
+  const thirtyMinuteAgo=Date.now()-31*60*1000;
+  const timedAuditDB=await openMarketDB();
+  const timedAuditTx=timedAuditDB.transaction(["seriesMeta"],"readwrite");
+  const timedAuditReq=timedAuditTx.objectStore("seriesMeta").get(seeded.key);
+  timedAuditReq.onsuccess=()=>timedAuditTx.objectStore("seriesMeta").put({...timedAuditReq.result,fullHistoryGateVerifiedAt:thirtyMinuteAgo});
+  await new Promise((resolve,reject)=>{timedAuditTx.oncomplete=resolve;timedAuditTx.onerror=timedAuditTx.onabort=()=>reject(timedAuditTx.error)});
+  timedAuditDB.close();
+  await system.start();
+  assert.ok((await readOne("seriesMeta",seeded.key)).fullHistoryGateVerifiedAt>thirtyMinuteAgo,"full Gate source audit must run again once the 30-minute interval expires");
   const sourceCheck=events.find(x=>x.status==="backfill-two-hour-source-check");
   assert.equal(sourceCheck.verified,true,JSON.stringify(sourceCheck));
   assert.equal(sourceCheck.removedUnpairedRows,1,"stale incomplete 2H candle must be removed after complete 1H source verification");
