@@ -1140,7 +1140,7 @@ test("full 110-series patrol isolates one failed series and completes the remain
     const url = new URL(String(input));
     const contract = url.searchParams.get("contract");
     const interval = url.searchParams.get("interval");
-    if (contract === instruments[0].gateContract && interval === "1h" && !url.searchParams.has("from") && !failedOnce) {
+    if (contract === instruments[0].gateContract && interval === "4h" && !url.searchParams.has("from") && !failedOnce) {
       failedOnce = true;
       return { ok: false, status: 400, json: async () => ({ message: "simulated isolated failure" }) };
     }
