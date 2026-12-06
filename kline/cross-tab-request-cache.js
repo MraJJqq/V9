@@ -3,9 +3,14 @@ import { withKlineNamedLock } from "./cross-tab-locks.js?v=v9-cross-tab-locks-20
 const CHANNEL_NAME = "vegas-v9-gate-inflight";
 const localActive = new Map();
 const waiters = new Map();
-const channel = typeof window !== "undefined" && typeof BroadcastChannel === "function"
-  ? new BroadcastChannel(CHANNEL_NAME)
-  : null;
+let channel = null;
+try {
+  if (typeof window !== "undefined" && typeof BroadcastChannel === "function") {
+    channel = new BroadcastChannel(CHANNEL_NAME);
+  }
+} catch (_) {
+  channel = null;
+}
 channel?.addEventListener("message", event => {
   const message = event.data;
   if (!message || typeof message !== "object") return;
