@@ -7,12 +7,14 @@ import { expectedLatestCandleTimestamp } from "../kline/gate-kline-controller.js
 const hour = 3600;
 test("historical completion requires a series-bound proof anchored to the actual oldest candle", () => {
  const key="gate-usdt:SIM_USDT:4H",tf="4H",oldest=14400;
- const proof={version:1,seriesKey:key,timeframe:tf,oldestTimestamp:oldest,method:"gate-api-empty-multi-window-confirmed",verifiedAt:Date.now(),probeWindows:[{from:14200,to:14399},{from:14000,to:14199}],emptyWindows:2};
+ const firstVerifiedAt=Date.now()-60000,proof={version:2,seriesKey:key,timeframe:tf,oldestTimestamp:oldest,method:"gate-api-empty-multi-window-confirmed",firstVerifiedAt,verifiedAt:Date.now(),confirmationRounds:2,probeWindows:[{from:14200,to:14399},{from:14000,to:14199}],emptyWindows:2};
  const meta={historyBoundaryReached:true,historyBoundaryStatus:proof.method,historyBoundaryProof:proof};
  assert.equal(isVerifiedHistoryBoundary(meta,key,[candle(oldest)],tf),true);
  assert.equal(isVerifiedHistoryBoundary(meta,"gate-usdt:OTHER_USDT:4H",[candle(oldest)],tf),false);
  assert.equal(isVerifiedHistoryBoundary(meta,key,[candle(oldest+3600)],tf),false);
  assert.equal(isVerifiedHistoryBoundary({...meta,historyBoundaryProof:{...proof,emptyWindows:1}},key,[candle(oldest)],tf),false);
+ const legacyProof={...proof,version:1};delete legacyProof.firstVerifiedAt;delete legacyProof.confirmationRounds;
+ assert.equal(isVerifiedHistoryBoundary({...meta,historyBoundaryProof:legacyProof},key,[candle(oldest)],tf),false,"legacy single-round Gate boundary proofs must be rechecked");
  assert.equal(isVerifiedHistoryBoundary({...meta,historyBoundaryProof:{...proof,timeframe:"1H"}},key,[candle(oldest)],tf),false);
  assert.equal(isVerifiedHistoryBoundary({historyBoundaryReached:true,historyBoundaryStatus:proof.method},key,[candle(oldest)],tf),false);
 });
@@ -59,8 +61,13 @@ async function seedIncompleteOneHourWithCompletedTwoHour(){
  market.close();back.close();return {twoHourKey:key};
 }
 async function seed(){
- const db=await openMarketDB(),tx=db.transaction(["candleRows","emaRows"],"readwrite");
+ const db=await openMarketDB(),tx=db.transaction(["candleRows","emaRows","seriesMeta"],"readwrite");
  const now=Date.now(),expected=expectedLatestCandleTimestamp("4H",now),t=expected-2*4*hour,key="gate-usdt:SIM_USDT:4H",currentHour=Math.floor(now/3600000)*hour,partial2H=Math.floor(currentHour/(2*hour))*2*hour,closed2H=partial2H-2*hour,partial2HKey="gate-usdt:SIM_USDT:2H";
+ const oneHourKey="gate-usdt:SIM_USDT:1H",hourlyRows=Array.from({length:12},(_,i)=>candle(currentHour-(11-i)*hour));
+ for(const row of hourlyRows)tx.objectStore("candleRows").put({id:oneHourKey+"|"+row[0],series:oneHourKey,...{t:row[0],v:row[1],c:row[2],h:row[3],l:row[4],o:row[5]}});
+ const oldestHour=hourlyRows[0][0],probeSpan=100*hour,probeFrom=Math.max(0,oldestHour-probeSpan),probe2To=probeFrom-1,probe2From=Math.max(0,probe2To-probeSpan+1);
+ const boundaryProof={version:2,seriesKey:oneHourKey,timeframe:"1H",oldestTimestamp:oldestHour,method:"gate-api-empty-multi-window-confirmed",firstVerifiedAt:now-60000,verifiedAt:now,confirmationRounds:2,probeWindows:[{from:probeFrom,to:oldestHour-1},{from:probe2From,to:probe2To}],emptyWindows:2};
+ tx.objectStore("seriesMeta").put({id:oneHourKey,historyBoundaryReached:true,historyBoundaryStatus:boundaryProof.method,historyBoundaryProof:boundaryProof,historyComplete:true,latestGapStatus:"clear",candleCount:hourlyRows.length,oldestTimestamp:oldestHour,newestTimestamp:hourlyRows.at(-1)[0],fullHistoryGateVerifiedAt:now,cacheMode:"indexeddb"});
  tx.objectStore("candleRows").put({id:key+"|"+t,series:key,t,o:776,h:779,l:775,c:777,v:1});
  tx.objectStore("candleRows").put({id:partial2HKey+"|"+partial2H,series:partial2HKey,t:partial2H,o:800,h:805,l:795,c:802,v:2});
   tx.objectStore("candleRows").put({id:partial2HKey+"|"+closed2H,series:partial2HKey,t:closed2H,o:900,h:905,l:895,c:902,v:50,_wsReceivedAt:Date.now()+60000});
@@ -106,13 +113,21 @@ test("independent backfill scans all five periods, preserves valid rows, and nev
  const system=createV9BackfillSystem({instruments:[{symbol:"SIM",gateContract:"SIM_USDT"}],isHidden:()=>false,onSeriesUpdated:async detail=>{updated.push(detail);return {emaUpdated:true,emaVerified:true}},verifySeries:async()=>{verifyCalls++;return true},onState:s=>events.push(s)});
  try{
   await system.start();
-  const result=events.find(event=>event.status==="backfill-finished");
+  assert.ok(events.some(event=>event.status==="backfill-series-failed"&&event.retryPending===true),"a single patrol must leave an unconfirmed Gate history boundary pending");
+  const realNow=Date.now;
+  try{
+   for(let pass=1;pass<=5&&new Set(events.filter(event=>event.status==="backfill-series-completed").map(event=>event.timeframe)).size<5;pass++){
+    Date.now=()=>realNow()+pass*60000;
+    await system.start();
+   }
+  }finally{Date.now=realNow}
+  const result=events.filter(event=>event.status==="backfill-finished").at(-1);
   assert.ok(result,JSON.stringify(events));
   assert.equal(result.total,5);
   assert.equal(result.failed,0,JSON.stringify(events.filter(x=>x.status.includes("failed"))));
   const pageProgress=events.find(event=>event.status==="backfill-series-progress"&&event.timeframe==="4H");
   assert.ok(pageProgress&&Number.isFinite(pageProgress.historyCursor),"multi-page history must persist a per-series cursor");
-  assert.ok(events.slice(0,events.indexOf(pageProgress)).some(event=>event.status==="backfill-series-completed"),"other periods must complete while a long history series yields between pages");
+  assert.ok(events.some(event=>event.status==="backfill-series-failed"&&event.timeframe!=="4H"),"other periods must also be independently scanned while a long history series yields");
   const preserved=await readOne("candleRows",seeded.key+"|"+seeded.t);
   assert.equal(preserved.c,101,"valid existing candle must be corrected to Gate OHLC data");
   assert.equal(await readOne("emaRows",seeded.key+"|"+seeded.t),null,"backfill must not write EMA rows directly");
@@ -131,10 +146,12 @@ test("independent backfill scans all five periods, preserves valid rows, and nev
   await new Promise((resolve,reject)=>{staleMetaTx.oncomplete=resolve;staleMetaTx.onerror=staleMetaTx.onabort=()=>reject(staleMetaTx.error)});
   staleMetaDB.close();
   const latestRequestsBeforeRestart=latestRequests;
+  const restartEventOffset=events.length;
   await system.start();
   assert.equal(latestRequests,latestRequestsBeforeRestart,"backfill must not refetch latest OHLCV when the full local cache already contains the expected latest candle; the update engine owns that refresh");
   assert.equal(events.filter(x=>x.status==="backfill-series-skipped").length,0,"a completed local cache must never bypass the fresh full-history Gate scan");
-  assert.equal(events.filter(x=>x.status==="backfill-series-completed").length,10,"all five series must be fully scanned again on restart");
+  const restartScanned=new Set(events.slice(restartEventOffset).filter(x=>x.status==="backfill-series-completed"||(x.status==="backfill-series-failed"&&x.retryPending===true)).map(x=>x.timeframe));
+  assert.equal(restartScanned.size,5,"all five series must be fully scanned or explicitly deferred for independent boundary confirmation on restart");
   assert.equal(updated.length,callbacksAfterFirstRun,"unchanged Gate history must not trigger unnecessary EMA refresh callbacks");
   assert.equal(verifyCalls-verifyCallsBeforeRestart,5,"every series must verify its EMA cache after the fresh full-history Gate scan");
   const verifyCallsAfterRestart=verifyCalls;
