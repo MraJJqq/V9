@@ -1020,8 +1020,9 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     emaMeta.oldestTimestamp===(rows[0]?.t??null)&&emaMeta.newestTimestamp===(rows.at(-1)?.t??null)&&
     emaMeta.newestClose===(rows.at(-1)?.c??null)&&sameCandleSnapshot(emaMeta.newestCandleSnapshot,rows.at(-1))&&
     emaMeta.sourceSignature===emaSourceSignature(rows)&&emaMeta.closedSourceSignature===closedEmaSourceSignature(rows,task.timeframe);
+   // Detect every independent recalculation mismatch, not only invalid/missing latest values.
    const recalculatedEma=calculateEmaRows(rows,task.timeframe);
-   for(const period of EMA_PERIODS){const expected=recalculatedEma.get(period);for(let i=0;i<rows.length;i++){const actual=emaByTime.get(rows[i].t)?.["e"+period],target=expected?.[i];if(!Number.isFinite(target)?actual!==null:(!Number.isFinite(actual)||Math.abs(actual-target)>Math.max(1e-10,Math.abs(target)*1e-10)))emaErrors[String(period)]++}}
+   for(const period of EMA_PERIODS){const expected=recalculatedEma.get(period);for(let i=0;i<rows.length;i++){const actual=emaByTime.get(rows[i].t)?.["e"+period],target=expected?.[i],closedIndex=isClosedCandle(rows[i],task.timeframe)?i:i-1;if(!Number.isFinite(target)?actual!==null:(!Number.isFinite(actual)||Math.abs(actual-target)>Math.max(1e-10,Math.abs(target)*1e-10)))emaErrors[String(period)]++}}
    const emaVerified=emaSignatureMatches&&emaRows.length===rows.length&&Object.values(emaErrors).every(count=>count===0);
    const metaCountMatches=!!meta&&meta.candleCount===rows.length;
    const metaBoundsMatch=!!meta&&meta.oldestTimestamp===(rows[0]?.t??null)&&meta.newestTimestamp===(rows.at(-1)?.t??null);
