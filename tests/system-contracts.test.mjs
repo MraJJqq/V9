@@ -250,7 +250,7 @@ test("EMA renders from available local history while backfill continues", async 
   assert.match(controller, /normalize\(message\.result,"1H"\)/);
   assert.match(controller, /aggregate2HLive\(twoHourHourly\)/);
   assert.match(controller, /mergePendingWriteRows\(pendingWrites\.get\(key\)/);
-  assert.match(controller, /w\.setVegasEmaCandles\?\.\(displayRows,closedEma\)/);
+  assert.match(controller, /w\.setVegasEmaCandles\?\.\(displayRows,emaValues\)/);
   assert.match(controller, /else if\(deferEma\)w\.setVegasEmaCandles\?\.\(\[\],\{\}\)/);
   assert.match(controller, /function isClosedCandle\(/);
   assert.match(controller, /function calculateEmaRows\(/);
