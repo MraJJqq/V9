@@ -78,6 +78,7 @@ export function areCandleSeriesEqual(actualRows,expectedRows,tf){
  });
 }
 export function historyRetryDelay(attempt){return Math.min(300000,30000*2**Math.min(Math.max(0,Number(attempt)||0),4));}
+export function websocketReconnectDelay(attempt){return Math.min(30000,1000*2**Math.min(5,Math.max(0,Number(attempt)||0)));}
 export function isTwoHourSourceCheckVerified(check){return !!check&&check.hourlyHistoryComplete===true&&Number(check.hourlySourceRows)>0&&Number(check.checkedRows)>0&&check.missingOrExtraPairs===0&&check.ohlcvMismatches===0&&check.volumeVerification==="verified";}
 const keyOf=(contract,tf)=>"gate-usdt:"+contract+":"+tf;
 export function buildPatrolPlan(instruments=[],activeSymbol="",activeTimeframe="4H"){
@@ -658,7 +659,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
  function scheduleWsReconnect(reason="socket-close"){
   if(!canWork()||timeframe==="D")return;
   if(retryTimer)clearTimeout(retryTimer);
-  const delay=Math.min(30000,1000*2**Math.min(5,wsReconnectAttempts++));
+  const delay=websocketReconnectDelay(wsReconnectAttempts++);
   onState({status:"websocket-reconnect-scheduled",reason,retryInMs:delay,attempt:wsReconnectAttempts});
   retryTimer=setTimeout(()=>{retryTimer=0;subscribe()},delay);
  }
