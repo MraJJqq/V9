@@ -403,7 +403,7 @@ test("both K-line engines share one prioritized Gate request scheduler", async (
   assert.match(backfill, /requestGateJSON\(url/);
   assert.match(scheduler, /activeHistory < concurrency - 1/);
   assert.match(scheduler, /inFlightRequests/);
-  assert.match(scheduler, /vegas-v9-gate-rest-slot-/);
+  assert.match(scheduler, /vegas-v9-gate-rest-slot-/);\n  assert.match(scheduler, /vegas-v9-gate-series-/);\n  assert.match(scheduler, /return subscribe\(existing, signal\)/);
   assert.match(controller, /keyOf\(c,"1H"\)/);
   assert.match(backfill, /tf==="2H"\?"1H":tf/);
 });
