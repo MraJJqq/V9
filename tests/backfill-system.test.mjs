@@ -357,8 +357,8 @@ test("failed tasks are attempted on every full scan regardless of retry backoff"
   const backDB=await openBackfillDB();
   const task=await new Promise((resolve,reject)=>{const tx=backDB.transaction(["tasks"],"readonly"),req=tx.objectStore("tasks").get(completeKey);req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error)});
   backDB.close();
-  assert.equal(task.status,"completed");
-  assert.equal(task.nextRetryAt,0);
+  assert.equal(task.status,"failed","a Gate request failure must not be mistaken for a completed history scan");
+  assert.ok(task.nextRetryAt>Date.now(),"a failed Gate request retains automatic retry scheduling");
  }finally{system.destroy();globalThis.fetch=oldFetch}
 });
 
@@ -373,7 +373,7 @@ test("saved history cursor is advisory and reconciles to the actual local oldest
 });
 
 
-test("one local cache-check failure is isolated to its series and does not abort the full patrol", async()=>{
+test("one local cache read failure is isolated to its series and does not abort the full patrol", async()=>{
  const contract="FAULT_USDT",events=[],market=await openMarketDB(),back=await openBackfillDB();
  const tasks=["1H","2H","4H","8H","D"].map(timeframe=>{
   const key="gate-usdt:"+contract+":"+timeframe;
