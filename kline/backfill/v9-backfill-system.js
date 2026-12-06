@@ -216,8 +216,8 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
     await writeTask(backDB,{...task,status:"running",historyCursor:rows[0].t,updatedAt:Date.now()});
    }
   await stageAndMerge(backDB,marketDB,key,tf,[],{historyComplete:false,latestGapStatus:"pending",requestStatus:"backfill-running"});
-  const latestIsFresh=(meta.requestStatus==="latest-verified"||meta.requestStatus==="latest-data-updated-independent")&&Number.isFinite(meta.updatedAt)&&Date.now()-meta.updatedAt<60000&&rows.length>0&&rows.at(-1).t>=expectedLatestCandleTimestamp(tf);
-  const latest=latestIsFresh?[]:await fetchRows(contract,tf,abort.signal,undefined,undefined,rows.length?3:PAGE,"latest");
+  const latestCoveragePresent=rows.length>0&&rows.at(-1).t>=expectedLatestCandleTimestamp(tf);
+  const latest=latestCoveragePresent?[]:await fetchRows(contract,tf,abort.signal,undefined,undefined,rows.length?3:PAGE,"latest");
   rows=merge(rows,latest);if(latest.length)await stageAndMerge(backDB,marketDB,key,tf,latest);
   let gaps=findCandleGaps(rows,tf);
   if(gaps.length){
@@ -346,7 +346,9 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
     async function worker(){while(canWork()){
       const task=queue.shift();if(!task)return;
       const prior=old.get(task.key);
-      // Every scheduled full scan performs a fresh Gate history reconciliation; no local completion shortcut.\n      // Retry timestamps pace automatic retries, but never suppress an explicit/open full scan.\n      await writeTask(backDB,{id:task.key,...task,status:"running",historyCursor:task.historyCursor??prior?.historyCursor??null,updatedAt:Date.now()});
+      // Every patrol scans the full local series; Gate source audits are rate-bounded.
+      // Retry timestamps pace automatic retries, but never suppress an explicit/open full scan.
+      await writeTask(backDB,{id:task.key,...task,status:"running",historyCursor:task.historyCursor??prior?.historyCursor??null,updatedAt:Date.now()});
       try{
        const result=await runTaskWithSeriesLease(task,backDB,marketDB);
        if(result?.interrupted){await writeTask(backDB,{id:task.key,...task,status:"pending",historyCursor:task.historyCursor??prior?.historyCursor??null,updatedAt:Date.now()});return}
