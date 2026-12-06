@@ -1,0 +1,80 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { requestGateJSON, gateRequestSchedulerState } from "../kline/gate-request-scheduler.js";
+
+const response = (rows = []) => ({ ok: true, status: 200, headers: { get: () => null }, json: async () => rows });
+const deferred = () => {
+  let resolve;
+  const promise = new Promise(r => { resolve = r; });
+  return { promise, resolve };
+};
+
+test("shared Gate scheduler caps concurrency and serializes requests for one series", async () => {
+  let active = 0, maxActive = 0, sameSeriesActive = 0, maxSameSeriesActive = 0;
+  const fetchImpl = async (url) => {
+    active++; maxActive = Math.max(maxActive, active);
+    if (url.includes("same-series")) {
+      sameSeriesActive++; maxSameSeriesActive = Math.max(maxSameSeriesActive, sameSeriesActive);
+    }
+    await new Promise(resolve => setTimeout(resolve, 8));
+    if (url.includes("same-series")) sameSeriesActive--;
+    active--;
+    return response([{ t: 1 }]);
+  };
+  const jobs = Array.from({ length: 6 }, (_, i) => requestGateJSON("https://gate.test/" + i, {
+    fetchImpl, seriesKey: i < 3 ? "same-series" : "series-" + i
+  }));
+  const results = await Promise.all(jobs);
+  assert.equal(results.length, 6);
+  assert.ok(maxActive <= 3, "global runtime concurrency must not exceed three");
+  assert.equal(maxSameSeriesActive, 1, "requests for one series must not overlap");
+});
+
+test("latest requests take priority over queued historical requests", async () => {
+  const blockers = [deferred(), deferred(), deferred()];
+  let started = 0;
+  const fetchImpl = async url => {
+    if (url.includes("blocker")) {
+      const index = started++;
+      await blockers[index].promise;
+      return response([]);
+    }
+    return response([url]);
+  };
+  const occupying = blockers.map((_, i) => requestGateJSON("https://gate.test/blocker-" + i, {
+    fetchImpl, seriesKey: "blocker-" + i
+  }));
+  while (started < 3) await new Promise(resolve => setTimeout(resolve, 0));
+  const order = [];
+  const history = requestGateJSON("https://gate.test/history", {
+    fetchImpl, priority: "history", seriesKey: "history"
+  }).then(() => order.push("history"));
+  const latest = requestGateJSON("https://gate.test/latest", {
+    fetchImpl, priority: "latest", seriesKey: "latest"
+  }).then(() => order.push("latest"));
+  blockers.forEach(item => item.resolve());
+  await Promise.all([...occupying, history, latest]);
+  assert.deepEqual(order, ["latest", "history"]);
+});
+
+test("shared Gate scheduler retries 429 responses and honors aborts", async () => {
+  let attempts = 0;
+  const retried = await requestGateJSON("https://gate.test/retry", {
+    fetchImpl: async () => {
+      attempts++;
+      return attempts === 1
+        ? { ok: false, status: 429, headers: { get: () => "0.001" } }
+        : response([{ t: 2 }]);
+    }
+  });
+  assert.equal(attempts, 2);
+  assert.equal(retried.rows[0].t, 2);
+
+  const controller = new AbortController();
+  controller.abort("test-abort");
+  await assert.rejects(
+    requestGateJSON("https://gate.test/aborted", { signal: controller.signal, fetchImpl: async () => response([]) }),
+    error => error.name === "AbortError"
+  );
+  assert.equal(gateRequestSchedulerState().activeSeries, 0);
+});
