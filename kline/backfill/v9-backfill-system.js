@@ -267,11 +267,12 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
   // Every local row was inspected above; only missing ranges and the latest tail
   // are fetched. A full remote-history download on every patrol is redundant.
   const persisted=await withKlineSeriesLock(key,async()=>normalize((await readAll(marketDB,ROWS,"series",key)).map(({id,series,...row})=>row),tf));
+  const localExpected=rows.filter(row=>row.t<=expected);
   const persistedRange=persisted.filter(row=>row.t>=rows[0].t&&row.t<=expected);
-  if(persistedRange.length!==rows.length||!persistedRange.every((row,index)=>sameOHLCV(row,rows[index]))||
+  if(persistedRange.length!==localExpected.length||!persistedRange.every((row,index)=>sameOHLCV(row,localExpected[index]))||
      findCandleGaps(persisted,tf).length||persisted.at(-1).t<expected)throw new Error("Persisted full-local-history verification failed");
   const emaCheck=await verifySeries(task);
-  if(emaCheck===false||(emaCheck&&typeof emaCheck==="object"&&(emaCheck.emaVerified===false||emaCheck.emaUpdated===false)))throw new Error("EMA cache verification failed after full-history Gate scan");
+  if(emaCheck===false||(emaCheck&&typeof emaCheck==="object"&&(emaCheck.emaVerified===false||emaCheck.emaUpdated===false)))throw new Error("EMA cache verification failed after local-history scan");
   if(!boundary){
    await stageAndMerge(backDB,marketDB,key,tf,[],{historyBoundaryReached:false,historyComplete:false,historyBoundaryStatus:meta.historyBoundaryStatus||"not-yet-confirmed",latestGapStatus:"clear",requestStatus:"history-page-saved",lastError:null});
    return {more:true,historyCursor:rows[0].t,symbol,contract,timeframe:tf,count:rows.length};
