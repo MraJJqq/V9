@@ -1,5 +1,6 @@
 import { aggregate2H, buildPatrolPlan, candleSourceWins, expectedLatestCandleTimestamp, findCandleGaps, isValidCandle, twoHourRangeWindows } from "../gate-kline-controller.js?v=v9-local-kline-20261206-1";
 import { withKlineSeriesLock } from "../series-coordinator.js";
+import { requestGateJSON } from "../gate-request-scheduler.js?v=v9-kline-coordination-20261206";
 
 const MARKET_DB="vegas-v9-market-cache", MARKET_VERSION=3, BACKFILL_DB="vegas-v9-backfill", BACKFILL_VERSION=2;
 const ROWS="candleRows", META="seriesMeta", TASKS="tasks", STAGING="staging", LOCKS="locks";
@@ -30,8 +31,9 @@ function openMarketDB(){return openDB(MARKET_DB,MARKET_VERSION,db=>{if(!db.objec
 function readAll(db,store,index,key){return new Promise((resolve,reject)=>{let tx;try{tx=db.transaction([store],"readonly")}catch(e){reject(e);return}const source=index?tx.objectStore(store).index(index):tx.objectStore(store),req=index?source.getAll(key):source.getAll();req.onsuccess=()=>resolve(req.result||[]);req.onerror=()=>reject(req.error||tx.error);tx.onabort=()=>reject(tx.error||new Error("IndexedDB read aborted"))})}
 function readOne(db,store,key){return new Promise((resolve,reject)=>{let tx;try{tx=db.transaction([store],"readonly")}catch(e){reject(e);return}const req=tx.objectStore(store).get(key);req.onsuccess=()=>resolve(req.result||null);req.onerror=()=>reject(req.error||tx.error);tx.onabort=()=>reject(tx.error||new Error("IndexedDB read aborted"))})}
 function writeTask(db,task){return new Promise((resolve,reject)=>{let tx;try{tx=db.transaction([TASKS],"readwrite")}catch(e){reject(e);return}const record={...task,id:task.id||task.key||keyOf(task.contract,task.timeframe)};if(!record.id){reject(new Error("Backfill task missing stable key: "+JSON.stringify(task)));try{tx.abort()}catch(_){}return}tx.objectStore(TASKS).put(record);tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error||new Error("Backfill task save failed"))})}
-function request(url,signal){
- return (async()=>{let last;for(let attempt=0;attempt<5;attempt++){if(signal?.aborted)throw new Error("Backfill request aborted");const controller=new AbortController(),timer=setTimeout(()=>controller.abort("timeout"),15000);const abort=()=>controller.abort(signal.reason||"paused");signal?.addEventListener("abort",abort,{once:true});if(signal?.aborted)abort();const requestStartedAt=Date.now();try{const res=await fetch(url,{cache:"no-store",headers:{Accept:"application/json"},signal:controller.signal});if(res.status===408||res.status===429||res.status>=500){const e=new Error("Gate HTTP "+res.status);e.retryable=true;e.retryAfter=res.headers?.get?.("Retry-After");throw e}if(!res.ok)throw new Error("Gate HTTP "+res.status);const body=await res.json();if(!Array.isArray(body))throw new Error("Gate returned non-array candlesticks");return body.map(row=>{if(Array.isArray(row)){const stamped=row.slice();stamped._restRequestedAt=requestStartedAt;return stamped}return {...row,_restRequestedAt:requestStartedAt}})}catch(e){last=e;if(signal?.aborted)throw e;const retryable=e.retryable||e instanceof TypeError||controller.signal.aborted;if(!retryable||attempt===4)throw e;const n=Number(e.retryAfter),date=Date.parse(e.retryAfter||"");const delay=Number.isFinite(n)&&n>0?Math.min(30000,n*1000):Number.isFinite(date)?Math.max(0,Math.min(30000,date-Date.now())):Math.min(8000,1000*2**attempt);await new Promise(r=>setTimeout(r,delay))}finally{clearTimeout(timer);signal?.removeEventListener("abort",abort)}}throw last||new Error("Gate request failed")})()
+async function request(url,signal,priority="history"){
+ const {rows,requestedAt}=await requestGateJSON(url,{signal,priority,shouldContinue:()=>!signal?.aborted});
+ return rows.map(row=>{if(Array.isArray(row)){const stamped=row.slice();stamped._restRequestedAt=requestedAt;return stamped}return {...row,_restRequestedAt:requestedAt}});
 }
 function urlFor(contract,tf,from,to,limit){
  const interval=INTERVAL[tf],timezone=tf==="D"?"&timezone=utc8":"";
@@ -41,9 +43,9 @@ function urlFor(contract,tf,from,to,limit){
  if(limit!==undefined)q+="&limit="+limit;
  return API+"/candlesticks"+q+timezone;
 }
-async function fetchRows(contract,tf,signal,from,to,limit){
- if(tf!=="2H")return normalize(await request(urlFor(contract,tf,from,to,limit),signal),tf);
- if(from===undefined){const hourly=normalize(await request(urlFor(contract,"1H",undefined,undefined,Math.min(PAGE,Math.max(4,(limit||3)*2+2))),signal),"1H");return aggregateComplete2H(hourly)}
+async function fetchRows(contract,tf,signal,from,to,limit,priority="history"){
+ if(tf!=="2H")return normalize(await request(urlFor(contract,tf,from,to,limit),signal,priority),tf);
+ if(from===undefined){const hourly=normalize(await request(urlFor(contract,"1H",undefined,undefined,Math.min(PAGE,Math.max(4,(limit||3)*2+2))),signal,priority),"1H");return aggregateComplete2H(hourly)}
  const hourly=normalize(await request(urlFor(contract,"1H",from,to),signal),"1H");return normalize(aggregateComplete2H(hourly),"2H");
 }
 function assertCoverage(rows,tf,from,to){
@@ -54,7 +56,7 @@ function assertCoverage(rows,tf,from,to){
 async function fetchRange(contract,tf,from,to,signal){
  const rows=[];if(to<from)return rows;
  if(tf==="2H"){
-  for(const w of twoHourRangeWindows(from,to)){const hourly=normalize(await request(urlFor(contract,"1H",w.from,w.to),signal),"1H");const part=aggregateComplete2H(hourly);rows.push(...part)}
+  for(const w of twoHourRangeWindows(from,to)){const hourly=normalize(await request(urlFor(contract,"1H",w.from,w.to),signal,priority),"1H");const part=aggregateComplete2H(hourly);rows.push(...part)}
  }else{
   const step=STEP[tf];let cursor=from;
   while(cursor<=to){const end=Math.min(to,cursor+(PAGE-1)*step),part=normalize(await request(urlFor(contract,tf,cursor,end),signal),tf);if(!part.length)throw new Error("Gate history gap could not be filled");rows.push(...part);const next=part.at(-1).t+step;if(next<=cursor)throw new Error("Gate range pagination stalled");cursor=next}
@@ -214,7 +216,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
    }
   await stageAndMerge(backDB,marketDB,key,tf,[],{historyComplete:false,latestGapStatus:"pending",requestStatus:"backfill-running"});
   const latestIsFresh=(meta.requestStatus==="latest-verified"||meta.requestStatus==="latest-data-updated-independent")&&Number.isFinite(meta.updatedAt)&&Date.now()-meta.updatedAt<60000&&rows.length>0&&rows.at(-1).t>=expectedLatestCandleTimestamp(tf);
-  const latest=latestIsFresh?[]:await fetchRows(contract,tf,abort.signal,undefined,undefined,rows.length?3:PAGE);
+  const latest=latestIsFresh?[]:await fetchRows(contract,tf,abort.signal,undefined,undefined,rows.length?3:PAGE,"latest");
   rows=merge(rows,latest);if(latest.length)await stageAndMerge(backDB,marketDB,key,tf,latest);
   let gaps=findCandleGaps(rows,tf);
   if(gaps.length){
