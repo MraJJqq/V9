@@ -341,7 +341,7 @@ test("historical candle mutations invalidate EMA metadata until a verified rebui
 
 test("backfill no longer starts a competing periodic latest-candle patrol", async () => {
   const backfill = await source("kline/backfill/v9-backfill-system.js");
-  const start = backfill.slice(backfill.indexOf("async function start()"), backfill.indexOf("async function exportDiagnostics()"));
+  const start = backfill.slice(backfill.indexOf("async function start(reason="), backfill.indexOf("async function exportDiagnostics()"));
   assert.doesNotMatch(start, /startPostClosePatrol\(\)/);
   assert.doesNotMatch(backfill, /reconcileLatest|latest-open-sweep|post-close-reconciliation/);
   assert.match(start, /runTaskWithSeriesLease/);
@@ -360,7 +360,7 @@ test("cache integrity mismatches request a serialized full-history patrol", asyn
   const backfill = await source("kline/backfill/v9-backfill-system.js");
   assert.match(runtime, /status==="cache-integrity-mismatch"\|\|s\.status==="realtime-write-verification-failed"\|\|s\.status==="ema-cache-write-failed"/);
   assert.match(runtime, /function runKlineMaintenance\(\)\{[^}]*maintenance\.run\(\)/);
-  assert.match(backfill, /function requestFullScan\(reason="scheduled"\).*if\(running\)\{if\(reason==="integrity-mismatch"\)rerunRequested=true;return runPromise\}/);
+  assert.match(backfill, /function requestFullScan\(reason="scheduled",inventory=null\).*if\(running\)\{if\(reason==="integrity-mismatch"\)rerunRequested=true;return runPromise\}/);
   assert.match(backfill, /if\(rerunRequested&&canSchedule\(\)\)\{rerunRequested=false;queueMicrotask/);
 });
  
@@ -390,9 +390,9 @@ test("five-minute Gate latest patrol checks all 22 instruments across all five p
   const controller = await source("kline/gate-kline-controller.js");
   const backfill = await source("kline/backfill/v9-backfill-system.js");
   const runtime = await source("modules/v9-runtime.js");
-  assert.match(controller, /async function refreshAll\(\)/);
+  assert.match(controller, /async function refreshAll\(inventory=null\)/);
   assert.match(controller, /buildPatrolPlan\(instruments,symbol,timeframe\)/);
-  assert.match(controller, /updateLatest\(task\.contract,task\.timeframe,null,true\)/);
+  assert.match(controller, /updateLatest\(task\.contract,task\.timeframe,null,true,inventory\?\.get\(task\.key\)\|\|null\)/);
   assert.match(controller, /Math\.min\(2,plan\.length\)/);
   assert.match(controller, /latest-patrol-finished/);
   assert.doesNotMatch(controller, /auditHistoricalSample|historicalAuditBatch/);
@@ -406,7 +406,7 @@ test("five-minute Gate latest patrol checks all 22 instruments across all five p
   assert.match(controller, /EMA persistence failed independent read-back verification/);
   const maintenance = await source("kline/maintenance-coordinator.js");
   assert.match(maintenance, /controller\.refreshAll\(\)/);
-  assert.match(maintenance, /backfill\.requestFullScan\(reason\)/);
+  assert.match(maintenance, /backfill\.requestFullScan\(reason,inventory\)/);
   assert.match(runtime, /maintenance\.run\(\)/);
   assert.match(runtime, /void selectSymbol\(sessionQueue\[logoIndex\]\.symbol,true\);runKlineMaintenance\(\)/);
   assert.match(controller, /const TIMEFRAMES=Object\.freeze\(\["1H","2H","4H","8H","D"\]\)/);
