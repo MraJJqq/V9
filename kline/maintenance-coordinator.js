@@ -1,6 +1,6 @@
 export function createKlineMaintenanceCoordinator({controller,backfill,isHidden=()=>false}={}) {
   if (!controller || !backfill) throw new TypeError("K-line maintenance requires both engines");
-  let destroyed=false,suspended=false,cyclePromise=null,resumePromise=null,pendingRun=false,pendingReason="scheduled";
+  let destroyed=false,suspended=false,cyclePromise=null,resumePromise=null,pendingRun=false,pendingReason="scheduled",lifecycleEpoch=0;
 
   const canRun=()=>!destroyed&&!suspended&&!isHidden();
   const settle=work=>Promise.resolve().then(work).then(
@@ -8,16 +8,17 @@ export function createKlineMaintenanceCoordinator({controller,backfill,isHidden=
     reason=>({status:"rejected",reason})
   );
 
-  async function executeCycle(reason,resuming=false) {
+  async function executeCycle(reason,resuming=false,epoch=lifecycleEpoch) {
     if(resuming) await controller.resume();
-    if(!canRun())return {skipped:true,reason:"not-active"};
+    if(!canRun()||epoch!==lifecycleEpoch)return {skipped:true,reason:"not-active"};
     // A single device-local inventory seeds both engines. Writes and
     // post-merge verification continue to read fresh persisted data.
     const inventoryResult=typeof controller.createLocalInventory==="function"
       ?await settle(()=>controller.createLocalInventory()):{status:"fulfilled",value:null};
+    if(!canRun()||epoch!==lifecycleEpoch)return {skipped:true,reason:"not-active",inventory:inventoryResult};
     const inventory=inventoryResult.status==="fulfilled"?inventoryResult.value:null;
     const update=await settle(()=>controller.refreshAll(inventory));
-    if(!canRun())return {skipped:true,reason:"not-active",update,inventory:inventoryResult};
+    if(!canRun()||epoch!==lifecycleEpoch)return {skipped:true,reason:"not-active",update,inventory:inventoryResult};
     const backfillResult=await settle(()=>resuming
       ?backfill.resume()
       :backfill.requestFullScan(reason));
@@ -31,7 +32,7 @@ export function createKlineMaintenanceCoordinator({controller,backfill,isHidden=
   }
 
   function startCycle(reason,resuming=false) {
-    const current=executeCycle(reason,resuming).finally(()=>{
+    const current=executeCycle(reason,resuming,lifecycleEpoch).finally(()=>{
       if(cyclePromise===current)cyclePromise=null;
       if(pendingRun&&!resumePromise&&canRun()){
         const nextReason=pendingReason;
@@ -57,6 +58,7 @@ export function createKlineMaintenanceCoordinator({controller,backfill,isHidden=
   function suspend(){
     if(destroyed||suspended)return;
     suspended=true;
+    lifecycleEpoch++;
     pendingRun=false;
     pendingReason="scheduled";
     controller.suspend();
