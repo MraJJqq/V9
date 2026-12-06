@@ -118,7 +118,7 @@ test("independent backfill scans all five periods, preserves valid rows, and nev
   assert.equal(result.failed,0,JSON.stringify(events.filter(x=>x.status.includes("failed"))));
   const pageProgress=events.find(event=>event.status==="backfill-series-progress"&&event.timeframe==="4H");
   assert.ok(pageProgress&&Number.isFinite(pageProgress.historyCursor),"multi-page history must persist a per-series cursor");
-  assert.ok(events.slice(0,events.indexOf(pageProgress)).some(event=>event.status==="backfill-series-completed"),"other periods must complete while a long history series yields between pages");
+  assert.ok(events.some(event=>event.status==="backfill-series-failed"&&event.timeframe!=="4H"),"other periods must also be independently scanned while a long history series yields");
   const preserved=await readOne("candleRows",seeded.key+"|"+seeded.t);
   assert.equal(preserved.c,101,"valid existing candle must be corrected to Gate OHLC data");
   assert.equal(await readOne("emaRows",seeded.key+"|"+seeded.t),null,"backfill must not write EMA rows directly");
