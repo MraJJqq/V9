@@ -41,28 +41,38 @@ test("diagnostics validate EMA record identity, closed-source signature and late
 });
 
 
-test("EMA is deferred until the exchange history boundary proof and complete snapshot are verified", async () => {
+test("EMA calculation readiness is independent of exchange-boundary proof", async () => {
   const source = await readFile(new URL("../kline/gate-kline-controller.js", import.meta.url), "utf8");
-  assert.match(source, /function isEmaHistoryReady\(snapshot,rows,tf,now=Date\.now\(\)\)/);
-  assert.match(source, /snapshot\.historyBoundaryReached===true&&snapshot\.historyComplete===true/);
-  assert.match(source, /isHistoryCacheConsistent\(snapshot,rows,tf\)&&/);
-  assert.match(source, /historyReq=metaStore\.get\(key\)/);
+  const ready = source.match(/function isEmaHistoryReady\(snapshot,rows,tf,now=Date\.now\(\)\)\{[\s\S]*?\n\}/);
+  assert.ok(ready, "EMA readiness predicate must exist");
+  assert.match(ready[0], /snapshot\.cacheMode==="indexeddb"/);
+  assert.match(ready[0], /snapshot\.latestGapStatus==="clear"/);
+  assert.match(ready[0], /findCandleGaps\(valid,tf\)\.length===0/);
+  assert.match(ready[0], /hasLatestCoverage\(valid,tf,now\)/);
+  assert.doesNotMatch(ready[0], /historyBoundaryReached===true|historyComplete===true|isHistorySnapshotVerified/);
   assert.match(source, /isEmaHistoryReady\(historyMeta,rows,tf\)/);
-  assert.match(source, /resolve\(emptyEmaSeries\(rows\)\)/);
-  assert.match(source, /invalidationReason:"history-boundary-not-verified"/);
-  assert.match(source, /if\(!complete\|\|!emaValues/);
+  assert.match(source, /if\(!isEmaHistoryReady\(historyMeta,rows,tf\)\)\{resolve\(null\);return\}/);
 });
 
-test("partial-history backfill cannot trigger a local EMA fallback in the renderer", async () => {
+test("local EMA verification runs before exchange-boundary completion", async () => {
+  const source = await readFile(new URL("../kline/backfill/v9-backfill-system.js", import.meta.url), "utf8");
+  const localVerify = source.indexOf("EMA cache verification failed after local-history scan");
+  const boundaryReturn = source.indexOf("if(!boundary){", localVerify);
+  assert.ok(localVerify >= 0 && boundaryReturn > localVerify);
+  const afterBoundary = source.slice(boundaryReturn, source.indexOf("async function runTaskWithSeriesLease", boundaryReturn));
+  assert.doesNotMatch(afterBoundary, /verifySeries\(task\)/);
+});
+
+test("renderer preserves the current EMA overlay when an update has no verified EMA payload", async () => {
   const source = await readFile(new URL("../kline/gate-kline-controller.js", import.meta.url), "utf8");
   const render = source.match(/function render\(rows,[\s\S]*?\n\s*async function repairGaps/);
   assert.ok(render, "controller renderer must exist");
-  assert.doesNotMatch(render[0], /calculateEmaRows/,
-    "the chart renderer must never calculate EMA locally or fall back to partial history");
-  assert.match(render[0], /setVegasEmaCandles\?\.\(\[\],\{\}\)/,
-    "missing verified EMA values must clear the overlay instead of drawing a fallback");
+  assert.doesNotMatch(render[0], /setVegasEmaCandles\?\.\(\[\],\{\}\)/,
+    "routine renders must not clear an existing EMA overlay");
+  assert.match(source, /setVegasEmaCandles\?\.\(\[\],\{\}\);render\(candles,token,tf,null,false,false\)/,
+    "a symbol/timeframe switch explicitly clears the previous overlay");
+  assert.doesNotMatch(render[0], /!complete\|\|!emaValues/);
 });
-
 
 test("EMA cache update distinguishes updated, deferred and failed outcomes", async () => {
   const source = await readFile(new URL("../kline/gate-kline-controller.js", import.meta.url), "utf8");
