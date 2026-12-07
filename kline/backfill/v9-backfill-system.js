@@ -69,15 +69,21 @@ async function requestRangePage(contract,tf,from,to,signal,seriesKey){
  }
  return rows;
 }
-async function fetchTargetedCandle(contract,tf,timestamp,signal,seriesKey){
+export async function fetchTargetedCandle(contract,tf,timestamp,signal,seriesKey){
+ const step=STEP[tf];
+ if(!step||!Number.isSafeInteger(timestamp))throw new TypeError("Invalid targeted Gate candle request");
+ // A one-candle from/to query can return an empty page even when the candle
+ // is present in the exchange history. Probe a wider aligned window, then
+ // accept only the exact requested timestamp.
  if(tf==="2H"){
-  const hourly=[];
-  for(const window of twoHourRangeWindows(timestamp,timestamp+STEP["2H"]-1)){
+  const from=Math.max(0,timestamp-2*STEP["2H"]),to=timestamp+3*STEP["2H"]-1,hourly=[];
+  for(const window of twoHourRangeWindows(from,to)){
    hourly.push(...await requestRangePage(contract,"1H",window.from,window.to,signal,seriesKey));
   }
   return aggregateComplete2H(hourly).filter(row=>row.t===timestamp);
  }
- return (await requestRangePage(contract,tf,timestamp,timestamp+STEP[tf]-1,signal,seriesKey)).filter(row=>row.t===timestamp);
+ const from=Math.max(offset(tf),timestamp-2*step),to=timestamp+3*step-1;
+ return (await requestRangePage(contract,tf,from,to,signal,seriesKey)).filter(row=>row.t===timestamp);
 }
 export async function repairSparseRangeGaps(rows,tf,from,to,fetchMissing){
  let result=merge(rows);
@@ -96,13 +102,21 @@ export async function repairSparseRangeGaps(rows,tf,from,to,fetchMissing){
  }
  return result;
 }
-async function fetchRange(contract,tf,from,to,signal,seriesKey=keyOf(contract,tf==="2H"?"1H":tf)){
+export async function fetchRange(contract,tf,from,to,signal,seriesKey=keyOf(contract,tf==="2H"?"1H":tf)){
  const rows=[];if(to<from)return rows;
  if(tf==="2H"){
   for(const w of twoHourRangeWindows(from,to)){const hourly=await requestRangePage(contract,"1H",w.from,w.to,signal,seriesKey);const part=aggregateComplete2H(hourly);rows.push(...part)}
  }else{
   const step=STEP[tf];let cursor=from;
-  while(cursor<=to){const end=Math.min(to,cursor+(PAGE-1)*step),part=await requestRangePage(contract,tf,cursor,end,signal,seriesKey);if(!part.length)throw new Error("Gate history gap could not be filled after 3 empty responses at "+cursor);rows.push(...part);const next=part.at(-1).t+step;if(next<=cursor)throw new Error("Gate range pagination stalled");cursor=next}
+  while(cursor<=to){
+   const end=Math.min(to,cursor+(PAGE-1)*step),part=await requestRangePage(contract,tf,cursor,end,signal,seriesKey);
+   if(!part.length){
+    const recovered=await repairSparseRangeGaps([],tf,cursor,end,timestamp=>fetchTargetedCandle(contract,tf,timestamp,signal,seriesKey));
+    if(!recovered.length)throw new Error("Gate history gap could not be filled after targeted recovery at "+cursor);
+    rows.push(...recovered);cursor=end+step;continue;
+   }
+   rows.push(...part);const next=part.at(-1).t+step;if(next<=cursor)throw new Error("Gate range pagination stalled");cursor=next;
+  }
  }
  const result=await repairSparseRangeGaps(rows,tf,from,to,timestamp=>fetchTargetedCandle(contract,tf,timestamp,signal,seriesKey));
  assertCoverage(result,tf,from,to);return result;

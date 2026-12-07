@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import "fake-indexeddb/auto";
-import { createV9BackfillSystem, isVerifiedHistoryBoundary, repairSparseRangeGaps } from "../kline/backfill/v9-backfill-system.js";
+import { createV9BackfillSystem, fetchRange, isVerifiedHistoryBoundary, repairSparseRangeGaps } from "../kline/backfill/v9-backfill-system.js";
 import { expectedLatestCandleTimestamp } from "../kline/gate-kline-controller.js";
 
 const hour = 3600;
@@ -33,6 +33,21 @@ test("sparse historical Gate response is repaired by fetching the exact missing 
  assert.deepEqual(requested,[start+7200]);
  assert.deepEqual(result.map(row=>row.t),[start,start+3600,start+7200,start+10800]);
 });
+test("an empty single-candle Gate page is recovered from a wider aligned history window", async()=>{
+ const oldFetch=globalThis.fetch,target=Date.UTC(2026,11,1)/1000+10*8*hour,requests=[];
+ globalThis.fetch=async input=>{
+  const url=new URL(String(input)),from=Number(url.searchParams.get("from")),to=Number(url.searchParams.get("to"));
+  requests.push({from,to});
+  if(to-from+1<=8*hour)return response([]);
+  return response([candle(target-8*hour),candle(target),candle(target+8*hour)]);
+ };
+ try{
+  const result=await fetchRange("SIM_USDT","8H",target,target,new AbortController().signal,"gate-usdt:SIM_USDT:8H");
+  assert.deepEqual(result.map(row=>row.t),[target],"only the exact missing candle may be merged from the wider response");
+  assert.ok(requests.some(range=>range.to-range.from+1>8*hour),"targeted recovery must query neighboring history rather than repeat the empty one-candle request");
+ }finally{globalThis.fetch=oldFetch}
+});
+
 test("sparse historical gap recovery fails closed when Gate cannot supply the candle", async()=>{
  const start=Date.UTC(2026,11,1)/1000,rows=[
   {t:start,o:100,h:103,l:99,c:101,v:5},
