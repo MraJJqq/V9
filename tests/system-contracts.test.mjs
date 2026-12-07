@@ -279,8 +279,8 @@ test("EMA renders from available local history while backfill continues", async 
   assert.match(overlay, /from "\.\/ema-engine\.js\?v=/);
   assert.doesNotMatch(overlay, /function calculateEmaFrom\(/);
   assert.match(view, /host\.dataset\.emaAvailablePeriods=/);
-  assert.match(view, /overlay\.setCandles\(a,values\)/);
-  assert.match(overlay, /function setCandles\(next,precomputed=null\)/);
+  assert.match(view, /overlay\.setCandles\(a,values,preserveExisting\)/);
+  assert.match(overlay, /function setCandles\(next,precomputed=null,preserveExisting=false\)/);
   assert.match(view, /viewportSaveTimer/);
   assert.match(view, /persistViewport\(\)/);
   assert.doesNotMatch(controller, /getContracts|assertContract|contractsPromise/);
