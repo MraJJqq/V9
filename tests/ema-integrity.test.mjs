@@ -42,26 +42,29 @@ test("diagnostics validate EMA record identity, closed-source signature and late
 });
 
 
-// Local EMA eligibility validates persisted continuity and latest coverage, not the exchange's earliest-history proof.
-test("EMA calculation readiness is independent of exchange-boundary proof", async () => {
+// Formal EMA eligibility requires a verified exchange-history boundary, not just local continuity.
+test("EMA calculation readiness requires a valid exchange-boundary proof", async () => {
   const source = await readFile(new URL("../kline/gate-kline-controller.js", import.meta.url), "utf8");
-  const ready = source.match(/function isEmaHistoryReady\(snapshot,rows,tf,now=Date\.now\(\)\)\{[\s\S]*?\n\}/);
+  const ready = source.match(/function isEmaHistoryReady\\(snapshot,rows,tf,now=Date\\.now\\(\\)\\)\\{[\\s\\S]*?\\n\\}/);
   assert.ok(ready, "EMA readiness predicate must exist");
-  assert.match(ready[0], /snapshot\.cacheMode==="indexeddb"/);
-  assert.match(ready[0], /snapshot\.latestGapStatus==="clear"/);
-  assert.match(ready[0], /findCandleGaps\(valid,tf\)\.length===0/);
-  assert.match(ready[0], /hasLatestCoverage\(valid,tf,now\)/);
-  assert.doesNotMatch(ready[0], /historyBoundaryReached===true|historyComplete===true|isHistorySnapshotVerified|isHistoryCacheConsistent/);
-  assert.match(source, /isEmaHistoryReady\(historyMeta,rows,tf\)/);
-  assert.match(source, /if\(!isEmaHistoryReady\(historyMeta,rows,tf\)\)\{resolve\(null\);return\}/);
+  assert.match(ready[0], /snapshot\\.cacheMode==="indexeddb"/);
+  assert.match(ready[0], /snapshot\\.historyBoundaryReached===true/);
+  assert.match(ready[0], /snapshot\\.historyComplete===true/);
+  assert.match(ready[0], /isValidHistoryBoundaryProof\\(snapshot\\.historyBoundaryProof/);
+  assert.match(ready[0], /isHistoryCacheConsistent\\(snapshot,valid,tf\\)/);
+  assert.match(ready[0], /isHistorySnapshotVerified\\(snapshot,valid,tf,now\\)/);
+  assert.match(ready[0], /findCandleGaps\\(valid,tf\\)\\.length===0/);
+  assert.match(ready[0], /hasLatestCoverage\\(valid,tf,now\\)/);
+  assert.match(source, /if\\(!isEmaHistoryReady\\(historyMeta,rows,tf\\)\\)\\{resolve\\(null\\);return\\}/);
 });
 
-test("local EMA verification runs before exchange-boundary completion", async () => {
+test("backfill defers EMA while the exchange-history boundary is unconfirmed", async () => {
   const source = await readFile(new URL("../kline/backfill/v9-backfill-system.js", import.meta.url), "utf8");
-  const localBranch = source.match(/if\(!boundary\)\{[\s\S]*?boundaryCandidatePending/);
+  const localBranch = source.match(/if\\(!boundary\\)\\{[\\s\\S]*?boundaryCandidatePending/);
   assert.ok(localBranch, "local-history branch must persist before returning");
-  assert.match(localBranch[0], /stageAndMerge\([\s\S]*?verifySeries\(task\)/);
-  assert.match(source, /stageAndMerge\(backDB,marketDB,key,tf,\[\],patch\);[\s\S]*?verifySeries\(task\)/);
+  assert.match(localBranch[0], /verifySeries\\(task\\)/);
+  assert.match(localBranch[0], /emaDeferred/);
+  assert.match(source, /historyBoundaryReached:true[\\s\\S]*?historyComplete:true[\\s\\S]*?verifySeries\\(task\\)/);
 });
 
 test("renderer preserves the current EMA overlay when an update has no verified EMA payload", async () => {
