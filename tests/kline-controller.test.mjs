@@ -505,10 +505,10 @@ test("2H controller subscribes to Gate 1H websocket, renders live candles, and p
   const contract = "SIM_WS_2H_USDT", key = "gate-usdt:" + contract + ":2H";
   const start = utc("2026-11-21T22:00:00Z");
   const oldFetch = globalThis.fetch, oldNow = Date.now;
-  let rendered = [], emaRendered = [];
+  let rendered = [], emaRendered = [], emaValuesRendered = null;
   const frame = { contentWindow: {
     setCandles: rows => { rendered = rows; },
-    setVegasEmaCandles: rows => { emaRendered = rows; },
+    setVegasEmaCandles: (rows, values) => { emaRendered = rows; emaValuesRendered = values; },
     setHistoryStatus: () => {}
   }};
   const controller = createGateKlineController({ frame, instruments: [{ symbol: "SIM_WS_2H", gateContract: contract }], isHidden: () => false, enableHistoryBackfill: false });
@@ -532,7 +532,8 @@ test("2H controller subscribes to Gate 1H websocket, renders live candles, and p
     socket.message({ channel: "futures.candlesticks", event: "update", result: [{ n: "1h_" + contract, t: start + 2 * hour, o: 107, h: 109, l: 106, c: 108, v: 1 }] });
     await new Promise(resolve => setTimeout(resolve, 900));
     assert.ok(rendered.some(row => row.t === start + 2 * hour), "new 2H bucket is displayed provisionally from local hourly cache");
-    assert.equal(emaRendered.length, 0, "2H EMA remains hidden until the exchange-history boundary is verified");
+    assert.ok(emaRendered.length > 0, "2H overlay stays aligned with the displayed K-line series");
+    assert.equal(emaValuesRendered, null, "2H EMA values remain absent until the exchange-history boundary is verified");
     await new Promise(resolve => setTimeout(resolve, 900));
     const closed = await readStore("candleRows", key + "|" + start);
     const provisional = await readStore("candleRows", key + "|" + (start + 2 * hour));
@@ -839,7 +840,7 @@ test("EMA cache is withheld until exchange-boundary confirmation", async () => {
   });
   try {
     await controller.select("SIM_EMA_RECOVERY", contract, "1H");
-    assert.equal(await readStore("seriesMeta", "ema|" + key), undefined,
+    assert.equal(await readStore("seriesMeta", "ema|" + key), null,
       "EMA metadata must not be created from partial local history");
     assert.equal((await readSeries("emaRows", key)).length, 0,
       "EMA rows must remain absent until the exchange boundary is proven");
@@ -1047,7 +1048,7 @@ test("does not persist or reuse EMA cache across restarts without a boundary pro
   const second = createGateKlineController({ instruments, isHidden: () => false, enableHistoryBackfill: false });
   try {
     await first.select("SIM_EMA_REUSE", contract, "1H");
-    assert.equal(await readStore("seriesMeta", "ema|" + key), undefined);
+    assert.equal(await readStore("seriesMeta", "ema|" + key), null);
     assert.equal((await readSeries("emaRows", key)).length, 0);
     first.destroy();
     await second.select("SIM_EMA_REUSE", contract, "1H");
@@ -1218,9 +1219,9 @@ test("runtime REST refresh repairs latest-tail gaps and verifies EMA for all fiv
         assert.equal(controller.state.historyQueue.running, false);
         const key = "gate-usdt:" + contract + ":" + tf;
         const meta = await readStore("seriesMeta", "ema|" + key);
-        assert.equal(meta, undefined, tf + " partial local REST history must not create EMA metadata");
+        assert.equal(meta, null, tf + " partial local REST history must not create EMA metadata");
         const ema = await readStore("emaRows", key + "|" + expected);
-        assert.equal(ema, undefined, tf + " partial local REST history must not persist EMA records");
+        assert.equal(ema, null, tf + " partial local REST history must not persist EMA records");
       } finally {
         controller.destroy();
       }
@@ -1247,9 +1248,9 @@ test("daily REST refresh calculates EMA from local history while backfill is del
   try {
     await controller.select("SIM_DAILY_EMA_PERSIST", contract, "D");
     const meta = await readStore("seriesMeta", "ema|" + key);
-    assert.equal(meta, undefined, "daily EMA metadata remains absent before boundary proof");
+    assert.equal(meta, null, "daily EMA metadata remains absent before boundary proof");
     const newestEma = await readStore("emaRows", key + "|" + last);
-    assert.equal(newestEma, undefined, "daily EMA record remains absent before boundary proof");
+    assert.equal(newestEma, null, "daily EMA record remains absent before boundary proof");
   } finally {
     controller.destroy();
     globalThis.fetch = oldFetch;
@@ -1276,7 +1277,7 @@ test("backfill handoff verifies EMA before exchange-boundary confirmation", asyn
     assert.equal(result.emaUpdated, false);
     assert.equal(result.emaVerified, false);
     assert.equal(result.emaDeferred, true);
-    assert.equal(await readStore("seriesMeta", "ema|gate-usdt:" + contract + ":D"), undefined);
+    assert.equal(await readStore("seriesMeta", "ema|gate-usdt:" + contract + ":D"), null);
   } finally {
     controller.destroy();
     globalThis.fetch = oldFetch;
