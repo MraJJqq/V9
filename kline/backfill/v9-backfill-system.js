@@ -220,7 +220,16 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
     emit({status:"backfill-cursor-reconciled",symbol,contract,timeframe:tf,savedCursor:task.historyCursor,actualOldestTimestamp:rows[0].t});
     await writeTask(backDB,{...task,status:"running",historyCursor:rows[0].t,updatedAt:Date.now()});
    }
-  await stageAndMerge(backDB,marketDB,key,tf,[],{historyComplete:false,latestGapStatus:"pending",requestStatus:"backfill-running"});
+  const preserveVerifiedHistory=meta.historyComplete===true&&meta.latestGapStatus==="clear"&&
+   isVerifiedHistoryBoundary(meta,key,rows,tf)&&rows.length>0&&
+   rows.at(-1).t>=expectedLatestCandleTimestamp(tf)&&findCandleGaps(rows,tf).length===0;
+  // A routine full scan must not erase a still-valid completion proof merely
+  // because the page is suspended or Gate temporarily fails mid-audit.
+  // Structural damage and real gaps still invalidate the proof below.
+  await stageAndMerge(backDB,marketDB,key,tf,[],{
+   ...(preserveVerifiedHistory?{}:{historyComplete:false,latestGapStatus:"pending"}),
+   requestStatus:"backfill-running"
+  });
   // The update engine owns routine latest OHLCV refresh. Backfill only fetches a tail when this device lacks the expected latest candle.
   const latestCoveragePresent=rows.length>0&&rows.at(-1).t>=expectedLatestCandleTimestamp(tf);
   const latest=latestCoveragePresent?[]:await fetchRows(contract,tf,abort.signal,undefined,undefined,rows.length?3:PAGE,"latest");
