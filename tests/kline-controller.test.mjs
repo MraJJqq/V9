@@ -532,7 +532,7 @@ test("2H controller subscribes to Gate 1H websocket, renders live candles, and p
     socket.message({ channel: "futures.candlesticks", event: "update", result: [{ n: "1h_" + contract, t: start + 2 * hour, o: 107, h: 109, l: 106, c: 108, v: 1 }] });
     await new Promise(resolve => setTimeout(resolve, 900));
     assert.ok(rendered.some(row => row.t === start + 2 * hour), "new 2H bucket is displayed provisionally from local hourly cache");
-    assert.ok(emaRendered.length > 0, "2H EMA renders from the verified local 2H history while exchange-boundary auditing continues");
+    assert.equal(emaRendered.length, 0, "2H EMA remains hidden until the exchange-history boundary is verified");
     await new Promise(resolve => setTimeout(resolve, 900));
     const closed = await readStore("candleRows", key + "|" + start);
     const provisional = await readStore("candleRows", key + "|" + (start + 2 * hour));
@@ -827,7 +827,7 @@ test("keeps K-line updates available when IndexedDB read/write transactions fail
   }
 });
 
-test("EMA cache is calculated from contiguous local history before exchange-boundary confirmation", async () => {
+test("EMA cache is withheld until exchange-boundary confirmation", async () => {
   const contract = "SIM_EMA_RECOVERY_USDT", key = "gate-usdt:" + contract + ":1H";
   const current = Math.floor(Date.now() / 3600000) * 3600;
   const initial = Array.from({ length: 700 }, (_, index) => candle(current - (700 - index) * hour));
@@ -839,20 +839,16 @@ test("EMA cache is calculated from contiguous local history before exchange-boun
   });
   try {
     await controller.select("SIM_EMA_RECOVERY", contract, "1H");
-    assert.ok(await readStore("seriesMeta", "ema|" + key),
-      "EMA metadata is created after the contiguous local history scan, without waiting for the exchange boundary");
-    assert.equal((await readSeries("emaRows", key)).length, initial.length,
-      "local-history EMA rows are persisted after independent verification");
+    assert.equal(await readStore("seriesMeta", "ema|" + key), undefined,
+      "EMA metadata must not be created from partial local history");
+    assert.equal((await readSeries("emaRows", key)).length, 0,
+      "EMA rows must remain absent until the exchange boundary is proven");
     const newlyBackfilled = candle(current - 701 * hour);
     rows = [newlyBackfilled, ...initial, candle(current)];
     await wait(controller.refresh());
-    const rebuiltMeta = await readStore("seriesMeta", "ema|" + key);
-    assert.equal(rebuiltMeta?.candleCount, initial.length + 2,
-      "adding earlier history and the latest closed candle rebuilds EMA against the expanded local series");
-    assert.equal(rebuiltMeta?.oldestTimestamp, newlyBackfilled.t,
-      "EMA calculation start must move back to the newly available earliest candle");
-    assert.equal((await readSeries("emaRows", key)).length, initial.length + 2,
-      "the full EMA cache must include every candle after the earlier-history expansion");
+    assert.equal(await readStore("seriesMeta", "ema|" + key), undefined,
+      "adding more local candles without a boundary proof must still defer EMA");
+    assert.equal((await readSeries("emaRows", key)).length, 0);
   } finally {
     controller.destroy();
     globalThis.fetch = oldFetch;
@@ -1036,7 +1032,7 @@ test("does not rewrite unchanged candle rows during a latest refresh", async () 
   }
 });
 
-test("reuses independently verified local-history EMA cache after restart", async () => {
+test("does not persist or reuse EMA cache across restarts without a boundary proof", async () => {
   const contract = "SIM_EMA_REUSE_USDT", key = "gate-usdt:" + contract + ":1H";
   const current = Math.floor(Date.now() / 3600000) * 3600;
   const rows = Array.from({ length: 700 }, (_, index) => candle(current - (700 - index) * hour));
@@ -1051,14 +1047,13 @@ test("reuses independently verified local-history EMA cache after restart", asyn
   const second = createGateKlineController({ instruments, isHidden: () => false, enableHistoryBackfill: false });
   try {
     await first.select("SIM_EMA_REUSE", contract, "1H");
-    assert.ok(await readStore("seriesMeta", "ema|" + key),
-      "first controller persists verified local-history EMA");
-    assert.equal((await readSeries("emaRows", key)).length, rows.length);
+    assert.equal(await readStore("seriesMeta", "ema|" + key), undefined);
+    assert.equal((await readSeries("emaRows", key)).length, 0);
     first.destroy();
     await second.select("SIM_EMA_REUSE", contract, "1H");
-    assert.ok(await readStore("seriesMeta", "ema|" + key),
-      "a controller restart can reuse independently verified local-history EMA");
-    assert.equal((await readSeries("emaRows", key)).length, rows.length);
+    assert.equal(await readStore("seriesMeta", "ema|" + key), undefined,
+      "restart must not reuse EMA calculated before exchange-boundary confirmation");
+    assert.equal((await readSeries("emaRows", key)).length, 0);
   } finally {
     first.destroy();
     second.destroy();
@@ -1217,15 +1212,15 @@ test("runtime REST refresh repairs latest-tail gaps and verifies EMA for all fiv
       });
       try {
         await controller.select(symbol, contract, tf);
-        assert.ok(states.some(state => state.status === "latest-gap-repaired" && state.emaDeferred === false && state.emaVerified === true), tf + " latest refresh must verify EMA from the available contiguous local history");
+        assert.ok(states.some(state => state.status === "latest-gap-repaired" && state.emaDeferred === true && state.emaVerified === false), tf + " latest refresh must defer EMA until the exchange-history boundary is verified");
         assert.equal(states.some(state => state.status === "gap-patrol-started"), false, tf + " must not start controller history patrol");
         assert.ok(requests.some(url => url.searchParams.has("from")), tf + " missing local tail candles must be fetched from Gate");
         assert.equal(controller.state.historyQueue.running, false);
         const key = "gate-usdt:" + contract + ":" + tf;
         const meta = await readStore("seriesMeta", "ema|" + key);
-        assert.ok(meta, tf + " contiguous local REST history must create verified EMA metadata");
+        assert.equal(meta, undefined, tf + " partial local REST history must not create EMA metadata");
         const ema = await readStore("emaRows", key + "|" + expected);
-        assert.ok(ema, tf + " local REST history must persist its EMA record");
+        assert.equal(ema, undefined, tf + " partial local REST history must not persist EMA records");
       } finally {
         controller.destroy();
       }
@@ -1252,9 +1247,9 @@ test("daily REST refresh calculates EMA from local history while backfill is del
   try {
     await controller.select("SIM_DAILY_EMA_PERSIST", contract, "D");
     const meta = await readStore("seriesMeta", "ema|" + key);
-    assert.ok(meta, "daily EMA metadata is created from the contiguous local history");
+    assert.equal(meta, undefined, "daily EMA metadata remains absent before boundary proof");
     const newestEma = await readStore("emaRows", key + "|" + last);
-    assert.ok(newestEma, "the newest daily candle receives its independently verified EMA record");
+    assert.equal(newestEma, undefined, "daily EMA record remains absent before boundary proof");
   } finally {
     controller.destroy();
     globalThis.fetch = oldFetch;
@@ -1278,10 +1273,10 @@ test("backfill handoff verifies EMA before exchange-boundary confirmation", asyn
   try {
     await controller.select("SIM_BACKFILL_EMA_DEFERRED", contract, "D");
     const result = await controller.reconcileBackfillUpdate(contract, "D");
-    assert.equal(result.emaUpdated, true);
-    assert.equal(result.emaVerified, true);
-    assert.equal(result.emaDeferred, undefined);
-    assert.ok(await readStore("seriesMeta", "ema|gate-usdt:" + contract + ":D"));
+    assert.equal(result.emaUpdated, false);
+    assert.equal(result.emaVerified, false);
+    assert.equal(result.emaDeferred, true);
+    assert.equal(await readStore("seriesMeta", "ema|gate-usdt:" + contract + ":D"), undefined);
   } finally {
     controller.destroy();
     globalThis.fetch = oldFetch;
