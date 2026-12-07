@@ -42,6 +42,7 @@ test("diagnostics validate EMA record identity, closed-source signature and late
 });
 
 
+// Local EMA eligibility validates persisted continuity and latest coverage, not the exchange's earliest-history proof.
 test("EMA calculation readiness is independent of exchange-boundary proof", async () => {
   const source = await readFile(new URL("../kline/gate-kline-controller.js", import.meta.url), "utf8");
   const ready = source.match(/function isEmaHistoryReady\(snapshot,rows,tf,now=Date\.now\(\)\)\{[\s\S]*?\n\}/);
