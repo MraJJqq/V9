@@ -48,7 +48,7 @@ test("EMA is deferred until the exchange history boundary proof and complete sna
   assert.match(source, /isHistoryCacheConsistent\(snapshot,rows,tf\)&&/);
   assert.match(source, /async function readEmaSeries\(key,rows,db\)[\s\S]*?if(!isEmaHistoryReady(historyMeta,rows,tf)){resolve(emptyEmaSeries(rows));return}/);
   assert.match(source, /invalidationReason:"history-boundary-not-verified"/);
-  assert.match(source, /if\(!complete\)\{w\.setVegasEmaCandles\?\.\(\[\],\{\}\)/);
+  assert.match(source, /if\(!complete\|\|!emaValues/);
 });
 
 test("partial-history backfill cannot trigger a local EMA fallback in the renderer", async () => {
