@@ -187,6 +187,32 @@ test("cache reads emit a repair event and revoke stale completion when metadata 
  }finally{controller.destroy();globalThis.fetch=oldFetch}
 });
  
+test("legacy boundary metadata without a proof preserves valid K-lines for re-verification", async () => {
+ const contract="SIM_LEGACY_BOUNDARY_USDT",key="gate-usdt:"+contract+":1H",expected=expectedLatestCandleTimestamp("1H"),oldFetch=globalThis.fetch,events=[];
+ const rows=[candle(expected-2*hour),candle(expected-hour),candle(expected)];
+ const db=await openTestDB(),seedTx=db.transaction(["candleRows","seriesMeta"],"readwrite");
+ for(const row of rows)seedTx.objectStore("candleRows").put({id:key+"|"+row.t,series:key,...row});
+ seedTx.objectStore("seriesMeta").put({
+  id:key,source:"Gate USDT perpetual",schemaVersion:3,cacheMode:"indexeddb",
+  historyBoundaryReached:true,historyComplete:true,historyBoundaryStatus:"gate-api-empty-multi-window-confirmed",
+  latestGapStatus:"clear",candleCount:rows.length,oldestTimestamp:rows[0].t,newestTimestamp:rows.at(-1).t
+ });
+ await new Promise((resolve,reject)=>{seedTx.oncomplete=resolve;seedTx.onerror=seedTx.onabort=()=>reject(seedTx.error)});db.close();
+ globalThis.fetch=async()=>response(rows);
+ const controller=createGateKlineController({instruments:[],isHidden:()=>false,enableHistoryBackfill:false,onState:state=>events.push(state)});
+ try{
+  await wait(controller.select("SIM_LEGACY_BOUNDARY",contract,"1H"));
+  const meta=await readStore("seriesMeta",key),persisted=await readSeries("candleRows",key);
+  assert.equal(events.some(state=>state.status==="cache-integrity-mismatch"),false,
+   "missing boundary proof must not be reported as candle-cache corruption");
+  assert.equal(persisted.length,rows.length,"legacy K-line rows must be retained");
+  assert.equal(meta.cacheIntegrityStatus,"verified","the candle structure remains independently verified");
+  assert.equal(meta.historyBoundaryReached,false,"the legacy boundary must be re-probed, not trusted");
+  assert.equal(meta.historyBoundaryProof,null,"no proof must be fabricated during migration");
+  assert.equal(await readStore("seriesMeta","ema|"+key),null,"EMA remains withheld until a fresh boundary proof is established");
+ }finally{controller.destroy();globalThis.fetch=oldFetch}
+});
+
 test("same-timestamp merge uses request-start provenance so a newer REST correction wins without allowing an older in-flight REST response to overwrite WS", () => {
   const oldRest = { ...candle(100, 100), _restRequestedAt: 1000 };
   const websocket = { ...candle(100, 150), _wsReceivedAt: 2000 };
