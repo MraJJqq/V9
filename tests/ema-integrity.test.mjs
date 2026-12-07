@@ -57,11 +57,10 @@ test("EMA calculation readiness is independent of exchange-boundary proof", asyn
 
 test("local EMA verification runs before exchange-boundary completion", async () => {
   const source = await readFile(new URL("../kline/backfill/v9-backfill-system.js", import.meta.url), "utf8");
-  const localVerify = source.indexOf("EMA cache verification failed after local-history scan");
-  const boundaryReturn = source.indexOf("if(!boundary){", localVerify);
-  assert.ok(localVerify >= 0 && boundaryReturn > localVerify);
-  const afterBoundary = source.slice(boundaryReturn, source.indexOf("async function runTaskWithSeriesLease", boundaryReturn));
-  assert.doesNotMatch(afterBoundary, /verifySeries\(task\)/);
+  const localBranch = source.match(/if\(!boundary\)\{[\s\S]*?boundaryCandidatePending/);
+  assert.ok(localBranch, "local-history branch must persist before returning");
+  assert.match(localBranch[0], /stageAndMerge\([\s\S]*?verifySeries\(task\)/);
+  assert.match(source, /stageAndMerge\(backDB,marketDB,key,tf,\[\],patch\);[\s\S]*?verifySeries\(task\)/);
 });
 
 test("renderer preserves the current EMA overlay when an update has no verified EMA payload", async () => {
