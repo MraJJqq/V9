@@ -500,8 +500,7 @@ test("2H controller subscribes to Gate 1H websocket, renders live candles, and p
     socket.message({ channel: "futures.candlesticks", event: "update", result: [{ n: "1h_" + contract, t: start + 2 * hour, o: 107, h: 109, l: 106, c: 108, v: 1 }] });
     await new Promise(resolve => setTimeout(resolve, 900));
     assert.ok(rendered.some(row => row.t === start + 2 * hour), "new 2H bucket is displayed provisionally from local hourly cache");
-    assert.ok(emaRendered.some(row => row.t === start), "closed 2H candle is supplied to EMA");
-    assert.equal(emaRendered.some(row => row.t === start + 2 * hour), false, "provisional 2H candle is excluded from EMA");
+    assert.equal(emaRendered.length, 0, "2H EMA stays hidden until the 2H exchange-history boundary is verified");
     await new Promise(resolve => setTimeout(resolve, 900));
     const closed = await readStore("candleRows", key + "|" + start);
     const provisional = await readStore("candleRows", key + "|" + (start + 2 * hour));
@@ -796,48 +795,27 @@ test("keeps K-line updates available when IndexedDB read/write transactions fail
   }
 });
 
-test("repairs the EMA cache after a full load and incrementally advances it by one candle", async () => {
+test("EMA cache is withheld for partial history and remains withheld after incremental K-line updates", async () => {
   const contract = "SIM_EMA_RECOVERY_USDT", key = "gate-usdt:" + contract + ":1H";
   const current = Math.floor(Date.now() / 3600000) * 3600;
   const initial = Array.from({ length: 700 }, (_, index) => candle(current - (700 - index) * hour));
   let rows = initial;
   const oldFetch = globalThis.fetch;
   globalThis.fetch = async () => response(rows);
-  let resolveRepaired;
-  const repaired = new Promise(resolve => { resolveRepaired = resolve; });
   const controller = createGateKlineController({
-    instruments: [], isHidden: () => false,
-    onState: state => { if (state.status === "latest-gap-repaired") resolveRepaired(state); }
+    instruments: [], isHidden: () => false, enableHistoryBackfill: false
   });
   try {
     await controller.select("SIM_EMA_RECOVERY", contract, "1H");
-    await wait(repaired);
-    const firstMeta = await readStore("seriesMeta", "ema|" + key);
-    assert.equal(firstMeta.candleCount, 700);
-    assert.ok(firstMeta.closedSourceSignature, "EMA metadata must fingerprint only confirmed candles");
-    assert.deepEqual(firstMeta.newestCandleSnapshot, {t:initial.at(-1).t,o:initial.at(-1).o,h:initial.at(-1).h,l:initial.at(-1).l,c:initial.at(-1).c,v:initial.at(-1).v});
-    const db = await openTestDB();
-    await new Promise((resolve, reject) => {
-      const tx = db.transaction(["seriesMeta","emaRows"], "readwrite");
-      tx.objectStore("seriesMeta").put({ ...firstMeta, sourceSignature: "interrupted-ema-write" });
-      tx.objectStore("emaRows").put({id:"orphan-ema-row-with-valid-time",series:key,t:initial.at(-1).t,sourceClose:initial.at(-1).c,e12:999});
-      tx.oncomplete = resolve;
-      tx.onerror = tx.onabort = () => reject(tx.error);
-    });
-    db.close();
-    await wait(controller.refresh());
-    const rebuiltMeta = await readStore("seriesMeta", "ema|" + key);
-    assert.notEqual(rebuiltMeta.sourceSignature, "interrupted-ema-write");
-    const rebuiltRows=await readSeries("emaRows",key);
-    assert.equal(rebuiltRows.length,700,"full EMA rebuild must remove orphan rows even when their timestamp matches a valid candle");
-    assert.equal(rebuiltRows.some(row=>row.id==="orphan-ema-row-with-valid-time"),false);
+    assert.equal(await readStore("seriesMeta", "ema|" + key), null,
+      "EMA metadata must not be created before the earliest Gate history boundary is verified");
+    assert.equal((await readSeries("emaRows", key)).length, 0,
+      "partial-history EMA rows must not be persisted");
     rows = [...initial, candle(current)];
     await wait(controller.refresh());
-    const updatedMeta = await readStore("seriesMeta", "ema|" + key);
-    assert.equal(updatedMeta.candleCount, 701);
-    assert.equal(updatedMeta.newestTimestamp, current);
-    const latestEma = await readStore("emaRows", key + "|" + current);
-    assert.ok(Number.isFinite(latestEma.e12));
+    assert.equal(await readStore("seriesMeta", "ema|" + key), null,
+      "incremental updates must not bypass the history-boundary gate");
+    assert.equal((await readSeries("emaRows", key)).length, 0);
   } finally {
     controller.destroy();
     globalThis.fetch = oldFetch;
@@ -1021,7 +999,7 @@ test("does not rewrite unchanged candle rows during a latest refresh", async () 
   }
 });
 
-test("reuses a valid full-history EMA cache after controller restart", async () => {
+test("does not create or reuse EMA cache after restart before history boundary proof", async () => {
   const contract = "SIM_EMA_REUSE_USDT", key = "gate-usdt:" + contract + ":1H";
   const current = Math.floor(Date.now() / 3600000) * 3600;
   const rows = Array.from({ length: 700 }, (_, index) => candle(current - (700 - index) * hour));
@@ -1029,42 +1007,26 @@ test("reuses a valid full-history EMA cache after controller restart", async () 
   globalThis.fetch = async input => {
     const url = new URL(String(input));
     if (url.searchParams.has("from")) return response([]);
-    const limit = Number(url.searchParams.get("limit")) || 2000;
-    return response(rows.slice(-limit));
+    return response(rows);
   };
   const instruments = [{ symbol: "SIM_EMA_REUSE", gateContract: contract }];
-  const observedStates = [];
-  const first = createGateKlineController({ instruments, isHidden: () => false, onState: state => { observedStates.push(state); } });
-  const second = createGateKlineController({ instruments, isHidden: () => false, onState: state => { observedStates.push(state); } });
-  const Store = globalThis.IDBObjectStore, originalPut = Store.prototype.put;
-  let secondCandlePuts = 0;
-  const waitComplete = async controller => {
-    const deadline = Date.now() + 12000;
-    while (controller.state.historyQueue.completed < 1) {
-      if (Date.now() > deadline) throw new Error("Timed out waiting for full-history EMA preparation: "+JSON.stringify(observedStates.slice(-12)));
-      await new Promise(resolve => setTimeout(resolve, 10));
-    }
-  };
+  const first = createGateKlineController({ instruments, isHidden: () => false, enableHistoryBackfill: false });
+  const second = createGateKlineController({ instruments, isHidden: () => false, enableHistoryBackfill: false });
   try {
     await first.select("SIM_EMA_REUSE", contract, "1H");
-    await waitComplete(first);
-    const firstMeta = await readStore("seriesMeta", "ema|" + key);
-    assert.ok(firstMeta && firstMeta.updatedAt);
+    assert.equal(await readStore("seriesMeta", "ema|" + key), null);
+    assert.equal((await readSeries("emaRows", key)).length, 0);
     first.destroy();
-    Store.prototype.put = function(value, ...args) {
-      if (this.name === "candleRows") secondCandlePuts++;
-      return originalPut.call(this, value, ...args);
-    };
     await second.select("SIM_EMA_REUSE", contract, "1H");
-    await waitComplete(second);
-    const secondMeta = await readStore("seriesMeta", "ema|" + key);
-    assert.equal(secondMeta.updatedAt, firstMeta.updatedAt, "valid EMA cache metadata must not be rewritten on restart");
-    assert.equal(secondCandlePuts, 0, "full-history verification must not rewrite cached candles");
+    assert.equal(await readStore("seriesMeta", "ema|" + key), null,
+      "a controller restart must not make incomplete-history EMA data reusable");
+    assert.equal((await readSeries("emaRows", key)).length, 0);
   } finally {
-    Store.prototype.put = originalPut;first.destroy();second.destroy();globalThis.fetch = oldFetch;
+    first.destroy();
+    second.destroy();
+    globalThis.fetch = oldFetch;
   }
 });
-
 
 test("history completion requires persisted IndexedDB range, continuity and latest coverage", () => {
   const now = Date.now();
@@ -1074,7 +1036,7 @@ test("history completion requires persisted IndexedDB range, continuity and late
     id: "gate-usdt:SIM_USDT:1H", cacheMode: "indexeddb", historyBoundaryReached: true, historyComplete: true,
     latestGapStatus: "clear", candleCount: rows.length,
     oldestTimestamp: rows[0].t, newestTimestamp: rows.at(-1).t,
-    historyBoundaryProof: {version:1,seriesKey:"gate-usdt:SIM_USDT:1H",timeframe:"1H",oldestTimestamp:rows[0].t,method:"gate-api-empty-multi-window-confirmed",verifiedAt:now,probeWindows:[{from:Math.max(0,rows[0].t-200),to:rows[0].t-1},{from:Math.max(0,rows[0].t-400),to:Math.max(0,rows[0].t-201)}],emptyWindows:2}
+    historyBoundaryProof: {version:2,seriesKey:"gate-usdt:SIM_USDT:1H",timeframe:"1H",oldestTimestamp:rows[0].t,method:"gate-api-empty-multi-window-confirmed",firstVerifiedAt:now-30000,verifiedAt:now,confirmationRounds:2,probeWindows:[{from:Math.max(0,rows[0].t-200),to:rows[0].t-1},{from:Math.max(0,rows[0].t-400),to:Math.max(0,rows[0].t-201)}],emptyWindows:2}
   };
   assert.equal(isHistorySnapshotVerified(meta, rows, "1H", now), true);
   assert.equal(isHistorySnapshotVerified({...meta, cacheMode: "memory"}, rows, "1H", now), false);
@@ -1217,15 +1179,15 @@ test("runtime REST refresh repairs latest-tail gaps and verifies EMA for all fiv
       });
       try {
         await controller.select(symbol, contract, tf);
-        assert.ok(states.some(state => state.status === "latest-gap-repaired" && state.emaVerified === true), tf + " latest refresh must repair and verify");
+        assert.ok(states.some(state => state.status === "latest-gap-repaired" && state.emaDeferred === true && state.emaVerified === false), tf + " latest refresh must defer EMA until full history is verified");
         assert.equal(states.some(state => state.status === "gap-patrol-started"), false, tf + " must not start controller history patrol");
         assert.ok(requests.some(url => url.searchParams.has("from")), tf + " missing local tail candles must be fetched from Gate");
         assert.equal(controller.state.historyQueue.running, false);
         const key = "gate-usdt:" + contract + ":" + tf;
         const meta = await readStore("seriesMeta", "ema|" + key);
-        assert.ok(meta, tf + " REST refresh must persist EMA metadata");
+        assert.equal(meta, null, tf + " partial REST history must not create EMA metadata");
         const ema = await readStore("emaRows", key + "|" + expected);
-        assert.ok(ema, tf + " REST refresh must persist the newest EMA row");
+        assert.equal(ema, null, tf + " partial REST history must not persist EMA rows");
       } finally {
         controller.destroy();
       }
@@ -1236,7 +1198,7 @@ test("runtime REST refresh repairs latest-tail gaps and verifies EMA for all fiv
 });
 
 
-test("daily REST refresh persists the matching EMA cache when history backfill is delegated", async () => {
+test("daily REST refresh defers EMA while history backfill is delegated", async () => {
   const contract = "SIM_DAILY_EMA_PERSIST_USDT", key = "gate-usdt:" + contract + ":D";
   const last = expectedLatestCandleTimestamp("D");
   const rows = [candle(last - 2 * 86400), candle(last - 86400), candle(last)];
@@ -1252,13 +1214,9 @@ test("daily REST refresh persists the matching EMA cache when history backfill i
   try {
     await controller.select("SIM_DAILY_EMA_PERSIST", contract, "D");
     const meta = await readStore("seriesMeta", "ema|" + key);
-    assert.ok(meta, "daily EMA metadata must be persisted after REST refresh");
-    assert.equal(meta.candleCount, rows.length);
-    assert.equal(meta.newestTimestamp, last);
-    assert.equal(meta.newestClose, rows.at(-1).c);
+    assert.equal(meta, null, "daily EMA metadata must remain absent until Gate history boundary confirmation");
     const newestEma = await readStore("emaRows", key + "|" + last);
-    assert.ok(newestEma, "the newest daily candle must have a persisted EMA row");
-    assert.equal(newestEma.sourceClose, rows.at(-1).c);
+    assert.equal(newestEma, null, "the newest daily candle must not receive a partial-history EMA value");
   } finally {
     controller.destroy();
     globalThis.fetch = oldFetch;
