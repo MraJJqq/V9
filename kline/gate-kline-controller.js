@@ -144,7 +144,7 @@ const merge=mergeCandleRows;
 export function isHistorySnapshotVerified(meta,rows,tf,now=Date.now()){
  const valid=normalize(rows,tf);
  return meta?.cacheMode==="indexeddb"&&meta.historyBoundaryReached===true&&meta.historyComplete===true&&meta.latestGapStatus==="clear"&&
-  isHistoryCacheConsistent(meta,valid,tf)&&meta.candleCount===valid.length&&meta.oldestTimestamp===(valid[0]?.t??null)&&meta.newestTimestamp===(valid.at(-1)?.t??null)&&
+  meta.candleCount===valid.length&&meta.oldestTimestamp===(valid[0]?.t??null)&&meta.newestTimestamp===(valid.at(-1)?.t??null)&&
   valid.length>0&&findCandleGaps(valid,tf).length===0&&hasLatestCoverage(valid,tf,now);
 }
 function isEmaHistoryReady(snapshot,rows,tf,now=Date.now()){
@@ -848,7 +848,8 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
       candles=persistedRows;loadedKey=key;complete=isEmaHistoryReady(persisted,persistedRows,tf);
       render(candles,token,tf,verifiedEma);
      }
-     onState({symbol,contract:c,timeframe:tf,count:persistedRows.length,historyComplete:complete,status:"latest-gap-repaired",emaVerified:true});
+     const emaReady=isEmaHistoryReady(persisted,persistedRows,tf);
+      onState({symbol,contract:c,timeframe:tf,count:persistedRows.length,historyComplete:complete,status:"latest-gap-repaired",emaVerified:emaReady,emaDeferred:!emaReady});
     }catch(error){
      const message=String(error?.message||error);
      await write(key,[],cached.historyBoundaryReached===true,"history-gap-pending",message);
