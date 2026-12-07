@@ -221,6 +221,7 @@ test("independent backfill scans all five periods, preserves valid rows, and nev
   assert.ok(Number.isFinite(firstFullHistoryAuditAt),"first full Gate source audit must be persisted");
   const auditedSeed=await readOne("candleRows",seeded.key+"|"+seeded.t);
   assert.equal(auditedSeed._gateHistoryVerifiedAt,firstFullHistoryAuditAt,"every row covered by the full Gate audit must persist its verification timestamp");
+  globalThis.window={indexedDB:globalThis.indexedDB};
   const diagnosticController=createGateKlineController({instruments:[{symbol:"SIM",gateContract:"SIM_USDT"}],isHidden:()=>true});
   try{
    const klineDiagnostics=await diagnosticController.exportDiagnostics();
