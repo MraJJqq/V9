@@ -663,7 +663,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     if(next.length===rows.length||next[next.length-1].t<expected)throw new Error("Gate latest candle gap could not be filled");
     await write(key,added,false,"latest-tail-repaired");
     rows=normalize((await read(key)).candles||[],tf);
-    if(isActive(c,tf)){candles=rows;complete=false;render(candles,selection,tf)}
+    if(isActive(c,tf)){candles=rows;complete=false}
    }
   }
   // Re-scan the complete merged series after tail repair; newly appended rows can expose an earlier gap.
@@ -749,7 +749,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   if(!hasLatestCoverage(rows,tf))throw new Error("Latest Gate candle coverage is stale or incomplete");
   if(rows.length!==before)done=false;
   await write(key,[],done,done||fresh.length?"latest-verified":"history-backfill");if(dbRetryAt>Date.now())return;
-  if(isActive(c,tf)){candles=rows;loadedKey=keyOf(c,tf);complete=done;render(rows,selection,tf)}
+  if(isActive(c,tf)){candles=rows;loadedKey=keyOf(c,tf);complete=done}
   if(done){const emaResult=await updateEmaCache(key,rows,true),emaValues=emaResult.updated?await readEmaSeries(key,rows,await getDB()):null;if(emaResult.status==="failed")throw new Error("EMA full rebuild failed");try{await verifyPersistedHistory(key,tf,rows)}catch(error){await write(key,[],false,"history-verification-failed",String(error?.message||error));throw error}if(isActive(c,tf))render(rows,selection,tf,emaValues||undefined);completed.add(key);failed.delete(key);return}
   if(!done&&rows.length){
    let page=await older(c,tf,rows[0].t);
@@ -881,7 +881,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
      const emaResult=await updateEmaCache(key,persistedRows);if(emaResult.status==="failed")throw new Error("Latest REST K-line EMA cache verification failed");const db=await getDB(),verifiedEma=emaResult.updated&&db?await verifyLatestEma(key,persistedRows,db):null;if(emaResult.updated&&!verifiedEma)throw new Error("Latest REST K-line EMA cache verification failed");
      if(isActive(c,tf)&&current(token)){
       candles=persistedRows;loadedKey=key;complete=isHistorySnapshotVerified(persisted,persistedRows,tf);
-      render(candles,token,tf,verifiedEma);
+      if(verifiedEma)render(candles,token,tf,verifiedEma);
      }
      const emaReady=isEmaHistoryReady(persisted,persistedRows,tf);
       onState({symbol,contract:c,timeframe:tf,count:persistedRows.length,historyComplete:complete,status:"latest-gap-repaired",emaVerified:emaReady,emaDeferred:emaResult.deferred||!emaReady});
