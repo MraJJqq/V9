@@ -161,10 +161,14 @@ export function isHistorySnapshotVerified(meta,rows,tf,now=Date.now()){
   valid.length>0&&findCandleGaps(valid,tf).length===0&&hasLatestCoverage(valid,tf,now);
 }
 function isEmaHistoryReady(snapshot,rows,tf,now=Date.now()){
- const valid=normalize(rows,tf);
- return !!snapshot&&snapshot.cacheMode==="indexeddb"&&snapshot.latestGapStatus==="clear"&&
-  snapshot.candleCount===valid.length&&snapshot.oldestTimestamp===(valid[0]?.t??null)&&
+ const valid=normalize(rows,tf),oldestTimestamp=valid[0]?.t??null;
+ return !!snapshot&&snapshot.cacheMode==="indexeddb"&&snapshot.historyBoundaryReached===true&&
+  snapshot.historyComplete===true&&snapshot.latestGapStatus==="clear"&&
+  snapshot.candleCount===valid.length&&snapshot.oldestTimestamp===oldestTimestamp&&
   snapshot.newestTimestamp===(valid.at(-1)?.t??null)&&valid.length>0&&
+  isHistoryCacheConsistent(snapshot,valid,tf)&&
+  isValidHistoryBoundaryProof(snapshot.historyBoundaryProof,{key:snapshot.id,timeframe:tf,oldestTimestamp,status:snapshot.historyBoundaryStatus})&&
+  isHistorySnapshotVerified(snapshot,valid,tf,now)&&
   findCandleGaps(valid,tf).length===0&&hasLatestCoverage(valid,tf,now);
 }
 export function mergePendingWriteRows(previous,next){return {rows:merge(previous?.rows,next.rows),done:previous?previous.done===true&&next.done===true:next.done===true,status:next.status||previous?.status||"ok",error:next.error??previous?.error??null}};
