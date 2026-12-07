@@ -169,6 +169,7 @@ test("backfill exposes only the independent historical lifecycle", () => {
  system.destroy();
 });
 
+// CI-only branch snapshot: validate the same main-branch repair tree.
 test("independent backfill scans all five periods, preserves valid rows, and never writes EMA", async()=>{
  const seeded=await seed(),oldFetch=globalThis.fetch,events=[],updated=[];let verifyCalls=0;
  const now=Date.now(),currentHour=Math.floor(now/3600000)*hour;
