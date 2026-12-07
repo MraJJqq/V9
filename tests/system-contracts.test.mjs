@@ -266,9 +266,9 @@ test("EMA renders from available local history while backfill continues", async 
   assert.match(controller, /normalize\(message\.result,"1H"\)/);
   assert.match(controller, /aggregate2HLive\(twoHourHourly\)/);
   assert.match(controller, /mergePendingWriteRows\(pendingWrites\.get\(key\)/);
-  assert.match(controller, /w\.setVegasEmaCandles\?\.\(displayRows,hasEma\?emaValues:null,!hasEma\)/);
+  assert.match(controller, /w\.setVegasEmaCandles\?\.\(emaRows,hasEma\?emaValues:null,!hasEma\)/);
   assert.doesNotMatch(controller, /else if\(deferEma\)w\.setVegasEmaCandles\?\.\(\[\],\{\}\)/);
-  assert.match(controller, /if\(!hasEma&&w\.canReuseVegasEmaCandles&&!w\.canReuseVegasEmaCandles\(displayRows\)\)return/);
+  assert.match(controller, /if\(!hasEma&&\(!w\.canReuseVegasEmaCandles\|\|!w\.canReuseVegasEmaCandles\(emaRows,allowLatestOpenChange\)\)\)return/);
   assert.match(controller, /setVegasEmaCandles\?\.\(\[\],\{\}\);render\(candles,token,tf,null,false,false\)/);
   assert.match(backfill, /if\(!boundary\)\{[\s\S]*?stageAndMerge\([\s\S]*?verifySeries\(task\)[\s\S]*?boundaryCandidatePending/);
   assert.match(controller, /function isClosedCandle\(/);
