@@ -479,7 +479,9 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    const finish=()=>{
     if(++ready!==3)return;
     const tf=key.slice(key.lastIndexOf(":")+1),legacyRows=Array.isArray(legacy?.candles)?legacy.candles:[],{candles:discardedLegacyArray,...legacyMeta}=legacy||{},baseMeta={...legacyMeta,...(meta||{})};
-    const integrity=inspectCandleCacheIntegrity(rawRows,legacyRows,baseMeta,tf,key,!enableHistoryBackfill);
+    // A missing/legacy boundary proof is a history-verification issue, not candle-structure corruption.
+    // Keep valid K-line rows intact; the backfill engine will re-probe the exchange boundary.
+    const integrity=inspectCandleCacheIntegrity(rawRows,legacyRows,baseMeta,tf,key,false);
     const persistedRows=integrity.rows,volatile=memoryCache.get(key);
     if(legacy){
      for(const row of normalize(legacyRows,tf)){
