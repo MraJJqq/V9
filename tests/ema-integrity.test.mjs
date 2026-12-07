@@ -50,8 +50,7 @@ test("EMA calculation readiness is independent of exchange-boundary proof", asyn
   assert.match(ready[0], /snapshot\.latestGapStatus==="clear"/);
   assert.match(ready[0], /findCandleGaps\(valid,tf\)\.length===0/);
   assert.match(ready[0], /hasLatestCoverage\(valid,tf,now\)/);
-  assert.match(ready[0], /isHistoryCacheConsistent\(snapshot,valid,tf\)/);
-  assert.doesNotMatch(ready[0], /historyBoundaryReached===true|historyComplete===true|isHistorySnapshotVerified/);
+  assert.doesNotMatch(ready[0], /historyBoundaryReached===true|historyComplete===true|isHistorySnapshotVerified|isHistoryCacheConsistent/);
   assert.match(source, /isEmaHistoryReady\(historyMeta,rows,tf\)/);
   assert.match(source, /if\(!isEmaHistoryReady\(historyMeta,rows,tf\)\)\{resolve\(null\);return\}/);
 });
