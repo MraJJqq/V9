@@ -279,6 +279,8 @@ async function updateLatestEma(key,rows,db){
   metaReq.onsuccess=()=>{
    meta=metaReq.result||null;ready=true;
    if(!meta||meta.version!==EMA_VERSION||meta.valid!==true||!hasCurrentEmaPeriods(meta)||!meta.candleCount){full();return}
+   // A changed earliest candle changes the EMA seed; rebuild the complete series.
+   if(meta.oldestTimestamp!==rows[0].t){full();return}
    const sourceSignature=emaSourceSignature(rows),last=rows[rows.length-1],same=meta.newestTimestamp===last.t,tf=key.slice(key.lastIndexOf(":")+1);
    const closedSignature=closedEmaSourceSignature(rows,tf),snapshotValid=sameCandleSnapshot(meta.newestCandleSnapshot,last);
    if(meta.sourceSignature===sourceSignature&&meta.closedSourceSignature===closedSignature&&meta.candleCount===rows.length&&snapshotValid){finished=true;resolve(true);return}
