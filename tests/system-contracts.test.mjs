@@ -64,6 +64,19 @@ test("background is an independent system and preserves current visual baseline"
   assert.match(html, /id="background-layer"/);
   assert.match(css, /#background-layer\{[^}]*background:#07110D/);
 });
+test("all top-level panel geometry is owned by the global full-screen system", async () => {
+  const full = await source("assets/css/full-screen-dynamic.css");
+  const background = await source("background/background.css");
+  assert.match(full, /#background-layer\\{position:absolute;inset:0;z-index:0;pointer-events:none\\}/);
+  assert.match(full, /--v9-safe-top:env\\(safe-area-inset-top,0px\\)/);
+  assert.match(full, /#logo-frame\\{[^}]*top:var\\(--v9-safe-top\\)/);
+  assert.match(full, /\\.pd-btn\\{[^}]*left:max\\(calc\\(2\\.5vw \\+ var\\(--v9-safe-left\\)\\),6px\\)/);
+  assert.match(full, /#pd-pen\\{top:calc\\(var\\(--v9-safe-top\\) \\+ 5vh\\);top:calc\\(var\\(--v9-safe-top\\) \\+ 5dvh\\)\\}/);
+  assert.match(full, /#pd-trash\\{top:calc\\(var\\(--v9-safe-top\\) \\+ 5vh \\+ var\\(--b\\)\\*1\\.3\\);top:calc\\(var\\(--v9-safe-top\\) \\+ 5dvh \\+ var\\(--b\\)\\*1\\.3\\)\\}/);
+  assert.match(background, /#background-layer\\{background:#07110D\\}/);
+  assert.doesNotMatch(background, /position:absolute|inset:0|z-index:/);
+});
+
 test("logo consumes catalog-owned identity", async () => {
   const logo = await source("modules/logo/logo.js");
   assert.match(logo, /CATALOG\.map\(item=>\[item\.symbol/);
