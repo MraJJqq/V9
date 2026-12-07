@@ -45,5 +45,5 @@ touch-action:manipulation;-webkit-tap-highlight-color:transparent;transition:tra
 #timeframe-frame.is-ready{opacity:1}
 html.vegas-page-hidden #timeframe-frame{visibility:hidden;opacity:0}
 @media(orientation:landscape){:root{--v9-timeframe-ch:clamp(30px,7vmin,56px)}}
-@supports not(height:100dvh){#timeframe-frame{bottom:5vh!important}}
+@supports not(height:100dvh){#timeframe-frame{bottom:calc(5vh + var(--v9-safe-bottom))!important}}
 
