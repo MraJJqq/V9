@@ -602,9 +602,9 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
      if(twoResult.status==="failed")throw new Error("2H EMA persistence failed after local 1H aggregation");
      const twoDB=await getDB(),twoEma=twoResult.updated&&twoDB?await readEmaSeries(twoKey,persistedTwo.candles,twoDB):null;
      if(twoResult.updated&&!twoEma)throw new Error("2H EMA read-back verification failed");
-     if(twoEma&&isActive(contract,"2H")){
+     if(isActive(contract,"2H")){
       candles=merge(persistedTwo.candles);loadedKey=twoKey;complete=isHistorySnapshotVerified(persistedTwo,candles,"2H");
-      render(candles,selection,"2H",twoEma,twoResult.deferred);
+      render(candles,selection,"2H",twoEma||null,twoResult.deferred);
      }
     }
     onState({status:"realtime-write-verified",key,candleCount:snapshot.candles.length,
@@ -710,16 +710,18 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   const snapshot=await read(key),rows=normalize(snapshot.candles,tf),expected=normalize(expectedRows,tf);
   if(!isHistorySnapshotVerified(snapshot,rows,tf))throw new Error("Persisted K-line history verification failed");
   if(!areCandleSeriesEqual(rows,expected,tf))throw new Error("Persisted K-line OHLC data differs from completed backfill");
-  const ema=await readEmaSeries(key,rows,db);
-  if(!ema)throw new Error("Persisted EMA cache verification failed");
-  const independentlyCalculated=calculateEmaRows(rows,tf);
-  for(const period of EMA_PERIODS){
-   const values=ema[String(period)],expected=independentlyCalculated.get(period);
-   if(!Array.isArray(values)||values.length!==rows.length||!expected||expected.length!==rows.length)throw new Error("EMA"+period+" cache length mismatch");
-   for(let i=0;i<values.length;i++){
-    const target=expected[i],actual=values[i];
-    if(!Number.isFinite(target)){if(actual!==null)throw new Error("EMA"+period+" unexpected seed value at "+i)}
-    else if(!Number.isFinite(actual)||Math.abs(actual-target)>Math.max(1e-10,Math.abs(target)*1e-10))throw new Error("EMA"+period+" independent recalculation mismatch at "+i);
+  if(isEmaHistoryReady(snapshot,rows,tf)){
+   const ema=await readEmaSeries(key,rows,db);
+   if(!ema)throw new Error("Persisted EMA cache verification failed");
+   const independentlyCalculated=calculateEmaRows(rows,tf);
+   for(const period of EMA_PERIODS){
+    const values=ema[String(period)],expected=independentlyCalculated.get(period);
+    if(!Array.isArray(values)||values.length!==rows.length||!expected||expected.length!==rows.length)throw new Error("EMA"+period+" cache length mismatch");
+    for(let i=0;i<values.length;i++){
+     const target=expected[i],actual=values[i];
+     if(!Number.isFinite(target)){if(actual!==null)throw new Error("EMA"+period+" unexpected seed value at "+i)}
+     else if(!Number.isFinite(actual)||Math.abs(actual-target)>Math.max(1e-10,Math.abs(target)*1e-10))throw new Error("EMA"+period+" independent recalculation mismatch at "+i);
+    }
    }
   }
   return snapshot;
