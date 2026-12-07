@@ -55,6 +55,8 @@ test("partial-history backfill cannot trigger a local EMA fallback in the render
   const source = await readFile(new URL("../kline/gate-kline-controller.js", import.meta.url), "utf8");
   const render = source.match(/function render\(rows,[\s\S]*?\n\s*async function repairGaps/);
   assert.ok(render, "controller renderer must exist");
-  assert.ok(render[0].indexOf("if(!complete)") < render[0].indexOf("calculateEmaRows(rows,tf)"),
-    "history completeness must be checked before any fallback EMA calculation");
+  assert.doesNotMatch(render[0], /calculateEmaRows/,
+    "the chart renderer must never calculate EMA locally or fall back to partial history");
+  assert.match(render[0], /setVegasEmaCandles\?\.\(\[\],\{\}\)/,
+    "missing verified EMA values must clear the overlay instead of drawing a fallback");
 });
