@@ -47,6 +47,3 @@ html.vegas-page-hidden #timeframe-frame{visibility:hidden;opacity:0}
 @media(orientation:landscape){:root{--v9-timeframe-ch:clamp(30px,7vmin,56px)}}
 @supports not(height:100dvh){#timeframe-frame{bottom:5vh!important}}
 
-
-/* Bottom Vegas signals: position and safe-area geometry are owned by the full-screen system. */
-#bottom-signal{position:fixed!important;right:max(8px,var(--v9-safe-right))!important;bottom:var(--v9-safe-bottom)!important;z-index:1200!important;max-width:calc(100vw - 16px - var(--v9-safe-left) - var(--v9-safe-right));}
