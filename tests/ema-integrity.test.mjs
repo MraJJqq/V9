@@ -46,7 +46,7 @@ test("EMA is deferred until the exchange history boundary proof and complete sna
   assert.match(source, /function isEmaHistoryReady\(snapshot,rows,tf,now=Date\.now\(\)\)/);
   assert.match(source, /snapshot\.historyBoundaryReached===true&&snapshot\.historyComplete===true/);
   assert.match(source, /isHistoryCacheConsistent\(snapshot,rows,tf\)&&/);
-  assert.match(source, /async function readEmaSeries\(key,rows,db\)[\s\S]*?if\(!isEmaHistoryReady\(snapshot,rows,tf\)\)return emptyEmaSeries\(rows\)/);
+  assert.match(source, /async function readEmaSeries\(key,rows,db\)[\s\S]*?if(!isEmaHistoryReady(historyMeta,rows,tf)){resolve(emptyEmaSeries(rows));return}/);
   assert.match(source, /invalidationReason:"history-boundary-not-verified"/);
   assert.match(source, /if\(!complete\)\{w\.setVegasEmaCandles\?\.\(\[\],\{\}\)/);
 });
