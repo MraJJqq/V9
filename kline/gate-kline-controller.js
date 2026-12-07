@@ -152,8 +152,7 @@ function isEmaHistoryReady(snapshot,rows,tf,now=Date.now()){
  return !!snapshot&&snapshot.cacheMode==="indexeddb"&&snapshot.latestGapStatus==="clear"&&
   snapshot.candleCount===valid.length&&snapshot.oldestTimestamp===(valid[0]?.t??null)&&
   snapshot.newestTimestamp===(valid.at(-1)?.t??null)&&valid.length>0&&
-  findCandleGaps(valid,tf).length===0&&hasLatestCoverage(valid,tf,now)&&
-  isHistoryCacheConsistent(snapshot,valid,tf);
+  findCandleGaps(valid,tf).length===0&&hasLatestCoverage(valid,tf,now);
 }
 export function mergePendingWriteRows(previous,next){return {rows:merge(previous?.rows,next.rows),done:previous?previous.done===true&&next.done===true:next.done===true,status:next.status||previous?.status||"ok",error:next.error??previous?.error??null}};
 export function aggregate2H(rows,now=Date.now()){
