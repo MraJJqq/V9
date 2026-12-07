@@ -768,13 +768,17 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    }
   }
   if(done)await write(key,[],true,"latest-verified");
-  const emaResult=done?await updateEmaCache(key,rows,true):null,emaValues=emaResult?.updated?await readEmaSeries(key,rows,await getDB()):null;if(emaResult?.status==="failed")throw new Error("EMA full rebuild failed");
-   if(done){
+  // Rebuild and independently verify EMA from the complete contiguous local
+  // series even while older Gate pages are still being audited.
+  const emaResult=await updateEmaCache(key,rows,true),emaValues=emaResult.updated?await readEmaSeries(key,rows,await getDB()):null;
+  if(emaResult.status==="failed")throw new Error("EMA full rebuild failed");
+  if(emaResult.updated&&!emaValues)throw new Error("EMA local-history read-back verification failed");
+  if(done){
    try{await verifyPersistedHistory(key,tf,rows)}
    catch(error){await write(key,[],false,"history-verification-failed",String(error?.message||error));throw error}
    completed.add(key);failed.delete(key);
   }
-  if(isActive(c,tf)){candles=rows;loadedKey=keyOf(c,tf);complete=done;render(rows,selection,tf,emaValues);onState({symbol,contract:c,timeframe:tf,count:rows.length,historyComplete:done,status:done?"history-boundary-reached":"history-page-saved"})}
+  if(isActive(c,tf)){candles=rows;loadedKey=keyOf(c,tf);complete=isHistorySnapshotVerified(await read(key),rows,tf);render(rows,selection,tf,emaValues);onState({symbol,contract:c,timeframe:tf,count:rows.length,historyComplete:complete,status:done?"history-boundary-reached":"history-page-saved",emaVerified:!!emaValues})}
  }
  async function backfillPeriod(c,tf){const key=keyOf(c,tf);if(backfillJobs.has(key))return;backfillJobs.add(key);try{return await runBackfillPeriod(c,tf)}finally{backfillJobs.delete(key)}}
  async function runHistoryQueue(){
