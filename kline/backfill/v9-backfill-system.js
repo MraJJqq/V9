@@ -390,8 +390,8 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
   const concurrentNewerRows=persistedRange.filter((row,index)=>!sameOHLCV(row,localExpected[index]));
   if(concurrentNewerRows.some(row=>!candleSourceWins(row,localExpected.find(item=>item.t===row.t))))throw new Error("Persisted full-local-history verification failed: unexplained concurrent OHLCV conflict");
   if(concurrentNewerRows.length){rows=mergePreserve(rows,persistedRange,tf);localExpected=rows.filter(row=>row.t<=expected)}
-  const emaCheck=await verifySeries(task);
-  if(emaCheck===false||(emaCheck&&typeof emaCheck==="object"&&(emaCheck.emaVerified===false||emaCheck.emaUpdated===false)))throw new Error("EMA cache verification failed after local-history scan");
+  // EMA must not be generated from a partial local history. Verify it only
+  // after the exchange-history boundary proof has been persisted below.
   if(!boundary){
    await stageAndMerge(backDB,marketDB,key,tf,[],{historyBoundaryReached:false,historyComplete:false,historyBoundaryStatus:meta.historyBoundaryStatus||"not-yet-confirmed",latestGapStatus:"clear",requestStatus:"history-page-saved",lastError:null,...historyAuditPatch});
    if(boundaryCandidatePending)return {boundaryPending:true,historyCursor:rows[0].t,symbol,contract,timeframe:tf};
@@ -400,6 +400,8 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
   if(!boundaryProof||boundaryProof.seriesKey!==key||boundaryProof.timeframe!==tf||boundaryProof.oldestTimestamp!==rows[0].t)throw new Error("Historical boundary proof does not match the persisted series");
    const patch={historyBoundaryReached:true,historyBoundaryStatus:boundaryStatus,historyBoundaryProof:boundaryProof,historyBoundaryCandidate:null,historyComplete:true,latestGapStatus:"clear",requestStatus:"history-complete-verified",lastError:null,...historyAuditPatch};
   await stageAndMerge(backDB,marketDB,key,tf,[],patch);
+  const emaCheck=await verifySeries(task);
+  if(emaCheck===false||(emaCheck&&typeof emaCheck==="object"&&(emaCheck.emaVerified===false||emaCheck.emaUpdated===false)))throw new Error("EMA cache verification failed after verified history boundary");
   return {symbol,contract,timeframe:tf,count:persisted.length,boundaryReached:true,cacheFingerprint:fingerprintRows(persisted),emaVerified:emaCheck===true||emaCheck?.emaVerified===true||emaCheck?.emaUpdated===true};
  }
  async function runTaskWithSeriesLease(task,backDB,marketDB){
