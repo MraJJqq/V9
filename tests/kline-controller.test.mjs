@@ -1222,3 +1222,30 @@ test("daily REST refresh defers EMA while history backfill is delegated", async 
     globalThis.fetch = oldFetch;
   }
 });
+
+
+test("backfill handoff reports EMA deferred until history boundary is verified", async () => {
+  const contract = "SIM_BACKFILL_EMA_DEFERRED_USDT";
+  const last = expectedLatestCandleTimestamp("D");
+  const rows = [candle(last - 2 * 86400), candle(last - 86400), candle(last)];
+  const oldFetch = globalThis.fetch;
+  globalThis.fetch = async input => {
+    const url = new URL(String(input));
+    assert.equal(url.searchParams.get("interval"), "1d");
+    return response(rows);
+  };
+  const controller = createGateKlineController({
+    instruments: [], isHidden: () => false, enableHistoryBackfill: false
+  });
+  try {
+    await controller.select("SIM_BACKFILL_EMA_DEFERRED", contract, "D");
+    const result = await controller.reconcileBackfillUpdate(contract, "D");
+    assert.equal(result.emaUpdated, false);
+    assert.equal(result.emaVerified, false);
+    assert.equal(result.emaDeferred, true);
+    assert.equal(await readStore("seriesMeta", "ema|gate-usdt:" + contract + ":D"), null);
+  } finally {
+    controller.destroy();
+    globalThis.fetch = oldFetch;
+  }
+});
