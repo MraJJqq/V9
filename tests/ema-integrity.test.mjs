@@ -21,8 +21,8 @@ test("REST render cannot mistake a boolean verification flag for EMA value array
   const source = await readFile(new URL("../kline/gate-kline-controller.js", import.meta.url), "utf8");
   assert.match(source, /if\(!complete\|\|!emaValues\|\|typeof emaValues!==\"object\"\|\|Array\.isArray\(emaValues\)\)/);
   assert.match(source, /async function verifyLatestEma\(key,rows,db\)\{[\s\S]*?return readEmaSeries\(key,rows,db\)/);
-  assert.match(source, /const db=await getDB\(\),verifiedEma=db\?await verifyLatestEma\(key,persistedRows,db\):null/);
-  assert.match(source, /const emaDB=await getDB\(\),verifiedEma=emaDB\?await verifyLatestEma\(key,repaired,emaDB\):null/);
+  assert.match(source, /const db=await getDB\(\),verifiedEma=emaResult\.updated&&db\?await verifyLatestEma\(key,persistedRows,db\):null/);
+  assert.match(source, /const emaDB=await getDB\(\),verifiedEma=emaResult\.updated&&emaDB\?await verifyLatestEma\(key,repaired,emaDB\):null/);
 });
 
 test("incremental EMA corruption triggers a full-series rebuild before success", async () => {
