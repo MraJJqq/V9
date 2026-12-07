@@ -811,11 +811,16 @@ test("EMA cache is calculated from contiguous local history before exchange-boun
       "EMA metadata is created after the contiguous local history scan, without waiting for the exchange boundary");
     assert.equal((await readSeries("emaRows", key)).length, initial.length,
       "local-history EMA rows are persisted after independent verification");
-    rows = [...initial, candle(current)];
+    const newlyBackfilled = candle(current - 701 * hour);
+    rows = [newlyBackfilled, ...initial, candle(current)];
     await wait(controller.refresh());
-    assert.equal((await readStore("seriesMeta", "ema|" + key))?.candleCount, initial.length + 1,
-      "incremental updates rebuild and verify EMA against the latest local history");
-    assert.equal((await readSeries("emaRows", key)).length, initial.length + 1);
+    const rebuiltMeta = await readStore("seriesMeta", "ema|" + key);
+    assert.equal(rebuiltMeta?.candleCount, initial.length + 2,
+      "adding earlier history and the latest closed candle rebuilds EMA against the expanded local series");
+    assert.equal(rebuiltMeta?.oldestTimestamp, newlyBackfilled.t,
+      "EMA calculation start must move back to the newly available earliest candle");
+    assert.equal((await readSeries("emaRows", key)).length, initial.length + 2,
+      "the full EMA cache must include every candle after the earlier-history expansion");
   } finally {
     controller.destroy();
     globalThis.fetch = oldFetch;
