@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import "fake-indexeddb/auto";
 import { createV9BackfillSystem, fetchRange, isVerifiedHistoryBoundary, repairSparseRangeGaps } from "../kline/backfill/v9-backfill-system.js";
-import { expectedLatestCandleTimestamp } from "../kline/gate-kline-controller.js";
+import { createGateKlineController, expectedLatestCandleTimestamp } from "../kline/gate-kline-controller.js";
 
 const hour = 3600;
 test("historical completion requires a series-bound proof anchored to the actual oldest candle", () => {
@@ -219,6 +219,17 @@ test("independent backfill scans all five periods, preserves valid rows, and nev
   const callbacksAfterFirstRun=updated.length;
   const firstFullHistoryAuditAt=(await readOne("seriesMeta",seeded.key)).fullHistoryGateVerifiedAt;
   assert.ok(Number.isFinite(firstFullHistoryAuditAt),"first full Gate source audit must be persisted");
+  const auditedSeed=await readOne("candleRows",seeded.key+"|"+seeded.t);
+  assert.equal(auditedSeed._gateHistoryVerifiedAt,firstFullHistoryAuditAt,"every row covered by the full Gate audit must persist its verification timestamp");
+  const diagnosticController=createGateKlineController({instruments:[{symbol:"SIM",gateContract:"SIM_USDT"}],isHidden:()=>true});
+  try{
+   const klineDiagnostics=await diagnosticController.exportDiagnostics();
+   const auditedSeries=klineDiagnostics.series.find(item=>item.key===seeded.key);
+   assert.ok(auditedSeries,"the audited series must appear in the cache report");
+   assert.equal(auditedSeries.fullHistoryGateVerifiedAt,firstFullHistoryAuditAt);
+   assert.equal(auditedSeries.sourceAuditFingerprintMatches,true,"the exported local fingerprint must match the last Gate full-history fingerprint");
+   assert.equal(auditedSeries.gateHistoryUnverifiedRows,0,"the diagnostic must expose any local rows not covered by the full Gate audit");
+  }finally{diagnosticController.destroy()}
   const verifyCallsBeforeRestart=verifyCalls;
   const staleMetaDB=await openMarketDB();
   const staleMetaTx=staleMetaDB.transaction(["seriesMeta"],"readwrite");
