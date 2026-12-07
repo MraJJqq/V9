@@ -1,4 +1,4 @@
-import { EMA_DEFS, calculateEmaFrom } from "./ema-engine.js?v=v9-local-kline-20261123-1";
+import { EMA_DEFS, calculateEmaFrom } from "./ema-engine.js?v=v9-local-kline-20261202-3";
 export { EMA_DEFS, calculateEmaFrom };
 export function calculateEma(candles,period){if(!Number.isInteger(period)||period<1)throw new RangeError("EMA period must be a positive integer");return calculateEmaFrom(candles,period,null,0)}
 export function calculateVegasEma(candles){return new Map(EMA_DEFS.map(d=>[d.period,calculateEma(candles,d.period)]))}
