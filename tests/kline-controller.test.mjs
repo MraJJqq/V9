@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import "fake-indexeddb/auto";
 
 const { aggregate2H, aggregate2HLive, buildPatrolPlan, createGateKlineController, expectedLatestCandleTimestamp, findCandleGaps, findMissingRangeTimestamps, isValidCandle, GATE_REQUEST_TIMEOUT_MS, WS_CANDLE_STALE_MS, hasLatestCoverage, historyRetryDelay, twoHourRangeWindows, mergePendingWriteRows, mergeCandleRows, isHistoryCacheConsistent, areCandleSeriesEqual, isHistorySnapshotVerified, isTwoHourSourceCheckVerified, isWebSocketCandleStale, websocketReconnectDelay, inspectCandleCacheIntegrity } = await import("../kline/gate-kline-controller.js");
+const { sameCandleTimestamps } = await import("../kline/v9-vegas-ema.js");
 const hour = 3600;
 const candle = (t, close = 100) => ({ t, o: close, h: close + 2, l: close - 2, c: close + 1, v: 1 });
 const utc = value => Math.floor(Date.parse(value) / 1000);
@@ -73,6 +74,16 @@ function readStore(storeName, key) {
     };
   });
 }
+
+test("EMA values may be retained only when the candle timestamp sequence is unchanged", () => {
+  const original = [candle(3600), candle(7200)];
+  assert.equal(sameCandleTimestamps(original, [candle(3600, 120), candle(7200, 130)]), true,
+    "intrabar OHLC updates preserve EMA alignment when timestamps stay fixed");
+  assert.equal(sameCandleTimestamps(original, [candle(3600), candle(10800)]), false,
+    "adding or replacing a candle timestamp must wait for its matching EMA payload");
+  assert.equal(sameCandleTimestamps(original, [candle(3600)]), false,
+    "a changed series length must not reuse an old EMA array");
+});
 
 test("full cache inspection detects duplicate conflicts, gaps, invalid rows and metadata zero values before normalization", () => {
  const key="gate-usdt:SIM_USDT:1H",first=candle(3600),second=candle(7200),later=candle(14400);
