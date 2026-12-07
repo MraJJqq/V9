@@ -1,7 +1,4 @@
-import { EMA_DEFS, calculateEmaFrom } from "./ema-engine.js?v=v9-local-kline-20261202-3";
-export { EMA_DEFS, calculateEmaFrom };
-export function calculateEma(candles,period){if(!Number.isInteger(period)||period<1)throw new RangeError("EMA period must be a positive integer");return calculateEmaFrom(candles,period,null,0)}
-export function calculateVegasEma(candles){return new Map(EMA_DEFS.map(d=>[d.period,calculateEma(candles,d.period)]))}
+import { EMA_DEFS } from "./ema-engine.js?v=v9-local-kline-20261202-3";
 export function createVegasEmaOverlay({canvas,view=null}={}){
  if(!(canvas instanceof HTMLCanvasElement))throw new TypeError("A canvas element is required");
  const ctx=canvas.getContext("2d",{alpha:true});let candles=[],emas=new Map(),W=0,H=0,dpr=1,currentView=view,raf=0,destroyed=false;
