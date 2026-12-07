@@ -570,7 +570,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     if(emaResult.status==="failed")throw new Error("EMA persistence failed after K-line write");
     const db=await getDB(),emaValues=emaResult.updated&&db?await readEmaSeries(key,snapshot.candles,db):null;
     if(emaResult.updated&&!emaValues)throw new Error("EMA persistence failed independent read-back verification");
-    if(isActive(contract,timeframe)&&key===keyOf(contract,timeframe)&&canWork()){
+    if(emaValues&&isActive(contract,timeframe)&&key===keyOf(contract,timeframe)&&canWork()){
      candles=merge(snapshot.candles);loadedKey=key;complete=isHistorySnapshotVerified(snapshot,candles,timeframe);
      render(candles,selection,timeframe,emaValues,emaResult.deferred);
     }
@@ -649,7 +649,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    if(next.length===rows.length)throw new Error("Gate history gap remains unresolved");
    await write(key,added,false);if(dbRetryAt>Date.now())return rows;
    rows=normalize((await read(key)).candles||[],tf);
-   if(isActive(c,tf)){candles=rows;loadedKey=keyOf(c,tf);complete=false;render(rows,selection,tf)}
+   if(isActive(c,tf)){candles=rows;loadedKey=keyOf(c,tf);complete=false}
   }
   if(guard>=10000)throw new Error("Gate history gap repair limit reached");
   if(!canWork())return rows;
@@ -766,7 +766,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     rows=merge(rows,page);await write(key,page,false);if(dbRetryAt>Date.now())return;
     rows=await repairGaps(c,tf,rows);
     if(!canWork()){await write(key,rows,false,"paused");return}
-    if(isActive(c,tf)){candles=rows;loadedKey=keyOf(c,tf);complete=false;render(rows,selection,tf)}
+    if(isActive(c,tf)){candles=rows;loadedKey=keyOf(c,tf);complete=false}
    }
   }
   if(done)await write(key,[],true,"latest-verified");
@@ -865,10 +865,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    let merged=merge(base,freshRows);
    await write(key,merged,cached.historyBoundaryReached===true,enableHistoryBackfill?"latest-data-updated":"latest-data-updated-independent");
    latestCheckedAt.set(key,Date.now());
-   if(isActive(c,tf)&&current(token)){
-    const saved=await read(key);candles=merge(saved.candles);if(candles.length)loadedKey=key;complete=isHistorySnapshotVerified(saved,candles,tf);render(candles,token,tf);
-    onState({symbol,contract:c,timeframe:tf,count:candles.length,historyComplete:complete,status:"latest-updated"});
-   }
+   
    if(!enableHistoryBackfill){
     // The runtime delegates full-history pagination, not latest-tail integrity.
     // Every REST refresh must still close gaps between this device's cached tail and Gate's latest candle.
@@ -903,7 +900,6 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     if(!hasLatestCoverage(repaired,tf))throw new Error("Latest Gate candle coverage is stale or incomplete");
     if(repaired.length!==merged.length){
      await write(key,[],cached.historyBoundaryReached===true,"latest-verified");
-     if(isActive(c,tf)&&current(token)){candles=merge(repaired);loadedKey=key;render(candles,token,tf)}
     }else{
      await write(key,repaired,cached.historyBoundaryReached===true,"latest-verified");
     }
@@ -911,7 +907,6 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
      if(emaResult.status==="failed"){
      const fallback=await read(key);
      if(fallback.cacheMode!=="memory")throw new Error("Latest K-line was saved but EMA persistence failed");
-     if(isActive(c,tf)&&current(token))render(repaired,token,tf,null,true);
      onState({symbol,contract:c,timeframe:tf,count:repaired.length,status:"latest-gap-repaired",cacheMode:"memory",durable:false,emaVerified:false,repairPending:true});
      return true;
     }
@@ -927,7 +922,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     await write(key,[],cached.historyBoundaryReached===true,"history-gap-pending",message);
     try{await persistRepairTask(key,message,attempt,"latest")}catch(persistError){onState({status:"repair-task-persist-failed",key,error:String(persistError?.message||persistError)})}
     scheduleHistoryRetry();
-    if(isActive(c,tf)&&current(token)){candles=merge(savedAfterRepair.candles);if(candles.length)loadedKey=key;render(candles,token,tf);onState({symbol,contract:c,timeframe:tf,status:"history-gap-pending",error:message});}
+    if(isActive(c,tf)&&current(token)){onState({symbol,contract:c,timeframe:tf,status:"history-gap-pending",error:message});}
    }
    if(!cached.candles?.length&&!completed.has(key)){if(queueRunning)queueRestartRequested=true;else startHistoryQueue();}
    return true;
