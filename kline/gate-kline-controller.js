@@ -228,13 +228,13 @@ async function ensureEmaSeries(key,rows,db){
 }
 async function readEmaSeries(key,rows,db){
  if(!Array.isArray(rows)||!rows.length||!db)return null;
- const tf=key.slice(key.lastIndexOf(":")+1),snapshot=await read(key);
- if(!isEmaHistoryReady(snapshot,rows,tf))return emptyEmaSeries(rows);
+ const tf=key.slice(key.lastIndexOf(":")+1);
  return new Promise(resolve=>{
-  let tx,meta=null,records=null,ready=0,finished=false;
+  let tx,meta=null,historyMeta=null,records=null,ready=0,finished=false;
   const done=()=>{
-   if(finished||ready!==2)return;
+   if(finished||ready!==3)return;
    finished=true;
+   if(!isEmaHistoryReady(historyMeta,rows,tf)){resolve(emptyEmaSeries(rows));return}
    if(!meta||meta.version!==EMA_VERSION||meta.valid!==true||!hasCurrentEmaPeriods(meta)||meta.candleCount!==rows.length||
       meta.oldestTimestamp!==rows[0].t||meta.newestTimestamp!==rows[rows.length-1].t||
       meta.newestClose!==rows[rows.length-1].c||!sameCandleSnapshot(meta.newestCandleSnapshot,rows[rows.length-1])||
@@ -255,10 +255,11 @@ async function readEmaSeries(key,rows,db){
    resolve(values);
   };
   try{tx=db.transaction([EMA_STORE,META_STORE],"readonly")}catch(_){resolve(null);return}
-  const store=tx.objectStore(EMA_STORE),metaReq=tx.objectStore(META_STORE).get("ema|"+key),rowsReq=store.index("series").getAll(key);
+  const store=tx.objectStore(EMA_STORE),metaStore=tx.objectStore(META_STORE),metaReq=metaStore.get("ema|"+key),historyReq=metaStore.get(key),rowsReq=store.index("series").getAll(key);
   metaReq.onsuccess=()=>{meta=metaReq.result||null;ready++;done()};
+  historyReq.onsuccess=()=>{historyMeta=historyReq.result||null;ready++;done()};
   rowsReq.onsuccess=()=>{records=rowsReq.result||[];ready++;done()};
-  metaReq.onerror=rowsReq.onerror=()=>{if(!finished){finished=true;resolve(null)}};
+  metaReq.onerror=historyReq.onerror=rowsReq.onerror=()=>{if(!finished){finished=true;resolve(null)}};
   tx.onabort=tx.onerror=()=>{if(!finished){finished=true;resolve(null)}};
  });
 }
