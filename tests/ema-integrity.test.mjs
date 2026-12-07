@@ -19,7 +19,7 @@ test("all seven EMA periods use SMA seed and the standard recursive EMA formula"
 
 test("REST render cannot mistake a boolean verification flag for EMA value arrays", async () => {
   const source = await readFile(new URL("../kline/gate-kline-controller.js", import.meta.url), "utf8");
-  assert.match(source, /if\(!emaValues\|\|typeof emaValues!==\"object\"\|\|Array\.isArray\(emaValues\)\)/);
+  assert.match(source, /if\(!complete\|\|!emaValues\|\|typeof emaValues!==\"object\"\|\|Array\.isArray\(emaValues\)\)/);
   assert.match(source, /async function verifyLatestEma\(key,rows,db\)\{[\s\S]*?return readEmaSeries\(key,rows,db\)/);
   assert.match(source, /const db=await getDB\(\),verifiedEma=db\?await verifyLatestEma\(key,persistedRows,db\):null/);
   assert.match(source, /const emaDB=await getDB\(\),verifiedEma=emaDB\?await verifyLatestEma\(key,repaired,emaDB\):null/);
