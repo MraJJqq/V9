@@ -62,3 +62,31 @@ test("partial-history backfill cannot trigger a local EMA fallback in the render
   assert.match(render[0], /setVegasEmaCandles\?\.\(\[\],\{\}\)/,
     "missing verified EMA values must clear the overlay instead of drawing a fallback");
 });
+
+
+test("EMA cache update distinguishes updated, deferred and failed outcomes", async () => {
+  const source = await readFile(new URL("../kline/gate-kline-controller.js", import.meta.url), "utf8");
+  const update = source.match(/async function updateEmaCache\([\s\S]*?\n\s*async function persistEmaRepairTask/);
+  assert.ok(update, "EMA cache update function must exist");
+  assert.match(update[0], /status:"updated",updated:true,deferred:false/);
+  assert.match(update[0], /status:"deferred",updated:false,deferred:true/);
+  assert.match(update[0], /status:"failed",updated:false,deferred:false/);
+  assert.doesNotMatch(source, /if\(!await updateEmaCache\(/,
+    "callers must not interpret an object result as a boolean");
+  assert.match(source, /emaResult\.status==="failed"/);
+  assert.match(source, /emaResult\.deferred/);
+});
+
+test("EMA overlay never calculates or carries forward local fallback values", async () => {
+  const source = await readFile(new URL("../kline/v9-vegas-ema.js", import.meta.url), "utf8");
+  const setCandles = source.match(/function setCandles\([\s\S]*?\n\s*function setEmaValues/);
+  assert.ok(setCandles, "overlay setCandles method must exist");
+  assert.doesNotMatch(setCandles[0], /calculateEmaFrom/,
+    "overlay must not calculate EMA from an unverified candle subset");
+  assert.match(setCandles[0], /EMA_DEFS\.every/);
+  const setEmaValues = source.match(/function setEmaValues\([\s\S]*?\n\s*function renderNow/);
+  assert.ok(setEmaValues, "overlay setEmaValues method must exist");
+  assert.doesNotMatch(setEmaValues[0], /local=emas|get\(def\.period\).*set\(/,
+    "new EMA input must not inherit prior locally-held values");
+  assert.match(setEmaValues[0], /EMA_DEFS\.every/);
+});
