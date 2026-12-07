@@ -350,12 +350,12 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     if(!isEmaHistoryReady(snapshot,sourceRows,tf)){
      await new Promise((resolve,reject)=>{let tx;try{tx=db.transaction([META_STORE],"readwrite")}catch(error){reject(error);return}
       const store=tx.objectStore(META_STORE),req=store.get("ema|"+key);
-      req.onsuccess=()=>{if(req.result)store.put({...req.result,valid:false,invalidatedAt:Date.now(),invalidationReason:"history-boundary-not-verified"})};
+      req.onsuccess=()=>{if(req.result)store.put({...req.result,valid:false,invalidatedAt:Date.now(),invalidationReason:"local-history-not-ready"})};
       req.onerror=()=>{try{tx.abort()}catch(_){}};
-      tx.oncomplete=()=>resolve(true);tx.onerror=tx.onabort=()=>reject(tx.error||new Error("EMA pre-boundary invalidation failed"));
+      tx.oncomplete=()=>resolve(true);tx.onerror=tx.onabort=()=>reject(tx.error||new Error("EMA local-history invalidation failed"));
      });
      onState({status:"ema-deferred-history-incomplete",key,historyBoundaryReached:snapshot.historyBoundaryReached===true});
-     return {status:"deferred",updated:false,deferred:true,reason:"history-boundary-not-verified"};    }
+     return {status:"deferred",updated:false,deferred:true,reason:"local-history-not-ready"};    }
     let result=full?await ensureEmaSeries(key,sourceRows,db):await updateLatestEma(key,sourceRows,db);
     if(result===false)throw new Error("EMA cache update was not persisted");
     // Independently verify the entire persisted series. If an incremental prior value
@@ -932,8 +932,8 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
  async function reconcileBackfillUpdate(nextContract,tf){
   if(!nextContract||!TIMEFRAMES.includes(tf))throw new Error("Invalid backfill cache handoff");
   const key=keyOf(nextContract,tf),snapshot=await read(key),rows=merge(snapshot.candles||[]);
-  // A non-null empty EMA structure is not proof of a usable EMA series.
-  // Backfill handoff must report deferred until the complete Gate history boundary is verified.
+  // EMA handoff requires a contiguous, current local series and independent
+  // cache verification. Exchange-boundary completion remains a separate status.
   if(!isEmaHistoryReady(snapshot,rows,tf)){
    if(contract===nextContract&&timeframe===tf){
     candles=rows;loadedKey=key;complete=false;
