@@ -901,6 +901,15 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
  async function reconcileBackfillUpdate(nextContract,tf){
   if(!nextContract||!TIMEFRAMES.includes(tf))throw new Error("Invalid backfill cache handoff");
   const key=keyOf(nextContract,tf),snapshot=await read(key),rows=merge(snapshot.candles||[]);
+  // A non-null empty EMA structure is not proof of a usable EMA series.
+  // Backfill handoff must report deferred until the complete Gate history boundary is verified.
+  if(!isEmaHistoryReady(snapshot,rows,tf)){
+   if(contract===nextContract&&timeframe===tf){
+    candles=rows;loadedKey=key;complete=false;
+    render(rows,selection,tf,null,true);
+   }
+   return {key,count:rows.length,emaUpdated:false,emaVerified:false,emaDeferred:true};
+  }
   const db=await getDB();
   let emaValues=rows.length&&db?await readEmaSeries(key,rows,db):null;
   let verifiedEma=emaValues;
