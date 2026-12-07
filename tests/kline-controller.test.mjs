@@ -847,7 +847,7 @@ test("EMA cache is withheld until exchange-boundary confirmation", async () => {
     const newlyBackfilled = candle(current - 701 * hour);
     rows = [newlyBackfilled, ...initial, candle(current)];
     await wait(controller.refresh());
-    assert.equal(await readStore("seriesMeta", "ema|" + key), undefined,
+    assert.equal(await readStore("seriesMeta", "ema|" + key), null,
       "adding more local candles without a boundary proof must still defer EMA");
     assert.equal((await readSeries("emaRows", key)).length, 0);
   } finally {
