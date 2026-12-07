@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import "fake-indexeddb/auto";
 
-const { aggregate2H, aggregate2HLive, buildPatrolPlan, createGateKlineController, emaCandlesForRender, expectedLatestCandleTimestamp, findCandleGaps, findMissingRangeTimestamps, isValidCandle, GATE_REQUEST_TIMEOUT_MS, WS_CANDLE_STALE_MS, hasLatestCoverage, historyRetryDelay, twoHourRangeWindows, mergePendingWriteRows, mergeCandleRows, isHistoryCacheConsistent, areCandleSeriesEqual, isHistorySnapshotVerified, isTwoHourSourceCheckVerified, isWebSocketCandleStale, websocketReconnectDelay, inspectCandleCacheIntegrity } = await import("../kline/gate-kline-controller.js");
+const { aggregate2H, aggregate2HLive, buildPatrolPlan, createGateKlineController, emaCandlesForRender, expectedLatestCandleTimestamp, findCandleGaps, findMissingRangeTimestamps, isValidCandle, GATE_REQUEST_TIMEOUT_MS, WS_CANDLE_STALE_MS, hasLatestCoverage, historyRetryDelay, twoHourRangeWindows, mergePendingWriteRows, mergeCandleRows, candleSourceWins, isHistoryCacheConsistent, areCandleSeriesEqual, isHistorySnapshotVerified, isTwoHourSourceCheckVerified, isWebSocketCandleStale, websocketReconnectDelay, inspectCandleCacheIntegrity } = await import("../kline/gate-kline-controller.js");
 const { sameEmaCandleSeries } = await import("../kline/v9-vegas-ema.js");
 const hour = 3600;
 const candle = (t, close = 100) => ({ t, o: close, h: close + 2, l: close - 2, c: close + 1, v: 1 });
@@ -74,6 +74,15 @@ function readStore(storeName, key) {
     };
   });
 }
+
+test("Gate full-history verification outranks stale cache rows but not newer realtime updates",()=>{
+ const verified={...candle(3600),_restRequestedAt:1900,_gateHistoryVerifiedAt:2000};
+ const staleMemory={...candle(3600,150),_restRequestedAt:1990};
+ const newerWebSocket={...candle(3600,120),_wsReceivedAt:2001};
+ assert.equal(candleSourceWins(verified,staleMemory),true,"a completed Gate history audit must outrank an older volatile request");
+ assert.equal(candleSourceWins(staleMemory,verified),false,"stale memory must not replace the Gate-audited OHLCV");
+ assert.equal(candleSourceWins(newerWebSocket,verified),true,"a realtime update received after the audit must still win");
+});
 
 test("EMA reuse rejects changed closed candles and only tolerates the latest open candle changing", () => {
   const original = [candle(3600), candle(7200)];

@@ -95,9 +95,10 @@ const normalize=(rows,tf="1H")=>{
   if(!r)continue;
   const rawVolume=r.v??(Array.isArray(r)?r[1]:undefined);
   if(rawVolume===undefined||!Number.isFinite(Number(rawVolume))||Number(rawVolume)<0)continue;
-  const x={t:Number(r.t??r[0]),o:Number(r.o??r[5]??r[1]),h:Number(r.h??r[3]??r[2]),l:Number(r.l??r[4]??r[3]),c:Number(r.c??r[2]??r[4]),v:Number(rawVolume)},wsReceivedAt=Number(r._wsReceivedAt)||0,restRequestedAt=Number(r._restRequestedAt)||0;
+  const x={t:Number(r.t??r[0]),o:Number(r.o??r[5]??r[1]),h:Number(r.h??r[3]??r[2]),l:Number(r.l??r[4]??r[3]),c:Number(r.c??r[2]??r[4]),v:Number(rawVolume)},wsReceivedAt=Number(r._wsReceivedAt)||0,restRequestedAt=Number(r._restRequestedAt)||0,gateHistoryVerifiedAt=Number(r._gateHistoryVerifiedAt)||0;
   if(wsReceivedAt)x._wsReceivedAt=wsReceivedAt;
   if(restRequestedAt)x._restRequestedAt=restRequestedAt;
+  if(gateHistoryVerifiedAt)x._gateHistoryVerifiedAt=gateHistoryVerifiedAt;
   if(isValidCandle(x,tf))unique.set(x.t,x);
  }
  return [...unique.values()].sort((a,b)=>a.t-b.t);
@@ -138,7 +139,19 @@ export function inspectCandleCacheIntegrity(rawRows=[],legacyRows=[],meta=null,t
 
 const candleSourceTime=row=>Math.max(Number(row?._wsReceivedAt)||0,Number(row?._restRequestedAt)||0);
 const candleSourcePriority=row=>Number(row?._restRequestedAt)>0?2:Number(row?._wsReceivedAt)>0?1:0;
-export const candleSourceWins=(candidate,current)=>candleSourceTime(candidate)>candleSourceTime(current)||(candleSourceTime(candidate)===candleSourceTime(current)&&candleSourcePriority(candidate)>=candleSourcePriority(current));
+const candleAuthorityTime=row=>Math.max(candleSourceTime(row),Number(row?._gateHistoryVerifiedAt)||0);
+export const candleSourceWins=(candidate,current)=>{
+ const candidateAuthority=candleAuthorityTime(candidate),currentAuthority=candleAuthorityTime(current);
+ if(candidateAuthority!==currentAuthority)return candidateAuthority>currentAuthority;
+ const candidateVerified=Number(candidate?._gateHistoryVerifiedAt)||0,currentVerified=Number(current?._gateHistoryVerifiedAt)||0;
+ if(candidateVerified!==currentVerified)return candidateVerified>currentVerified;
+ return candleSourcePriority(candidate)>=candleSourcePriority(current);
+};
+export function fingerprintCandleRows(rows){
+ let a=2166136261,b=2246822519;
+ for(const row of rows){for(const value of [row.t,row.o,row.h,row.l,row.c,row.v]){const part=String(value);for(let i=0;i<part.length;i++){const code=part.charCodeAt(i);a=Math.imul(a^code,16777619);b=Math.imul(b^code,2246822519)}a=Math.imul(a^124,16777619);b=Math.imul(b^124,2246822519)}}
+ return rows.length+":"+ (a>>>0).toString(36)+":"+(b>>>0).toString(36);
+}
 export const mergeCandleRows=(...groups)=>{const m=new Map();for(const g of groups)for(const c of g||[]){const old=m.get(c.t);if(!old||candleSourceWins(c,old))m.set(c.t,c)}return [...m.values()].sort((a,b)=>a.t-b.t)};
 const merge=mergeCandleRows;
 export function isHistorySnapshotVerified(meta,rows,tf,now=Date.now()){
@@ -1064,6 +1077,11 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    const raw=result.rows||[],legacyRows=normalize(result.legacy?.candles||[],task.timeframe);
    const rawValid=raw.filter(row=>isValidCandle(row,task.timeframe));
    const rows=merge(normalize(raw.map(({id,series,...row})=>row),task.timeframe),legacyRows);
+   const volatileRows=normalize(memoryCache.get(task.key)?.candles||[],task.timeframe);
+   const indexedByTime=new Map(rawValid.map(row=>[row.t,row]));
+   const volatileConflicts=volatileRows.filter(row=>{const indexed=indexedByTime.get(row.t);return indexed&&(indexed.o!==row.o||indexed.h!==row.h||indexed.l!==row.l||indexed.c!==row.c||indexed.v!==row.v)});
+   const volatileConflictsAgainstGateVerified=volatileConflicts.filter(row=>Number(indexedByTime.get(row.t)?._gateHistoryVerifiedAt)>0);
+   const volatileConflictsThatWouldWin=volatileConflicts.filter(row=>candleSourceWins(row,indexedByTime.get(row.t)));
    const uniqueTimes=new Set(rawValid.map(row=>row.t));
    const gaps=findCandleGaps(rows,task.timeframe);
    const meta=result.meta||null,emaMeta=result.emaMeta||null,emaRows=result.emaRows||[];
@@ -1090,6 +1108,15 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    const metaBoundsMatch=!!meta&&meta.oldestTimestamp===(rows[0]?.t??null)&&meta.newestTimestamp===(rows.at(-1)?.t??null);
    const latestExpected=expectedLatestCandleTimestamp(task.timeframe);
    const latestLagPeriods=rows.length?Math.max(0,Math.floor((latestExpected-rows.at(-1).t)/(MS[task.timeframe]/1000))):null;
+   const auditRows=rows.filter(row=>row.t<=(latestExpected??-Infinity));
+   const gateHistoryVerifiedRows=auditRows.filter(row=>Number(row._gateHistoryVerifiedAt)>0).length;
+   const gateHistoryUnverifiedRows=Math.max(0,auditRows.length-gateHistoryVerifiedRows);
+   const localHistoryFingerprint=fingerprintCandleRows(auditRows);
+   const sourceAuditCountMatches=Number(meta?.fullHistoryGateVerifiedCount)===auditRows.length&&auditRows.length>0;
+   const sourceAuditFingerprintMatches=!!meta?.fullHistoryGateFingerprint&&meta.fullHistoryGateFingerprint===localHistoryFingerprint;
+   const gateHistoryAuditVerified=Number.isFinite(meta?.fullHistoryGateVerifiedAt)&&sourceAuditCountMatches&&sourceAuditFingerprintMatches&&gateHistoryUnverifiedRows===0;
+   const sourceProvenanceSamples=rawValid.slice(-10).map(row=>({t:row.t,restRequestedAt:row._restRequestedAt??null,wsReceivedAt:row._wsReceivedAt??null,gateHistoryVerifiedAt:row._gateHistoryVerifiedAt??null}));
+   const volatileConflictSamples=volatileConflicts.slice(0,10).map(row=>{const indexed=indexedByTime.get(row.t);return {t:row.t,indexedOHLCV:[indexed.o,indexed.h,indexed.l,indexed.c,indexed.v],volatileOHLCV:[row.o,row.h,row.l,row.c,row.v],indexedGateHistoryVerifiedAt:indexed._gateHistoryVerifiedAt??null,volatileRestRequestedAt:row._restRequestedAt??null,volatileWsReceivedAt:row._wsReceivedAt??null,volatileWouldWin:candleSourceWins(row,indexed)}});
    const historyVerified=isHistorySnapshotVerified(meta,rows,task.timeframe);
    const entry={
     symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,key:task.key,
@@ -1100,6 +1127,17 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     gapSamples:gaps.slice(0,20),latestExpectedTimestamp:latestExpected,latestLagPeriods,
     latestCoverage:hasLatestCoverage(rows,task.timeframe),volumeMissingRows:raw.filter(row=>!Number.isFinite(Number(row.v))).length+(result.legacy?.candles||[]).filter(row=>!Number.isFinite(Number(row.v))).length,
     historyBoundaryReached:meta?.historyBoundaryReached===true,historyComplete:meta?.historyComplete===true,
+    fullHistoryGateVerifiedAt:meta?.fullHistoryGateVerifiedAt??null,fullHistoryGateVerifiedCount:meta?.fullHistoryGateVerifiedCount??null,
+    fullHistoryGateFingerprint:meta?.fullHistoryGateFingerprint??null,localHistoryFingerprint,
+    sourceAuditCountMatches,sourceAuditFingerprintMatches,gateHistoryAuditVerified,
+    gateHistoryVerifiedRows,gateHistoryUnverifiedRows,
+    rowsWithRestRequestTimestamp:rawValid.filter(row=>Number(row._restRequestedAt)>0).length,
+    rowsWithWebSocketTimestamp:rawValid.filter(row=>Number(row._wsReceivedAt)>0).length,
+    rowsWithoutRequestTimestamp:rawValid.filter(row=>!(Number(row._restRequestedAt)>0)&&!(Number(row._wsReceivedAt)>0)).length,
+    sourceProvenanceSamples,
+    volatileCacheRows:volatileRows.length,volatileOhlcvConflicts:volatileConflicts.length,
+    volatileConflictsAgainstGateVerified:volatileConflictsAgainstGateVerified.length,
+    volatileConflictsThatWouldWin:volatileConflictsThatWouldWin.length,volatileConflictSamples,
     latestGapStatus:meta?.latestGapStatus??"missing-meta",requestStatus:meta?.requestStatus??"missing-meta",
     lastError:meta?.lastError??null,cachedCandleCount:meta?.candleCount??null,
     metaCountMatches,metaBoundsMatch,historyVerified,

@@ -1,5 +1,5 @@
 import { isValidHistoryBoundaryProof } from "../history-boundary-proof.js?v=v9-history-proof-20261206-1";
-import { aggregate2H, buildPatrolPlan, candleSourceWins, expectedLatestCandleTimestamp, findCandleGaps, findMissingRangeTimestamps, isValidCandle, twoHourRangeWindows } from "../gate-kline-controller.js?v=v9-local-kline-20261207-02";
+import { aggregate2H, buildPatrolPlan, candleSourceWins, expectedLatestCandleTimestamp, findCandleGaps, findMissingRangeTimestamps, isValidCandle, twoHourRangeWindows } from "../gate-kline-controller.js?v=v9-local-kline-20261207-03";
 import { withKlineSeriesLock } from "../series-coordinator.js";
 import { requestGateJSON } from "../gate-request-scheduler.js?v=v9-kline-coordination-20261206-8";
 
@@ -16,7 +16,7 @@ const normalize=(rows,tf)=>{
  for(const r of Array.isArray(rows)?rows:[]){
   if(!r)continue;
   const raw=Array.isArray(r)?{t:r[0],v:r[1],c:r[2],h:r[3],l:r[4],o:r[5],_restRequestedAt:r._restRequestedAt,_wsReceivedAt:r._wsReceivedAt}:r;
-  const row={t:Number(raw.t),o:Number(raw.o),h:Number(raw.h),l:Number(raw.l),c:Number(raw.c),v:Number(raw.v),...(Number(raw._wsReceivedAt)>0?{_wsReceivedAt:Number(raw._wsReceivedAt)}:{}),...(Number(raw._restRequestedAt||r?._restRequestedAt)>0?{_restRequestedAt:Number(raw._restRequestedAt||r?._restRequestedAt)}:{})};
+  const row={t:Number(raw.t),o:Number(raw.o),h:Number(raw.h),l:Number(raw.l),c:Number(raw.c),v:Number(raw.v),...(Number(raw._wsReceivedAt)>0?{_wsReceivedAt:Number(raw._wsReceivedAt)}:{}),...(Number(raw._restRequestedAt||r?._restRequestedAt)>0?{_restRequestedAt:Number(raw._restRequestedAt||r?._restRequestedAt)}:{}),...(Number(raw._gateHistoryVerifiedAt)>0?{_gateHistoryVerifiedAt:Number(raw._gateHistoryVerifiedAt)}:{})};
   if(Number.isSafeInteger(row.t)&&row.t>0&&(row.t-off)%step===0&&[row.o,row.h,row.l,row.c,row.v].every(Number.isFinite)&&row.o>0&&row.h>=Math.max(row.o,row.c)&&row.l<=Math.min(row.o,row.c)&&row.h>=row.l&&row.v>=0)map.set(row.t,row);
  }
  return [...map.values()].sort((a,b)=>a.t-b.t);
@@ -354,8 +354,14 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
    const gateTimes=new Set(gateHistory.map(row=>row.t));
    const localInRange=rows.filter(row=>row.t>=historyFrom&&row.t<=expected);
    const sourceChanged=localInRange.length!==gateHistory.length||gateHistory.some((row,index)=>!sameOHLCV(localInRange[index],row));
+   const auditVerifiedAt=Date.now();
+   const verifiedGateHistory=gateHistory.map(row=>({...row,_gateHistoryVerifiedAt:auditVerifiedAt}));
+   historyAuditPatch={fullHistoryGateVerifiedAt:auditVerifiedAt,fullHistoryGateVerifiedCount:gateHistory.length,fullHistoryGateFingerprint:fingerprintRows(gateHistory)};
+   await stageAndMerge(backDB,marketDB,key,tf,verifiedGateHistory,{
+    ...(sourceChanged?{historyComplete:false,latestGapStatus:"pending",requestStatus:"full-history-source-reconciled"}:{}),
+    ...historyAuditPatch
+   },true);
    if(sourceChanged){
-    await stageAndMerge(backDB,marketDB,key,tf,gateHistory,{historyComplete:false,latestGapStatus:"pending",requestStatus:"full-history-source-reconciled"},true);
     rows=[...rows.filter(row=>row.t<historyFrom||row.t>expected),...gateHistory].sort((a,b)=>a.t-b.t);
     await withKlineSeriesLock(key,()=>new Promise((resolve,reject)=>{
      let tx;try{tx=marketDB.transaction([ROWS,META],"readwrite")}catch(error){reject(error);return}
@@ -373,7 +379,6 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
      tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error||new Error("Full-history stale-row reconciliation failed"));
     }));
    }
-   historyAuditPatch={fullHistoryGateVerifiedAt:Date.now(),fullHistoryGateVerifiedCount:gateHistory.length,fullHistoryGateFingerprint:fingerprintRows(gateHistory)};
    }
   }
   const persistedSnapshot=await withKlineSeriesLock(key,async()=>{
