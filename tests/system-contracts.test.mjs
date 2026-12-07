@@ -73,7 +73,7 @@ test("all top-level panel geometry is owned by the global full-screen system", a
   assert.ok(full.includes("left:max(calc(2.5vw + var(--v9-safe-left)),6px)"));
   assert.ok(full.includes("#pd-pen{top:calc(var(--v9-safe-top) + 5vh);top:calc(var(--v9-safe-top) + 5dvh)}"));
   assert.ok(full.includes("#pd-trash{top:calc(var(--v9-safe-top) + 5vh + var(--b)*1.3);top:calc(var(--v9-safe-top) + 5dvh + var(--b)*1.3)}"));
-  assert.ok(background.includes("#background-layer{background:#07110D}"));
+  assert.ok(background.includes("#background-layer{background:#07110D;}"));
   assert.doesNotMatch(background, /position:absolute|inset:0|z-index:/);
 });
 
