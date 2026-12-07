@@ -1052,7 +1052,7 @@ test("does not persist or reuse EMA cache across restarts without a boundary pro
     assert.equal((await readSeries("emaRows", key)).length, 0);
     first.destroy();
     await second.select("SIM_EMA_REUSE", contract, "1H");
-    assert.equal(await readStore("seriesMeta", "ema|" + key), undefined,
+    assert.equal(await readStore("seriesMeta", "ema|" + key), null,
       "restart must not reuse EMA calculated before exchange-boundary confirmation");
     assert.equal((await readSeries("emaRows", key)).length, 0);
   } finally {
