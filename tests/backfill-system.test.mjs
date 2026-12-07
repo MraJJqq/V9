@@ -232,10 +232,13 @@ test("independent backfill scans all five periods, preserves valid rows, and nev
   assert.equal(events.filter(x=>x.status==="backfill-series-skipped").length,0,"a completed local cache must never bypass the fresh full-history Gate scan");
   const restartScanned=new Set(events.slice(restartEventOffset).filter(x=>x.status==="backfill-series-completed"||(x.status==="backfill-series-failed"&&x.retryPending===true)).map(x=>x.timeframe));
   assert.equal(restartScanned.size,5,"all five series must be fully scanned or explicitly deferred for independent boundary confirmation on restart");
-  assert.equal(updated.length,callbacksAfterFirstRun,"unchanged Gate history must not trigger unnecessary EMA refresh callbacks: "+JSON.stringify(updated.slice(callbacksAfterFirstRun)));
+  const delayedCleanup=updated.slice(callbacksAfterFirstRun);
+  assert.ok(delayedCleanup.length<=1&&delayedCleanup.every(item=>item.reason==="two-hour-unpaired-cleanup"),
+    "only a final 2H orphan-row cleanup may be emitted when the 1H boundary becomes verifiable: "+JSON.stringify(delayedCleanup));
   assert.equal(verifyCalls-verifyCallsBeforeRestart,5,"every series must verify its EMA cache after the fresh full-history Gate scan");
-  const verifyCallsAfterRestart=verifyCalls;
+  const callbacksAfterRestart=updated.length,verifyCallsAfterRestart=verifyCalls;
   await system.start();
+  assert.equal(updated.length,callbacksAfterRestart,"once 2H orphan rows are removed, unchanged history must not trigger another EMA refresh");
   assert.equal(verifyCalls-verifyCallsAfterRestart,5,"every patrol must still independently verify EMA after inspecting local history");
   assert.equal((await readOne("seriesMeta",seeded.key)).fullHistoryGateVerifiedAt,firstFullHistoryAuditAt,"unchanged full Gate history must not be downloaded again on every patrol");
   const thirtyMinuteAgo=Date.now()-31*60*1000;
