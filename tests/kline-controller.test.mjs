@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import "fake-indexeddb/auto";
 
-const { aggregate2H, aggregate2HLive, buildPatrolPlan, createGateKlineController, expectedLatestCandleTimestamp, findCandleGaps, findMissingRangeTimestamps, isValidCandle, GATE_REQUEST_TIMEOUT_MS, WS_CANDLE_STALE_MS, hasLatestCoverage, historyRetryDelay, twoHourRangeWindows, mergePendingWriteRows, mergeCandleRows, isHistoryCacheConsistent, areCandleSeriesEqual, isHistorySnapshotVerified, isTwoHourSourceCheckVerified, isWebSocketCandleStale, websocketReconnectDelay, inspectCandleCacheIntegrity } = await import("../kline/gate-kline-controller.js");
-const { sameCandleTimestamps } = await import("../kline/v9-vegas-ema.js");
+const { aggregate2H, aggregate2HLive, buildPatrolPlan, createGateKlineController, emaCandlesForRender, expectedLatestCandleTimestamp, findCandleGaps, findMissingRangeTimestamps, isValidCandle, GATE_REQUEST_TIMEOUT_MS, WS_CANDLE_STALE_MS, hasLatestCoverage, historyRetryDelay, twoHourRangeWindows, mergePendingWriteRows, mergeCandleRows, isHistoryCacheConsistent, areCandleSeriesEqual, isHistorySnapshotVerified, isTwoHourSourceCheckVerified, isWebSocketCandleStale, websocketReconnectDelay, inspectCandleCacheIntegrity } = await import("../kline/gate-kline-controller.js");
+const { sameEmaCandleSeries } = await import("../kline/v9-vegas-ema.js");
 const hour = 3600;
 const candle = (t, close = 100) => ({ t, o: close, h: close + 2, l: close - 2, c: close + 1, v: 1 });
 const utc = value => Math.floor(Date.parse(value) / 1000);
@@ -75,14 +75,26 @@ function readStore(storeName, key) {
   });
 }
 
-test("EMA values may be retained only when the candle timestamp sequence is unchanged", () => {
+test("EMA reuse rejects changed closed candles and only tolerates the latest open candle changing", () => {
   const original = [candle(3600), candle(7200)];
-  assert.equal(sameCandleTimestamps(original, [candle(3600, 120), candle(7200, 130)]), true,
-    "intrabar OHLC updates preserve EMA alignment when timestamps stay fixed");
-  assert.equal(sameCandleTimestamps(original, [candle(3600), candle(10800)]), false,
-    "adding or replacing a candle timestamp must wait for its matching EMA payload");
-  assert.equal(sameCandleTimestamps(original, [candle(3600)]), false,
+  assert.equal(sameEmaCandleSeries(original, [candle(3600, 120), candle(7200)]), false,
+    "a closed candle OHLCV correction invalidates the old EMA");
+  assert.equal(sameEmaCandleSeries(original, [candle(3600), candle(7200, 130)], true), true,
+    "the latest open candle may change without changing closed-candle EMA values");
+  assert.equal(sameEmaCandleSeries(original, [candle(3600, 120), candle(7200, 130)], true), false,
+    "allowing the open tail to change must not permit an earlier closed candle correction");
+  assert.equal(sameEmaCandleSeries(original, [candle(3600), candle(10800)], true), false,
+    "a changed timestamp must not reuse an old EMA array");
+  assert.equal(sameEmaCandleSeries(original, [candle(3600)], true), false,
     "a changed series length must not reuse an old EMA array");
+});
+
+test("2H live K-line display keeps the EMA overlay input on the non-live EMA series", () => {
+  const emaRows = [candle(7200), candle(14400)], displayRows = [...emaRows, candle(21600)];
+  assert.equal(emaCandlesForRender(emaRows, displayRows, true), emaRows,
+    "2H live aggregate rendering must validate and pass the same rows to the EMA overlay");
+  assert.equal(emaCandlesForRender(emaRows, displayRows, false), displayRows,
+    "other periods use the displayed candle series as their EMA input");
 });
 
 test("full cache inspection detects duplicate conflicts, gaps, invalid rows and metadata zero values before normalization", () => {
