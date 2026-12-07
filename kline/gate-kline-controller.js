@@ -584,7 +584,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
      if(twoResult.status==="failed")throw new Error("2H EMA persistence failed after local 1H aggregation");
      const twoDB=await getDB(),twoEma=twoResult.updated&&twoDB?await readEmaSeries(twoKey,persistedTwo.candles,twoDB):null;
      if(twoResult.updated&&!twoEma)throw new Error("2H EMA read-back verification failed");
-     if(isActive(contract,"2H")){
+     if(twoEma&&isActive(contract,"2H")){
       candles=merge(persistedTwo.candles);loadedKey=twoKey;complete=isHistorySnapshotVerified(persistedTwo,candles,"2H");
       render(candles,selection,"2H",twoEma,twoResult.deferred);
      }
