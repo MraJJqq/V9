@@ -129,7 +129,7 @@ test("interrupted routine revalidation preserves an existing verified history st
  await clearMarketSeries(market,[key]);
  const tx=market.transaction(["candleRows","seriesMeta"],"readwrite");
  tx.objectStore("candleRows").put({id:key+"|"+t,series:key,t,o:100,h:103,l:99,c:101,v:5});
- tx.objectStore("seriesMeta").put({id:key,historyComplete:true,historyBoundaryReached:true,historyBoundaryStatus:proof.method,historyBoundaryProof:proof,latestGapStatus:"clear",candleCount:1,oldestTimestamp:t,newestTimestamp:t,fullHistoryGateVerifiedAt:now,requestStatus:"history-complete-verified"});
+ tx.objectStore("seriesMeta").put({id:key,historyComplete:true,historyBoundaryReached:true,historyBoundaryStatus:proof.method,historyBoundaryProof:proof,latestGapStatus:"clear",candleCount:1,oldestTimestamp:t,newestTimestamp:t,fullHistoryGateAuditVersion:2,fullHistoryGateVerifiedAt:now,requestStatus:"history-complete-verified"});
  await new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error)});
  market.close();
  const enteredResolvers=[],rejectors=[];
@@ -217,8 +217,11 @@ test("independent backfill scans all five periods, preserves valid rows, and nev
   assert.ok(verifyCalls>=5,"every completed series must independently verify its EMA cache after the Gate history scan");
   assert.ok(updated.some(item=>item.reason==="two-hour-unpaired-cleanup"),"2H cleanup must refresh the 2H EMA series");
   const callbacksAfterFirstRun=updated.length;
-  const firstFullHistoryAuditAt=(await readOne("seriesMeta",seeded.key)).fullHistoryGateVerifiedAt;
+  const firstAuditMeta=await readOne("seriesMeta",seeded.key);
+  const firstFullHistoryAuditAt=firstAuditMeta.fullHistoryGateVerifiedAt;
   assert.ok(Number.isFinite(firstFullHistoryAuditAt),"first full Gate source audit must be persisted");
+  assert.equal(firstAuditMeta.fullHistoryGateAuditVersion,2,"the new audit version must be persisted with every Gate history proof");
+  assert.equal((await readOne("seriesMeta","gate-usdt:SIM_USDT:1H")).fullHistoryGateAuditVersion,2,"a recent legacy timestamp must not skip the one-time provenance migration");
   const auditedSeed=await readOne("candleRows",seeded.key+"|"+seeded.t);
   assert.equal(auditedSeed._gateHistoryVerifiedAt,firstFullHistoryAuditAt,"every row covered by the full Gate audit must persist its verification timestamp");
   globalThis.window={indexedDB:globalThis.indexedDB};

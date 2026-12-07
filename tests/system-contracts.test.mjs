@@ -387,7 +387,7 @@ test("each foreground K-line refresh scans all local history while Gate source r
   const runtime = await source("modules/v9-runtime.js");
   const backfill = await source("kline/backfill/v9-backfill-system.js");
   const html = await source("index.html");
-  assert.match(html, /modules\/v9-runtime\.js\?v=v9-20261207-08/);
+  assert.match(html, /modules\/v9-runtime\.js\?v=v9-20261207-09/);
   const timer = runtime.slice(runtime.indexOf("function startForegroundTimers()"), runtime.indexOf("function stopForegroundTimers()"));
   assert.match(timer, /runKlineMaintenance\(\)/);
   const fullHistoryCheck = backfill.slice(backfill.indexOf("async function runTask("), backfill.indexOf("async function runTaskWithSeriesLease("));
@@ -396,7 +396,7 @@ test("each foreground K-line refresh scans all local history while Gate source r
   assert.match(backfill, /fullHistoryAuditDue=forceFullHistoryAudit/);
   assert.match(backfill, /latestCoveragePresent=rows\.length>0&&rows\.at\(-1\)\.t>=expectedLatestCandleTimestamp\(tf\)/);
   assert.match(backfill, /candleSourceWins\(row,localExpected\.find\(item=>item\.t===row\.t\)\)/);
-  assert.match(backfill, /fullHistoryAuditDue=forceFullHistoryAudit\|\|!Number\.isFinite\(meta\.fullHistoryGateVerifiedAt\)\|\|/);
+  assert.match(backfill, /fullHistoryAuditDue=forceFullHistoryAudit\|\|meta\.fullHistoryGateAuditVersion!==2\|\|!Number\.isFinite\(meta\.fullHistoryGateVerifiedAt\)\|\|/);
   assert.match(backfill, /HISTORY_SOURCE_AUDIT_INTERVAL=30\*60\*1000/);
   assert.match(backfill, /if\(expected<historyFrom\)/);
   assert.match(backfill, /full-history-audit-deferred/);
@@ -415,7 +415,7 @@ test("five-minute Gate latest patrol checks all 22 instruments across all five p
   assert.match(controller, /Math\.min\(2,plan\.length\)/);
   assert.match(controller, /latest-patrol-finished/);
   assert.doesNotMatch(controller, /auditHistoricalSample|historicalAuditBatch/);
-  assert.match(backfill, /fullHistoryAuditDue=forceFullHistoryAudit\|\|!Number\.isFinite\(meta\.fullHistoryGateVerifiedAt\)\|\|/);
+  assert.match(backfill, /fullHistoryAuditDue=forceFullHistoryAudit\|\|meta\.fullHistoryGateAuditVersion!==2\|\|!Number\.isFinite\(meta\.fullHistoryGateVerifiedAt\)\|\|/);
   assert.match(backfill, /HISTORY_SOURCE_AUDIT_INTERVAL=30\*60\*1000/);
   assert.match(controller, /latestPatrolOffset/);
   assert.match(controller, /refreshAllRequested=true/);
