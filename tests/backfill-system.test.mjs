@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import "fake-indexeddb/auto";
-import { createV9BackfillSystem, isVerifiedHistoryBoundary } from "../kline/backfill/v9-backfill-system.js";
+import { createV9BackfillSystem, isVerifiedHistoryBoundary, repairSparseRangeGaps } from "../kline/backfill/v9-backfill-system.js";
 import { expectedLatestCandleTimestamp } from "../kline/gate-kline-controller.js";
 
 const hour = 3600;
@@ -19,6 +19,32 @@ test("historical completion requires a series-bound proof anchored to the actual
  assert.equal(isVerifiedHistoryBoundary({historyBoundaryReached:true,historyBoundaryStatus:proof.method},key,[candle(oldest)],tf),false);
 });
 const candle = (t, close=101) => [t, 5, close, close+2, close-2, close-1];
+test("sparse historical Gate response is repaired by fetching the exact missing candle", async()=>{
+ const start=Date.UTC(2026,11,1)/1000,rows=[
+  {t:start,o:100,h:103,l:99,c:101,v:5},
+  {t:start+3600,o:101,h:104,l:100,c:102,v:6},
+  {t:start+10800,o:103,h:106,l:102,c:105,v:8}
+ ];
+ const requested=[];
+ const result=await repairSparseRangeGaps(rows,"1H",start,start+10800,async timestamp=>{
+  requested.push(timestamp);
+  return [{t:timestamp,o:102,h:105,l:101,c:103,v:7}];
+ });
+ assert.deepEqual(requested,[start+7200]);
+ assert.deepEqual(result.map(row=>row.t),[start,start+3600,start+7200,start+10800]);
+});
+test("sparse historical gap recovery fails closed when Gate cannot supply the candle", async()=>{
+ const start=Date.UTC(2026,11,1)/1000,rows=[
+  {t:start,o:100,h:103,l:99,c:101,v:5},
+  {t:start+7200,o:102,h:105,l:101,c:103,v:7}
+ ];
+ let attempts=0;
+ await assert.rejects(
+  repairSparseRangeGaps(rows,"1H",start,start+7200,async()=>{attempts++;return []}),
+  /Gate historical candle unavailable/
+ );
+ assert.equal(attempts,2,"only two targeted attempts are made after the normal page retries");
+});
 const response = rows => ({ok:true,status:200,headers:{get:()=>null},json:async()=>rows});
 async function openMarketDB(){
  return new Promise((resolve,reject)=>{

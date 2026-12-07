@@ -1,5 +1,5 @@
 import { isValidHistoryBoundaryProof } from "../history-boundary-proof.js?v=v9-history-proof-20261206-1";
-import { aggregate2H, buildPatrolPlan, candleSourceWins, expectedLatestCandleTimestamp, findCandleGaps, isValidCandle, twoHourRangeWindows } from "../gate-kline-controller.js?v=v9-local-kline-20261206-14";
+import { aggregate2H, buildPatrolPlan, candleSourceWins, expectedLatestCandleTimestamp, findCandleGaps, findMissingRangeTimestamps, isValidCandle, twoHourRangeWindows } from "../gate-kline-controller.js?v=v9-local-kline-20261206-14";
 import { withKlineSeriesLock } from "../series-coordinator.js";
 import { requestGateJSON } from "../gate-request-scheduler.js?v=v9-kline-coordination-20261206-8";
 
@@ -69,6 +69,33 @@ async function requestRangePage(contract,tf,from,to,signal,seriesKey){
  }
  return rows;
 }
+async function fetchTargetedCandle(contract,tf,timestamp,signal,seriesKey){
+ if(tf==="2H"){
+  const hourly=[];
+  for(const window of twoHourRangeWindows(timestamp,timestamp+STEP["2H"]-1)){
+   hourly.push(...await requestRangePage(contract,"1H",window.from,window.to,signal,seriesKey));
+  }
+  return aggregateComplete2H(hourly).filter(row=>row.t===timestamp);
+ }
+ return (await requestRangePage(contract,tf,timestamp,timestamp+STEP[tf]-1,signal,seriesKey)).filter(row=>row.t===timestamp);
+}
+export async function repairSparseRangeGaps(rows,tf,from,to,fetchMissing){
+ let result=merge(rows);
+ const missing=findMissingRangeTimestamps(result,tf,from,to,21);
+ if(!missing.missingCount)return result;
+ if(missing.missingCount>20)throw new Error("Gate range incomplete: "+missing.missingCount+" candles missing; sparse targeted recovery limit is 20; first="+missing.samples[0]);
+ if(typeof fetchMissing!=="function")throw new TypeError("Sparse gap recovery requires a Gate fetch function");
+ for(const timestamp of missing.samples){
+  let recovered=false;
+  for(let attempt=0;attempt<2&&!recovered;attempt++){
+   const patch=await fetchMissing(timestamp);
+   result=merge(result,patch);
+   recovered=result.some(row=>row.t===timestamp);
+  }
+  if(!recovered)throw new Error("Gate historical candle unavailable after targeted retries at "+timestamp);
+ }
+ return result;
+}
 async function fetchRange(contract,tf,from,to,signal,seriesKey=keyOf(contract,tf==="2H"?"1H":tf)){
  const rows=[];if(to<from)return rows;
  if(tf==="2H"){
@@ -77,7 +104,8 @@ async function fetchRange(contract,tf,from,to,signal,seriesKey=keyOf(contract,tf
   const step=STEP[tf];let cursor=from;
   while(cursor<=to){const end=Math.min(to,cursor+(PAGE-1)*step),part=await requestRangePage(contract,tf,cursor,end,signal,seriesKey);if(!part.length)throw new Error("Gate history gap could not be filled after 3 empty responses at "+cursor);rows.push(...part);const next=part.at(-1).t+step;if(next<=cursor)throw new Error("Gate range pagination stalled");cursor=next}
  }
- const result=merge(rows);assertCoverage(result,tf,from,to);return result;
+ const result=await repairSparseRangeGaps(rows,tf,from,to,timestamp=>fetchTargetedCandle(contract,tf,timestamp,signal,seriesKey));
+ assertCoverage(result,tf,from,to);return result;
 }
 async function stageAndMergeUnlocked(backDB,marketDB,key,tf,rows,metaPatch={},overwrite=false){
  const valid=normalize(rows,tf);
