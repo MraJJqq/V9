@@ -48,7 +48,7 @@ test("EMA calculation readiness is independent of exchange-boundary proof", asyn
   assert.ok(ready, "EMA readiness predicate must exist");
   assert.match(ready[0], /snapshot\.cacheMode==="indexeddb"/);
   assert.match(ready[0], /findCandleGaps\(valid,tf\)\.length===0/);
-  assert.doesNotMatch(ready[0], /historyBoundaryReached===true|historyComplete===true|isHistorySnapshotVerified/);
+  assert.doesNotMatch(ready[0], /historyBoundaryReached===true|historyComplete===true|isHistorySnapshotVerified|isHistoryCacheConsistent/);
   assert.match(source, /isEmaHistoryReady\(historyMeta,rows,tf\)/);
   assert.match(source, /if\(!isEmaHistoryReady\(historyMeta,rows,tf\)\)\{resolve\(null\);return\}/);
 });
