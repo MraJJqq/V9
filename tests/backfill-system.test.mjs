@@ -80,6 +80,45 @@ async function readOne(store,key){
 }
 
 
+test("interrupted routine revalidation preserves an existing verified history state", async()=>{
+ const contract="SIM_USDT",key="gate-usdt:"+contract+":1H",now=Date.now(),t=expectedLatestCandleTimestamp("1H",now);
+ const firstVerifiedAt=now-60000,probeFrom=Math.max(0,t-100*hour),probe2To=probeFrom-1,probe2From=Math.max(0,probe2To-100*hour+1);
+ const proof={version:2,seriesKey:key,timeframe:"1H",oldestTimestamp:t,method:"gate-api-empty-multi-window-confirmed",firstVerifiedAt,verifiedAt:now,confirmationRounds:2,probeWindows:[{from:probeFrom,to:t-1},{from:probe2From,to:probe2To}],emptyWindows:2};
+ const market=await openMarketDB();
+ await clearMarketSeries(market,[key]);
+ const tx=market.transaction(["candleRows","seriesMeta"],"readwrite");
+ tx.objectStore("candleRows").put({id:key+"|"+t,series:key,t,o:100,h:103,l:99,c:101,v:5});
+ tx.objectStore("seriesMeta").put({id:key,historyComplete:true,historyBoundaryReached:true,historyBoundaryStatus:proof.method,historyBoundaryProof:proof,latestGapStatus:"clear",candleCount:1,oldestTimestamp:t,newestTimestamp:t,fullHistoryGateVerifiedAt:now,requestStatus:"history-complete-verified"});
+ await new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error)});
+ market.close();
+ const enteredResolvers=[],rejectors=[];
+ const entered=new Promise(resolve=>enteredResolvers.push(resolve));
+ const system=createV9BackfillSystem({
+  instruments:[{symbol:"SIM",gateContract:contract}],
+  isHidden:()=>false,
+  verifySeries:()=>new Promise((_,reject)=>{rejectors.push(reject);enteredResolvers[0]?.()}),
+  onState:()=>{}
+ });
+ const oldFetch=globalThis.fetch;
+ globalThis.fetch=async()=>response([]);
+ try{
+  const running=system.start();
+  await Promise.race([entered,new Promise((_,reject)=>setTimeout(()=>reject(new Error("verified series did not reach EMA handoff")),5000))]);
+  system.suspend();
+  for(const reject of rejectors)reject(new Error("simulated page suspension during routine verification"));
+  await running;
+  const meta=await readOne("seriesMeta",key);
+  assert.equal(meta.historyComplete,true,"a previously verified history series must not be downgraded by an interrupted routine scan");
+  assert.equal(meta.latestGapStatus,"clear","routine scan interruption must preserve the last verified latest-gap state");
+  assert.equal(meta.historyBoundaryReached,true,"the valid historical boundary proof must remain intact");
+ }finally{
+  system.destroy();
+  globalThis.fetch=oldFetch;
+ }
+});
+
+
+
 test("backfill exposes only the independent historical lifecycle", () => {
  const system=createV9BackfillSystem({instruments:[],isHidden:()=>false});
  assert.equal(typeof system.start,"function");
