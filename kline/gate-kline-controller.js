@@ -980,12 +980,13 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   if(!TIMEFRAMES.includes(tf))throw new Error("Unsupported timeframe: "+tf);
   const item=bySymbol.get(nextSymbol),c=nextContract||item?.gateContract||item?.contract;
   if(!c)throw new Error("A Gate USDT perpetual contract is required");
+  const sameSelectedSeries=loadedKey===keyOf(c,tf);
   selection++;const token=selection;twoHourHourly=[];symbol=nextSymbol;contract=c;timeframe=tf;complete=false;setSubscription();
   frame?.contentWindow?.migrateLegacyViewportKey?.(keyOf(c,tf));
   try{
    await restoreEmaRepairTasks();
    const cached=await read(keyOf(c,tf));if(!current(token)||!canWork())return false;
-   candles=merge(cached.candles);if(candles.length)loadedKey=keyOf(c,tf);complete=isHistorySnapshotVerified(cached,candles,tf);frame?.contentWindow?.setVegasEmaCandles?.([],{});render(candles,token,tf,null,false,false);
+   candles=merge(cached.candles);if(candles.length)loadedKey=keyOf(c,tf);complete=isHistorySnapshotVerified(cached,candles,tf);if(!sameSelectedSeries)frame?.contentWindow?.setVegasEmaCandles?.([],{});render(candles,token,tf,null,false,false);
    onState({symbol,contract,timeframe,count:candles.length,historyComplete:complete,status:"cache-loaded"});
    const cachedEma=await readEmaSeries(keyOf(c,tf),candles,await getDB());
    if(!current(token)||!canWork())return false;
