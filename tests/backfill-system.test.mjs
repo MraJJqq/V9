@@ -129,7 +129,7 @@ test("interrupted routine revalidation preserves an existing verified history st
  await clearMarketSeries(market,[key]);
  const tx=market.transaction(["candleRows","seriesMeta"],"readwrite");
  tx.objectStore("candleRows").put({id:key+"|"+t,series:key,t,o:100,h:103,l:99,c:101,v:5});
- tx.objectStore("seriesMeta").put({id:key,historyComplete:true,historyBoundaryReached:true,historyBoundaryStatus:proof.method,historyBoundaryProof:proof,latestGapStatus:"clear",candleCount:1,oldestTimestamp:t,newestTimestamp:t,fullHistoryGateVerifiedAt:now,requestStatus:"history-complete-verified"});
+ tx.objectStore("seriesMeta").put({id:key,historyComplete:true,historyBoundaryReached:true,historyBoundaryStatus:proof.method,historyBoundaryProof:proof,latestGapStatus:"clear",candleCount:1,oldestTimestamp:t,newestTimestamp:t,fullHistoryGateAuditVersion:2,fullHistoryGateVerifiedAt:now,requestStatus:"history-complete-verified"});
  await new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error)});
  market.close();
  const enteredResolvers=[],rejectors=[];
