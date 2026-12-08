@@ -1034,7 +1034,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    if(!current(token)||!canWork())return false;
    if(cachedRows.length)render(candles,token,tf,cachedEma||null);
    if(tf==="2H"){
-    try{const oneKey=keyOf(c,"1H"),hourlyLatest=await latest(c,8,"1H");if(!current(token)||!canWork())return false;await write(oneKey,hourlyLatest,false,"two-hour-live-seed");const oneSnapshot=await read(oneKey);twoHourHourly=merge(oneSnapshot.candles).slice(-12);const emaResult=await updateEmaCache(oneKey,oneSnapshot.candles);if(emaResult.status==="failed")throw new Error("1H EMA cache failed during 2H live seed");render(candles,token,tf)}
+    try{const oneKey=keyOf(c,"1H"),hourlyLatest=await latest(c,8,"1H");if(!current(token)||!canWork())return false;await write(oneKey,hourlyLatest,false,"two-hour-live-seed");const oneSnapshot=await read(oneKey);twoHourHourly=merge(oneSnapshot.candles).slice(-12);const emaResult=await updateEmaCache(oneKey,oneSnapshot.candles);if(emaResult.status==="failed")throw new Error("1H EMA cache failed during 2H live seed");if(loadedKey===key&&candles.length)render(candles,token,tf)}
     catch(error){onState({symbol,contract:c,timeframe:tf,status:"2h-live-seed-failed",error:String(error?.message||error)})}
    }
    subscribe();
@@ -1042,8 +1042,22 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    // Every symbol/timeframe selection must bypass the 60s latest-request throttle.
    await updateLatest(c,tf,token,true);
    if(!current(token)||!canWork())return false;
+   // A same-series in-flight request may have been started under an older selection token.
+   // Re-read and render its verified result under the current token if that request could not render.
+   if(loadedKey!==key){
+    const latestSnapshot=await read(key);
+    if(!current(token)||!canWork())return false;
+    const latestRows=merge(latestSnapshot.candles);
+    if(latestRows.length){
+     const latestEma=await readEmaSeries(key,latestRows,await getDB());
+     if(!current(token)||!canWork())return false;
+     frame?.contentWindow?.setVegasEmaCandles?.([],{});
+     candles=latestRows;loadedKey=key;complete=isHistorySnapshotVerified(latestSnapshot,latestRows,tf);
+     render(candles,token,tf,latestEma||null);
+    }
+   }
    startHistoryQueue(forceLatest);
-   return candles.length>0
+   return loadedKey===key&&candles.length>0
   }catch(e){if(current(token))onState({symbol,contract,timeframe,count:candles.length,historyComplete:complete,status:"cache-read-failed",error:String(e?.message||e)});return false}
  }
  async function refresh(){if(stopped||!contract||!canWork())return false;const key=keyOf(contract,timeframe);if(backfillJobs.has(key)||(queueRunning&&!completed.has(key)))return true;return updateLatest(contract,timeframe,selection,true)}
