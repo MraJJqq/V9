@@ -1,9 +1,9 @@
 (function(){
 "use strict";
 /* ============ 可调参数 ============ */
-var SPEED=Math.PI/60; // 巡航速度（弧度/秒）；整圈 120 秒；0 = 默认静止，仅拖动时运动
+var SPEED=.18;     // 原始滚动机制：巡航速度（弧度/秒）
 var OPACITY=.85;   // 整体透明度 0~1（逐卡设置，不会让整体重新合成）
-var SHOW=3.6;      // 正面可见范围（以卡片间距为单位，3.6 ≈ 7 张）
+var SHOW=3.6;      // 原始固定可见范围（以卡片间距为单位）
 var CURVE=.28;     // 两侧卡片上翘幅度（占高度比例）
 var FRICTION=1.8;  // 松手后回到巡航速度的快慢（越大停得越快）
 var FLING_MAX=5;   // 惯性最大速度（弧度/秒）
@@ -67,13 +67,10 @@ function layout(force){
   var nextWidth=vp.clientWidth,nextHeight=vp.clientHeight;
   if(!force&&nextWidth===Wd&&nextHeight===Hd)return;
   Wd=nextWidth;Hd=nextHeight;
-  /* 小屏减少可见卡片数量，优先保证卡片文字可读；卡片原始样式与交互不变。 */
-  SHOW=Wd<500?2.2:Wd<900?2.8:3.6;
   A=SHOW*step;
-  var maxCardW=Math.min(W,Math.max(112,Math.min(172,Wd/3.2)));
-  var maxCardH=Math.min(H,Math.max(58,Hd*.78));
-  bs=Math.min(maxCardW/W,maxCardH/H);
-  var cw=W*bs;
+  /* 恢复原始圆环布局计算；沿用 V9 卡片尺寸 172×100。 */
+  var cw=Math.min(Wd/7.6,Hd*1.6);
+  bs=cw/W;
   Rx=cw*1.08/step;
   Ry=CURVE*Hd/(1-Math.cos(A));
   x0=Wd/2-W/2;
@@ -89,8 +86,8 @@ function render(calm){
     var i=order[slot];
     var f=pos+slot*step;f-=TAU*Math.round(f/TAU);
     var a=f<0?-f:f,e=els[i];
-    if(a>=A){if(!hid[i]){hid[i]=1;op[i]=0;e.style.opacity=0;e.classList.remove("is-visible");e.style.pointerEvents="none"}continue}   // 背面：透明且不再更新
-    if(hid[i]){hid[i]=0;e.classList.add("is-visible");e.style.pointerEvents="auto";loadLogo(i);if(dirty[i])flush(i)}                           // 入场时文字已就绪
+    if(a>=A){if(!hid[i]){hid[i]=1;op[i]=0;e.style.opacity=0;e.style.pointerEvents="none"}continue}   // 背面：透明且不再更新
+    if(hid[i]){hid[i]=0;e.style.pointerEvents="auto";loadLogo(i);if(dirty[i])flush(i)}                           // 入场时文字已就绪
     else if(calm&&dirty[i])flush(i);
     var c=Math.cos(f);
     e.style.transform="translate3d("+(x0+Math.sin(f)*Rx).toFixed(1)+"px,"+(y0-(1-c)*Ry).toFixed(1)+"px,0) scale("+(bs*(.62+.38*c)).toFixed(3)+")";
@@ -110,6 +107,8 @@ function stop(){if(raf){cancelAnimationFrame(raf);raf=0}}
 function tick(ts){
   raf=0;
   if(!vis||document.hidden)return;
+  /* 恢复原始约 60FPS 节奏，避免高刷设备上过密执行整组卡片计算。 */
+  if(ts-last<14){raf=requestAnimationFrame(tick);return}
   var dt=(ts-last)/1000;dt=dt>.05?.05:dt<0?0:dt;last=ts;
   var target=paused?0:dir*SPEED;
   if(pid!==-1&&drag){
