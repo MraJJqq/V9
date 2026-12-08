@@ -184,7 +184,7 @@ async function refreshCardQuotes(){
  finally{if(quoteAbort===abort)quoteAbort=null;quoteBusy=false;}
 }
 let maintenanceOpened=false;
-function runKlineMaintenance(){if(destroyed||isRuntimeHidden())return;if(!maintenanceOpened){maintenanceOpened=true;void maintenance.run("open");return;}void maintenance.run()}
+function runKlineMaintenance(){if(destroyed||isRuntimeHidden())return;maintenanceOpened?maintenance.run():maintenance.run("open");maintenanceOpened=true}
 function startForegroundTimers(){if(destroyed||isRuntimeHidden())return;if(!foregroundInterval)foregroundInterval=lifecycle.interval(()=>{refreshCardQuotes();runKlineMaintenance();},300000);}
 function stopForegroundTimers(){foregroundInterval?.();foregroundInterval=null;quoteAbort?.abort();quoteAbort=null;}
 function suspendRuntime(){if(destroyed)return;interactionLocks.clear();if(interactionResumeTimer!==null){clearTimeout(interactionResumeTimer);interactionResumeTimer=null;}document.documentElement.classList.add("vegas-page-hidden");stopForegroundTimers();stopSymbolRotation();maintenance.suspend();}
