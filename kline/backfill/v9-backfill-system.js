@@ -264,7 +264,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
    return {...previousResult,skipped:true};
   }
   let forceFullHistoryAudit=forceFullScan;
-  const staged=await readAll(backDB,STAGING,"series",key);if(staged.length)await stageAndMerge(backDB,marketDB,key,tf,staged.map(({id,series,...row})=>row));let rawRows=[],rows=[],meta={};
+  const staged=await readAll(backDB,STAGING,"series",key);if(staged.length)await stageAndMerge(backDB,marketDB,key,tf,staged.map(({id,series,...row})=>row));let rawRows=[],rows=[],meta={},initialFingerprint="";
   await withKlineSeriesLock(key,async()=>{
    rawRows=await readAll(marketDB,ROWS,"series",key);
    rows=normalize(rawRows.map(({id,series,...r})=>r),tf);
@@ -277,6 +277,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
     await new Promise((resolve,reject)=>{let tx;try{tx=marketDB.transaction([ROWS,META],"readwrite")}catch(error){reject(error);return}const store=tx.objectStore(ROWS);for(const row of invalidRawRows)store.delete(row.id);const patch=structuralMismatch?{historyComplete:false,historyBoundaryReached:false,historyBoundaryStatus:"cache-integrity-mismatch",historyBoundaryProof:null,latestGapStatus:"pending",requestStatus:"cache-integrity-mismatch",cacheIntegrityStatus:"mismatch",structureVerified:false}:{cacheIntegrityStatus:"verified",structureVerified:true,cacheIntegrityIssues:[]};tx.objectStore(META).put({...meta,id:key,...patch,candleCount:rows.length,oldestTimestamp:rows[0]?.t??null,newestTimestamp:rows.at(-1)?.t??null,updatedAt:Date.now(),metadataReconciledAt:Date.now()});tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error||new Error("K-line metadata reconciliation failed"))});
     meta=await readOne(marketDB,META,key)||meta;
    }
+   initialFingerprint=(invalidRawRows.length||structuralMismatch)?"":fingerprintRows(rows);
   });
   if(Number.isFinite(task.historyCursor)&&rows.length&&rows[0].t!==task.historyCursor){
     emit({status:"backfill-cursor-reconciled",symbol,contract,timeframe:tf,savedCursor:task.historyCursor,actualOldestTimestamp:rows[0].t});
@@ -406,6 +407,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
    return {raw,rows:normalize(raw.map(({id,series,...row})=>row),tf),meta:metaValue};
   });
   const persisted=persistedSnapshot.rows,persistedMeta=persistedSnapshot.meta;
+  const dataChanged=!initialFingerprint||fingerprintRows(persisted)!==initialFingerprint;
   const persistedRowsValid=persistedSnapshot.raw.length===persisted.length&&persistedSnapshot.raw.every(row=>isValidCandle(row,tf)&&row.id===key+"|"+Number(row.t)&&row.series===key);
   if(!persistedRowsValid||persistedMeta?.candleCount!==persisted.length||persistedMeta?.oldestTimestamp!==(persisted[0]?.t??null)||persistedMeta?.newestTimestamp!==(persisted.at(-1)?.t??null))throw new Error("Persisted IndexedDB rows/metadata verification failed");
   let localExpected=rows.filter(row=>row.t<=expected);
@@ -419,7 +421,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
   // that state before asking the EMA controller to calculate and verify it.
   if(!boundary){
    await stageAndMerge(backDB,marketDB,key,tf,[],{historyBoundaryReached:false,historyComplete:false,historyBoundaryStatus:meta.historyBoundaryStatus||"not-yet-confirmed",latestGapStatus:"clear",requestStatus:"history-page-saved",lastError:null,...historyAuditPatch});
-   const emaCheck=await verifySeries(task);
+   const emaCheck=(dataChanged||previousResult?.emaVerified!==true)?await verifySeries(task):{emaVerified:true,emaUpdated:true};
    const emaDeferred=emaCheck?.deferred===true||emaCheck?.emaDeferred===true||emaCheck?.status==="deferred";
    if(!emaDeferred&&(emaCheck===false||(emaCheck&&typeof emaCheck==="object"&&(emaCheck.emaVerified===false||emaCheck.emaUpdated===false))))throw new Error("EMA cache verification failed after local-history scan");
    if(boundaryCandidatePending)return {boundaryPending:true,historyCursor:rows[0].t,symbol,contract,timeframe:tf,emaVerified:emaCheck===true||emaCheck?.emaVerified===true||emaCheck?.emaUpdated===true};
@@ -428,7 +430,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
   if(!boundaryProof||boundaryProof.seriesKey!==key||boundaryProof.timeframe!==tf||boundaryProof.oldestTimestamp!==rows[0].t)throw new Error("Historical boundary proof does not match the persisted series");
    const patch={historyBoundaryReached:true,historyBoundaryStatus:boundaryStatus,historyBoundaryProof:boundaryProof,historyBoundaryCandidate:null,historyComplete:true,latestGapStatus:"clear",requestStatus:"history-complete-verified",lastError:null,...historyAuditPatch};
   await stageAndMerge(backDB,marketDB,key,tf,[],patch);
-  const emaCheck=await verifySeries(task);
+  const emaCheck=(dataChanged||!meta.historyComplete||previousResult?.emaVerified!==true)?await verifySeries(task):{emaVerified:true,emaUpdated:true};
   if(emaCheck===false||(emaCheck&&typeof emaCheck==="object"&&(emaCheck.emaVerified===false||emaCheck.emaUpdated===false)))throw new Error("EMA cache verification failed after verified history boundary");
   return {symbol,contract,timeframe:tf,count:persisted.length,boundaryReached:true,cacheFingerprint:fingerprintRows(persisted),emaVerified:emaCheck===true||emaCheck?.emaVerified===true||emaCheck?.emaUpdated===true};
  }
