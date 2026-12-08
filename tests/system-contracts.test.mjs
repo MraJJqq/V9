@@ -259,7 +259,7 @@ test("EMA renders from available local history while backfill continues", async 
   const overlay = await readFile(new URL("../kline/v9-vegas-ema.js", import.meta.url), "utf8");
   const view = await readFile(new URL("../kline/v9-kline-view.js", import.meta.url), "utf8");
   assert.doesNotMatch(controller, /cloudDataBase|syncCloudSnapshot|cloudLoaded|cloudDataReady|market-data/);
-  assert.match(controller, /async function readEmaSeries\(key,rows,db\)/);
+  assert.match(controller, /async function readEmaSeries\(key,rows,db,verifyCalculation=false\)/);
   assert.match(controller, /function isEmaSourceReady\(snapshot,rows,tf,now=Date\.now\(\)\)/);
   assert.match(controller, /getEmaReadiness\(historyMeta,rows,tf\)==="unavailable"\)\{resolve\(null\);return\}/);
   assert.match(controller, /getEmaReadiness\(snapshot,sourceRows,tf\)==="unavailable"\)\{/);
