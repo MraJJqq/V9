@@ -8,6 +8,13 @@ const { INSTRUMENTS, GATE_CONTRACTS } = await import("../modules/shared/universe
 const root = new URL("../", import.meta.url);
 const source = path => readFile(new URL(path, root), "utf8");
 
+test("resume scans local K-line structure without bypassing the persisted 24-hour Gate source audit", async () => {
+  const backfill = await source("kline/backfill/v9-backfill-system.js");
+  assert.match(backfill, /let forceFullHistoryAudit=false;/);
+  assert.match(backfill, /if\(invalidRawRows\.length\|\|structuralMismatch\)\{\s*forceFullHistoryAudit=true;/);
+  assert.match(backfill, /Date\.now\(\)-meta\.fullHistoryGateVerifiedAt>=HISTORY_SOURCE_AUDIT_INTERVAL/);
+});
+
 test("legacy V6 viewport state migrates into the V9 key without being discarded", () => {
   const values = new Map([["vegas-v6-kline-viewport-v2", JSON.stringify({ version: 2, barW: 11, anchorTime: 1700000000, anchorOffset: 0.25 })]]);
   const storage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key) };
