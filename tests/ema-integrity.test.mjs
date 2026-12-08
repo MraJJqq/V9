@@ -126,3 +126,19 @@ test("EMA overlay never calculates or carries forward local fallback values", as
     "new EMA input must not inherit prior locally-held values");
   assert.match(setEmaValues[0], /EMA_DEFS\.every/);
 });
+
+test("EMA cache rows are signed and routine reads avoid redundant full-history recalculation", async () => {
+  const source = await readFile(new URL("../kline/gate-kline-controller.js", import.meta.url), "utf8");
+  assert.match(source, /EMA_VERSION=5/);
+  assert.match(source, /record\.valueSignature=emaRecordSignature\(record\)/);
+  assert.match(source, /output\.valueSignature=emaRecordSignature\(output\)/);
+  const read = source.match(/async function readEmaSeries\(key,rows,db,verifyCalculation=false\)\{[\\s\\S]*?\\n\}/);
+  assert.ok(read, "EMA cache reader must expose an explicit full-calculation verification mode");
+  assert.match(read[0], /record\?\.valueSignature!==emaRecordSignature\(record\)/);
+  assert.match(read[0], /if\(verifyCalculation\)\{[\\s\\S]*calculateEmaRows/);
+  const rebuild = source.match(/async function ensureEmaSeries\(key,rows,db\)\{[\\s\\S]*?\\n\}/);
+  assert.ok(rebuild);
+  assert.match(rebuild[0], /readEmaSeries\(key,rows,db,true\)/,
+    "full rebuild/reuse path must retain independent formula verification");
+});
+
