@@ -244,7 +244,10 @@ test("host, cards, timeframe and Logo retain their message integration contracts
   assert.match(runtime, /localStorage\.setItem\(STORAGE,saved\)/);
   assert.match(runtime, /vegas-v6-last-random-start/);
   assert.match(runtime, /event\.source===timeframeFrame\?\.contentWindow/);
-  assert.match(runtime, /localStorage\.setItem\(STORAGE,next\)/);
+  assert.match(runtime, /selected=await controller\.select\(item\.symbol,GATE_CONTRACTS\[item\.symbol\],next\.timeframe\)/);
+  assert.match(runtime, /if\(selected\)\{[\s\S]*?localStorage\.setItem\(STORAGE,timeframe\)/,
+    "timeframe preference is persisted only after the target series loads");
+  assert.doesNotMatch(runtime, /localStorage\.setItem\(STORAGE,next\)/);
   assert.match(runtime, /VEGAS_TIMEFRAME_CHANGE/);
   assert.match(runtime, /VEGAS_TIMEFRAME_INTERACTION/);
   assert.match(timeframe, /VEGAS_TIMEFRAME_CHANGE/);
@@ -298,7 +301,8 @@ test("EMA renders from available local history while backfill continues", async 
   assert.match(controller, /w\.setVegasEmaCandles\?\.\(emaRows,hasEma\?emaValues:null,preserveExisting\)/);
   assert.doesNotMatch(controller, /else if\(deferEma\)w\.setVegasEmaCandles\?\.\(\[\],\{\}\)/);
   assert.match(controller, /preserveExisting=!hasEma&&!!w\.canReuseVegasEmaCandles\?\.\(emaRows,allowLatestOpenChange\)/);
-  assert.match(controller, /if\(!sameSelectedSeries\)frame\?\.contentWindow\?\.setVegasEmaCandles\?\.\(\[\],\{\}\);render\(candles,token,tf,null,false,false\)/);
+  assert.match(controller, /if\(cachedRows\.length\)\{\s*if\(!sameSelectedSeries\)frame\?\.contentWindow\?\.setVegasEmaCandles\?\.\(\[\],\{\}\);\s*render\(candles,token,tf,null,false,false\)/);
+  assert.match(controller, /if\(loadedKey!==key\)\{[\s\S]*?const latestSnapshot=await read\(key\)/);
   assert.match(backfill, /if\(!boundary\)\{[\s\S]*?stageAndMerge\([\s\S]*?verifySeries\(task\)[\s\S]*?boundaryCandidatePending/);
   assert.match(controller, /function isClosedCandle\(/);
   assert.match(controller, /function calculateEmaRows\(/);
