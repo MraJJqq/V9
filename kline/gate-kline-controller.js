@@ -160,16 +160,20 @@ export function isHistorySnapshotVerified(meta,rows,tf,now=Date.now()){
   meta.candleCount===valid.length&&meta.oldestTimestamp===(valid[0]?.t??null)&&meta.newestTimestamp===(valid.at(-1)?.t??null)&&
   valid.length>0&&findCandleGaps(valid,tf).length===0&&hasLatestCoverage(valid,tf,now);
 }
+function isEmaSourceReady(snapshot,rows,tf,now=Date.now()){
+ const valid=normalize(rows,tf),oldestTimestamp=valid[0]?.t??null;
+ return !!snapshot&&snapshot.cacheMode==="indexeddb"&&valid.length>0&&
+  snapshot.candleCount===valid.length&&snapshot.oldestTimestamp===oldestTimestamp&&
+  snapshot.newestTimestamp===(valid.at(-1)?.t??null)&&
+  isHistoryCacheConsistent(snapshot,valid,tf)&&
+  findCandleGaps(valid,tf).length===0&&hasLatestCoverage(valid,tf,now);
+}
 function isEmaHistoryReady(snapshot,rows,tf,now=Date.now()){
  const valid=normalize(rows,tf),oldestTimestamp=valid[0]?.t??null;
- return !!snapshot&&snapshot.cacheMode==="indexeddb"&&snapshot.historyBoundaryReached===true&&
+ return isEmaSourceReady(snapshot,valid,tf,now)&&snapshot.historyBoundaryReached===true&&
   snapshot.historyComplete===true&&snapshot.latestGapStatus==="clear"&&
-  snapshot.candleCount===valid.length&&snapshot.oldestTimestamp===oldestTimestamp&&
-  snapshot.newestTimestamp===(valid.at(-1)?.t??null)&&valid.length>0&&
-  isHistoryCacheConsistent(snapshot,valid,tf)&&
   isValidHistoryBoundaryProof(snapshot.historyBoundaryProof,{key:snapshot.id,timeframe:tf,oldestTimestamp,status:snapshot.historyBoundaryStatus})&&
-  isHistorySnapshotVerified(snapshot,valid,tf,now)&&
-  findCandleGaps(valid,tf).length===0&&hasLatestCoverage(valid,tf,now);
+  isHistorySnapshotVerified(snapshot,valid,tf,now);
 }
 export function mergePendingWriteRows(previous,next){return {rows:merge(previous?.rows,next.rows),done:previous?previous.done===true&&next.done===true:next.done===true,status:next.status||previous?.status||"ok",error:next.error??previous?.error??null}};
 export function aggregate2H(rows,now=Date.now()){
@@ -251,7 +255,7 @@ async function readEmaSeries(key,rows,db){
   const done=()=>{
    if(finished||ready!==3)return;
    finished=true;
-   if(!isEmaHistoryReady(historyMeta,rows,tf)){resolve(null);return}
+   if(!isEmaSourceReady(historyMeta,rows,tf)){resolve(null);return}
    if(!meta||meta.version!==EMA_VERSION||meta.valid!==true||!hasCurrentEmaPeriods(meta)||meta.candleCount!==rows.length||
       meta.oldestTimestamp!==rows[0].t||meta.newestTimestamp!==rows[rows.length-1].t||
       meta.newestClose!==rows[rows.length-1].c||!sameCandleSnapshot(meta.newestCandleSnapshot,rows[rows.length-1])||
@@ -366,7 +370,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     if(!db)throw new Error("IndexedDB unavailable; EMA cannot be persisted");
     const tf=key.slice(key.lastIndexOf(":")+1),snapshot=await read(key),sourceRows=normalize(snapshot.candles||[],tf);
     if(snapshot.cacheMode!=="indexeddb"||!sourceRows.length)throw new Error("EMA rebuild requires the current persisted IndexedDB K-line series");
-    if(!isEmaHistoryReady(snapshot,sourceRows,tf)){
+    if(!isEmaSourceReady(snapshot,sourceRows,tf)){
      await new Promise((resolve,reject)=>{let tx;try{tx=db.transaction([META_STORE],"readwrite")}catch(error){reject(error);return}
       const store=tx.objectStore(META_STORE),req=store.get("ema|"+key);
       req.onsuccess=()=>{if(req.result)store.put({...req.result,valid:false,invalidatedAt:Date.now(),invalidationReason:"local-history-not-ready"})};
