@@ -828,7 +828,7 @@ test("keeps K-line updates available when IndexedDB read/write transactions fail
   }
 });
 
-test("EMA cache is withheld until exchange-boundary confirmation", async () => {
+test("EMA cache is provisionally built from sufficient contiguous local history before boundary confirmation", async () => {
   const contract = "SIM_EMA_RECOVERY_USDT", key = "gate-usdt:" + contract + ":1H";
   const current = Math.floor(Date.now() / 3600000) * 3600;
   const initial = Array.from({ length: 700 }, (_, index) => candle(current - (700 - index) * hour));
@@ -840,16 +840,15 @@ test("EMA cache is withheld until exchange-boundary confirmation", async () => {
   });
   try {
     await controller.select("SIM_EMA_RECOVERY", contract, "1H");
-    assert.equal(await readStore("seriesMeta", "ema|" + key), null,
-      "EMA metadata must not be created from partial local history");
-    assert.equal((await readSeries("emaRows", key)).length, 0,
-      "EMA rows must remain absent until the exchange boundary is proven");
+    const firstMeta = await readStore("seriesMeta", "ema|" + key);
+    assert.ok(firstMeta, "sufficient contiguous local history may produce provisional EMA metadata");
+    assert.equal((await readSeries("emaRows", key)).length, initial.length);
     const newlyBackfilled = candle(current - 701 * hour);
     rows = [newlyBackfilled, ...initial, candle(current)];
     await wait(controller.refresh());
-    assert.equal(await readStore("seriesMeta", "ema|" + key), null,
-      "adding more local candles without a boundary proof must still defer EMA");
-    assert.equal((await readSeries("emaRows", key)).length, 0);
+    const updatedMeta = await readStore("seriesMeta", "ema|" + key);
+    assert.ok(updatedMeta, "EMA remains available and is recalculated as older history is added");
+    assert.equal((await readSeries("emaRows", key)).length, rows.length);
   } finally {
     controller.destroy();
     globalThis.fetch = oldFetch;
@@ -1033,7 +1032,7 @@ test("does not rewrite unchanged candle rows during a latest refresh", async () 
   }
 });
 
-test("does not persist or reuse EMA cache across restarts without a boundary proof", async () => {
+test("verified provisional EMA cache is reusable across restarts when its local K-line source still matches", async () => {
   const contract = "SIM_EMA_REUSE_USDT", key = "gate-usdt:" + contract + ":1H";
   const current = Math.floor(Date.now() / 3600000) * 3600;
   const rows = Array.from({ length: 700 }, (_, index) => candle(current - (700 - index) * hour));
@@ -1048,13 +1047,13 @@ test("does not persist or reuse EMA cache across restarts without a boundary pro
   const second = createGateKlineController({ instruments, isHidden: () => false, enableHistoryBackfill: false });
   try {
     await first.select("SIM_EMA_REUSE", contract, "1H");
-    assert.equal(await readStore("seriesMeta", "ema|" + key), null);
-    assert.equal((await readSeries("emaRows", key)).length, 0);
+    assert.ok(await readStore("seriesMeta", "ema|" + key));
+    assert.equal((await readSeries("emaRows", key)).length, rows.length);
     first.destroy();
     await second.select("SIM_EMA_REUSE", contract, "1H");
-    assert.equal(await readStore("seriesMeta", "ema|" + key), null,
-      "restart must not reuse EMA calculated before exchange-boundary confirmation");
-    assert.equal((await readSeries("emaRows", key)).length, 0);
+    assert.ok(await readStore("seriesMeta", "ema|" + key),
+      "restart may reuse provisional EMA when all local source signatures still match");
+    assert.equal((await readSeries("emaRows", key)).length, rows.length);
   } finally {
     first.destroy();
     second.destroy();
