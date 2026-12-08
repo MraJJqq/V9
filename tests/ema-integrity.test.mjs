@@ -55,8 +55,17 @@ test("EMA calculation readiness requires a valid exchange-boundary proof", async
   assert.match(ready[0], /isHistorySnapshotVerified\(snapshot,valid,tf,now\)/);
   assert.match(ready[0], /findCandleGaps\(valid,tf\)\.length===0/);
   assert.match(ready[0], /hasLatestCoverage\(valid,tf,now\)/);
-  assert.match(source, /if\(!isEmaSourceReady\(historyMeta,rows,tf\)\)\{resolve\(null\);return\}/,
-    "contiguous local history may provide provisional EMA while the independent backfill continues");
+  const lifecycle = source.match(/export function getEmaReadiness\(snapshot,rows,tf,now=Date\.now\(\)\)\{[\s\S]*?\n\}/);
+  assert.ok(lifecycle, "all EMA consumers must share one readiness classifier");
+  assert.match(lifecycle[0], /isEmaSourceReady\(snapshot,rows,tf,now\)/);
+  assert.match(lifecycle[0], /isEmaHistoryReady\(snapshot,rows,tf,now\)/);
+  assert.match(lifecycle[0], /"unavailable"/);
+  assert.match(lifecycle[0], /"provisional"/);
+  assert.match(lifecycle[0], /"verified"/);
+  assert.match(source, /getEmaReadiness\(historyMeta,rows,tf\)==="unavailable"/,
+    "contiguous local history may provide provisional EMA while independent backfill continues");
+  assert.match(source, /getEmaReadiness\(snapshot,sourceRows,tf\)==="unavailable"/);
+  assert.match(source, /getEmaReadiness\(snapshot,rows,tf\)==="unavailable"/);
 });
 
 test("backfill defers EMA while the exchange-history boundary is unconfirmed", async () => {
