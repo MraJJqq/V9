@@ -76,7 +76,14 @@ function handleArrowKey(k){
   target=base+(k==='ArrowDown'?1:-1);vel=0;
 }
 addEventListener('keydown',function(e){
-  var k=e.key;if(k!=='ArrowUp'&&k!=='ArrowDown')return;
+  var k=e.key;
+  if(k==='ArrowLeft'||k==='ArrowRight'||e.code==='Space'){
+    e.preventDefault();
+    if(e.code==='Space'&&e.repeat)return;
+    parent.postMessage({type:'VEGAS_KEYBOARD_ACTION',key:e.code==='Space'?'Space':k,repeat:e.repeat},location.origin);
+    return;
+  }
+  if(k!=='ArrowUp'&&k!=='ArrowDown')return;
   e.preventDefault();handleArrowKey(k);
 });
 wheel.addEventListener('periodchange',function(e){pendingPeriod=e.detail});
