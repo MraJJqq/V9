@@ -17,7 +17,7 @@ var N=SYMS.length,W=172,H=100,TAU=Math.PI*2,step=TAU/N,A=SHOW*step;
 
 /* ---- 状态：全部用定长数组，运行中零分配 ---- */
 var ring=document.getElementById("ring"),vp=document.getElementById("vp");
-var els=[],pe=[],ce=[];
+var els=[],pe=[],ce=[],lastTransform=new Array(N).fill(null);
 var price=new Float64Array(N),open=new Float64Array(N),op=new Float64Array(N);
 var dirty=new Uint8Array(N),hid=new Uint8Array(N).fill(1),dn=new Int8Array(N).fill(-1);
 var lastPriceText=new Array(N).fill(null),lastChangeText=new Array(N).fill(null);
@@ -90,7 +90,8 @@ function render(calm){
     if(hid[i]){hid[i]=0;e.classList.add("is-visible");e.style.pointerEvents="auto";loadLogo(i);if(dirty[i])flush(i)}                           // 入场时文字已就绪
     else if(calm&&dirty[i])flush(i);
     var c=Math.cos(f);
-    e.style.transform="translate3d("+(x0+Math.sin(f)*Rx).toFixed(1)+"px,"+(y0-(1-c)*Ry).toFixed(1)+"px,0) scale("+(bs*(.62+.38*c)).toFixed(3)+")";
+    var transform="translate3d("+(x0+Math.sin(f)*Rx).toFixed(1)+"px,"+(y0-(1-c)*Ry).toFixed(1)+"px,0) scale("+(bs*(.62+.38*c)).toFixed(3)+")";
+    if(transform!==lastTransform[i]){e.style.transform=transform;lastTransform[i]=transform}
     var o=(1-a/A)*2.4;o=o>1?1:o;o=Math.round(o*OPACITY*40)/40;
     if(o!==op[i]){op[i]=o;e.style.opacity=o}
   }
