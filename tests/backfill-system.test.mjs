@@ -1,9 +1,18 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import "fake-indexeddb/auto";
-import { createV9BackfillSystem, fetchRange, isVerifiedHistoryBoundary, repairSparseRangeGaps } from "../kline/backfill/v9-backfill-system.js";
+import { createV9BackfillSystem, fetchRange, isVerifiedHistoryBoundary, repairSparseRangeGaps, shouldSkipTwoHourSourceCheck } from "../kline/backfill/v9-backfill-system.js";
 import { createGateKlineController, expectedLatestCandleTimestamp } from "../kline/gate-kline-controller.js";
 
+test("2H source audit skips only when the current 1H content fingerprint is unchanged",()=>{
+ const auditAt=123456789,fingerprint="12:abc:def",meta={twoHourSourceAuditAt:auditAt,twoHourSourceFingerprint:fingerprint,twoHourSourceFingerprintCount:12};
+ assert.equal(shouldSkipTwoHourSourceCheck(meta,auditAt,fingerprint,12),true,"identical 1H source fingerprint may reuse the prior audit");
+ assert.equal(shouldSkipTwoHourSourceCheck(meta,auditAt,"12:changed:def",12),false,"changed 1H OHLCV must force a fresh 2H comparison");
+ assert.equal(shouldSkipTwoHourSourceCheck(meta,auditAt,fingerprint,13),false,"changed 1H row count must force a fresh 2H comparison");
+ assert.equal(shouldSkipTwoHourSourceCheck({...meta,twoHourSourceAuditAt:auditAt-1},auditAt,fingerprint,12),false,"a newer Gate source audit must be checked");
+ assert.equal(shouldSkipTwoHourSourceCheck({...meta,twoHourSourceFingerprint:undefined},auditAt,fingerprint,12),false,"legacy audit metadata without a source fingerprint must be rechecked");
+ assert.equal(shouldSkipTwoHourSourceCheck(meta,auditAt,fingerprint,12,true),false,"forced verification must never be skipped");
+});
 const hour = 3600;
 test("historical completion requires a series-bound proof anchored to the actual oldest candle", () => {
  const key="gate-usdt:SIM_USDT:4H",tf="4H",oldest=14400;
