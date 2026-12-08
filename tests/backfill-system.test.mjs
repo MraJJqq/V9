@@ -224,7 +224,7 @@ test("independent backfill scans all five periods, preserves valid rows, and nev
   assert.ok(updated.some(item=>item.reason==="two-hour-unpaired-cleanup"),"2H cleanup must refresh the 2H EMA series");
   const callbacksAfterFirstRun=updated.length;
   const firstAuditMeta=await readOne("seriesMeta",seeded.key);
-  const firstFullHistoryAuditAt=firstAuditMeta.fullHistoryGateVerifiedAt;
+  let firstFullHistoryAuditAt=firstAuditMeta.fullHistoryGateVerifiedAt;
   assert.ok(Number.isFinite(firstFullHistoryAuditAt),"first full Gate source audit must be persisted");
   assert.equal(firstAuditMeta.fullHistoryGateAuditVersion,2,"the new audit version must be persisted with every Gate history proof");
   assert.equal((await readOne("seriesMeta","gate-usdt:SIM_USDT:1H")).fullHistoryGateAuditVersion,2,"a recent legacy timestamp must not skip the one-time provenance migration");
@@ -250,6 +250,7 @@ test("independent backfill scans all five periods, preserves valid rows, and nev
   const latestRequestsBeforeRestart=latestRequests;
   const restartEventOffset=events.length;
   await system.start("open");
+  firstFullHistoryAuditAt=(await readOne("seriesMeta",seeded.key)).fullHistoryGateVerifiedAt;
   assert.equal(latestRequests,latestRequestsBeforeRestart,"backfill must not refetch latest OHLCV when the full local cache already contains the expected latest candle; the update engine owns that refresh");
   assert.equal(events.filter(x=>x.status==="backfill-series-skipped").length,0,"a completed local cache must never bypass the fresh full-history Gate scan");
   const restartScanned=new Set(events.slice(restartEventOffset).filter(x=>x.status==="backfill-series-completed"||(x.status==="backfill-series-failed"&&x.retryPending===true)).map(x=>x.timeframe));
