@@ -249,7 +249,7 @@ test("independent backfill scans all five periods, preserves valid rows, and nev
   staleMetaDB.close();
   const latestRequestsBeforeRestart=latestRequests;
   const restartEventOffset=events.length;
-  await system.start();
+  await system.start("open");
   assert.equal(latestRequests,latestRequestsBeforeRestart,"backfill must not refetch latest OHLCV when the full local cache already contains the expected latest candle; the update engine owns that refresh");
   assert.equal(events.filter(x=>x.status==="backfill-series-skipped").length,0,"a completed local cache must never bypass the fresh full-history Gate scan");
   const restartScanned=new Set(events.slice(restartEventOffset).filter(x=>x.status==="backfill-series-completed"||(x.status==="backfill-series-failed"&&x.retryPending===true)).map(x=>x.timeframe));
