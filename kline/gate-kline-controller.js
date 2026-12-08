@@ -1018,15 +1018,21 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    await restoreEmaRepairTasks();
    const cached=await read(key);if(!current(token)||!canWork())return false;
    const cachedRows=merge(cached.candles);
-   if(cachedRows.length)candles=sameSelectedSeries?retainActiveRows(c,tf,cachedRows):cachedRows;
-   else if(!sameSelectedSeries)candles=[];
-   if(candles.length)loadedKey=key;else if(!sameSelectedSeries)loadedKey=null;
+   // Keep the currently displayed series intact until the target series has valid rows.
+   // Never relabel or render the previous series as the newly selected symbol/timeframe.
+   if(cachedRows.length){
+    candles=sameSelectedSeries?retainActiveRows(c,tf,cachedRows):cachedRows;
+    loadedKey=key;
+   }
    complete=cachedRows.length?isHistorySnapshotVerified(cached,cachedRows,tf):(sameSelectedSeries?previousComplete:false);
-   if(!sameSelectedSeries)frame?.contentWindow?.setVegasEmaCandles?.([],{});render(candles,token,tf,null,false,false);
-   onState({symbol,contract,timeframe,count:candles.length,historyComplete:complete,status:"cache-loaded"});
-   const cachedEma=await readEmaSeries(key,candles,await getDB());
+   if(cachedRows.length){
+    if(!sameSelectedSeries)frame?.contentWindow?.setVegasEmaCandles?.([],{});
+    render(candles,token,tf,null,false,false);
+   }
+   onState({symbol,contract,timeframe,count:cachedRows.length,historyComplete:complete,status:"cache-loaded"});
+   const cachedEma=cachedRows.length?await readEmaSeries(key,cachedRows,await getDB()):null;
    if(!current(token)||!canWork())return false;
-   if(candles.length)render(candles,token,tf,cachedEma||null);
+   if(cachedRows.length)render(candles,token,tf,cachedEma||null);
    if(tf==="2H"){
     try{const oneKey=keyOf(c,"1H"),hourlyLatest=await latest(c,8,"1H");if(!current(token)||!canWork())return false;await write(oneKey,hourlyLatest,false,"two-hour-live-seed");const oneSnapshot=await read(oneKey);twoHourHourly=merge(oneSnapshot.candles).slice(-12);const emaResult=await updateEmaCache(oneKey,oneSnapshot.candles);if(emaResult.status==="failed")throw new Error("1H EMA cache failed during 2H live seed");render(candles,token,tf)}
     catch(error){onState({symbol,contract:c,timeframe:tf,status:"2h-live-seed-failed",error:String(error?.message||error)})}
