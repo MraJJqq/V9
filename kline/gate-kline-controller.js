@@ -928,8 +928,8 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
      }
      const emaResult=await updateEmaCache(key,persistedRows);if(emaResult.status==="failed")throw new Error("Latest REST K-line EMA cache verification failed");const db=await getDB(),verifiedEma=emaResult.updated&&db?await verifyLatestEma(key,persistedRows,db):null;if(emaResult.updated&&!verifiedEma)throw new Error("Latest REST K-line EMA cache verification failed");
      if(isActive(c,tf)&&current(token)){
-      candles=persistedRows;loadedKey=key;complete=isHistorySnapshotVerified(persisted,persistedRows,tf);
-      if(verifiedEma)render(candles,token,tf,verifiedEma);
+      candles=retainActiveRows(c,tf,persistedRows);loadedKey=key;complete=isHistorySnapshotVerified(persisted,persistedRows,tf);
+      render(candles,token,tf,verifiedEma||null);
      }
      const emaReady=!!verifiedEma;
       onState({symbol,contract:c,timeframe:tf,count:persistedRows.length,historyComplete:complete,status:"latest-gap-repaired",emaVerified:emaReady,emaDeferred:emaResult.deferred||!emaReady});
@@ -955,11 +955,11 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
      if(emaResult.status==="failed"){
      const fallback=await read(key);
      if(fallback.cacheMode!=="memory")throw new Error("Latest K-line was saved but EMA persistence failed");
-     if(isActive(c,tf)&&current(token)){candles=retainActiveRows(c,tf,fallback.candles||repaired);loadedKey=key;}
+     if(isActive(c,tf)&&current(token)){candles=retainActiveRows(c,tf,fallback.candles||repaired);loadedKey=key;render(candles,token,tf,null);}
      onState({symbol,contract:c,timeframe:tf,count:repaired.length,status:"latest-gap-repaired",cacheMode:"memory",durable:false,emaVerified:false,repairPending:true});
      return true;
     }
-    const emaDB=await getDB(),verifiedEma=emaResult.updated&&emaDB?await verifyLatestEma(key,repaired,emaDB):null;if(emaResult.updated&&!verifiedEma)throw new Error("Latest REST K-line EMA cache verification failed");if(isActive(c,tf)&&current(token)){candles=retainActiveRows(c,tf,repaired);loadedKey=key;const snapshot=await read(key);complete=isHistorySnapshotVerified(snapshot,candles,tf);if(verifiedEma)render(candles,token,tf,verifiedEma,emaResult.deferred);}
+    const emaDB=await getDB(),verifiedEma=emaResult.updated&&emaDB?await verifyLatestEma(key,repaired,emaDB):null;if(emaResult.updated&&!verifiedEma)throw new Error("Latest REST K-line EMA cache verification failed");if(isActive(c,tf)&&current(token)){candles=retainActiveRows(c,tf,repaired);loadedKey=key;const snapshot=await read(key);complete=isHistorySnapshotVerified(snapshot,candles,tf);render(candles,token,tf,verifiedEma||null,emaResult.deferred);}
     let clearedLatestTask=false;
     try{clearedLatestTask=await clearRepairTask(key,"latest")}catch(error){onState({status:"repair-task-cleanup-failed",key,error:String(error?.message||error)})}
     if(clearedLatestTask){failed.delete(key);retryAttempts.delete(key);retryDueAt.delete(key)}
