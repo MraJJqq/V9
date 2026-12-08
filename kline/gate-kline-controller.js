@@ -257,7 +257,7 @@ async function readEmaSeries(key,rows,db){
   const done=()=>{
    if(finished||ready!==3)return;
    finished=true;
-   if(!isEmaSourceReady(historyMeta,rows,tf)){resolve(null);return}
+   if(!isEmaHistoryReady(historyMeta,rows,tf)){resolve(null);return}
    if(!meta||meta.version!==EMA_VERSION||meta.valid!==true||!hasCurrentEmaPeriods(meta)||meta.candleCount!==rows.length||
       meta.oldestTimestamp!==rows[0].t||meta.newestTimestamp!==rows[rows.length-1].t||
       meta.newestClose!==rows[rows.length-1].c||!sameCandleSnapshot(meta.newestCandleSnapshot,rows[rows.length-1])||
@@ -372,7 +372,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     if(!db)throw new Error("IndexedDB unavailable; EMA cannot be persisted");
     const tf=key.slice(key.lastIndexOf(":")+1),snapshot=await read(key),sourceRows=normalize(snapshot.candles||[],tf);
     if(snapshot.cacheMode!=="indexeddb"||!sourceRows.length)throw new Error("EMA rebuild requires the current persisted IndexedDB K-line series");
-    if(!isEmaSourceReady(snapshot,sourceRows,tf)){
+    if(!isEmaHistoryReady(snapshot,sourceRows,tf)){
      await new Promise((resolve,reject)=>{let tx;try{tx=db.transaction([META_STORE],"readwrite")}catch(error){reject(error);return}
       const store=tx.objectStore(META_STORE),req=store.get("ema|"+key);
       req.onsuccess=()=>{if(req.result)store.put({...req.result,valid:false,invalidatedAt:Date.now(),invalidationReason:"local-history-not-ready"})};
@@ -961,7 +961,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   const key=keyOf(nextContract,tf),snapshot=await read(key),rows=merge(snapshot.candles||[]);
   // EMA handoff requires a contiguous, current local series and independent
   // cache verification. Exchange-boundary completion remains a separate status.
-  if(!isEmaSourceReady(snapshot,rows,tf)){
+  if(!isEmaHistoryReady(snapshot,rows,tf)){
    if(contract===nextContract&&timeframe===tf){
     candles=rows;loadedKey=key;complete=false;
     render(rows,selection,tf,null,true);
