@@ -1013,12 +1013,10 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    else if(!sameSelectedSeries)candles=[];
    if(candles.length)loadedKey=key;else if(!sameSelectedSeries)loadedKey=null;
    complete=cachedRows.length?isHistorySnapshotVerified(cached,cachedRows,tf):(sameSelectedSeries?previousComplete:false);
-   if(!sameSelectedSeries)frame?.contentWindow?.setVegasEmaCandles?.([] ,{});
+   if(!sameSelectedSeries)frame?.contentWindow?.setVegasEmaCandles?.([],{});
    render(candles,token,tf,null,false,false);
    onState({symbol,contract,timeframe,count:candles.length,historyComplete:complete,status:"cache-loaded"});
    const cachedEma=await readEmaSeries(key,candles,await getDB());
-   onState({symbol,contract,timeframe,count:candles.length,historyComplete:complete,status:"cache-loaded"});
-   const cachedEma=await readEmaSeries(keyOf(c,tf),candles,await getDB());
    if(!current(token)||!canWork())return false;
    if(candles.length)render(candles,token,tf,cachedEma||null);
    if(tf==="2H"){
