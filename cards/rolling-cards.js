@@ -99,7 +99,7 @@ function render(calm){
   }
 }
 
-/* ---- 主循环：有事才跑，最高 60fps，静止时完全停止 ---- */
+/* ---- 主循环：有事才跑，跟随设备刷新率，静止时完全停止 ---- */
 var vel=0,dir=1,vis=true,raf=0,last=0,drag=false;
 var paused=SPEED===0||matchMedia("(prefers-reduced-motion: reduce)").matches;
 var pid=-1,lx=0,cx=0,sx=0,lastTap=0,tapSymbol=null,lastTouchEnd=0;
@@ -110,7 +110,6 @@ function stop(){if(raf){cancelAnimationFrame(raf);raf=0}}
 function tick(ts){
   raf=0;
   if(!vis||document.hidden)return;
-  if(ts-last<14){raf=requestAnimationFrame(tick);return}   // 120Hz 屏幕降到 60fps
   var dt=(ts-last)/1000;dt=dt>.05?.05:dt<0?0:dt;last=ts;
   var target=paused?0:dir*SPEED;
   if(pid!==-1&&drag){
