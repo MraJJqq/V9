@@ -107,7 +107,7 @@ test("restored five-period wheel keeps its original geometry, transparent surfac
   assert.match(html, /VEGAS_TIMEFRAME_CHANGE/);
   assert.match(html, /VEGAS_TIMEFRAME_INTERACTION/);
   assert.match(html, /VEGAS_TIMEFRAME_SET/);
-    assert.match(html, /if\(moving\)raf=requestAnimationFrame\(tick\);else\s*\{pos=target;vel=0\}/);
+    assert.match(html, /if\(moving\)raf=requestAnimationFrame\(tick\);else if\(target!==null\)\{pos=target;vel=0\}/);
   assert.match(full, /--v9-timeframe-ch:clamp\(34px,7vmin,72px\)/);
   assert.match(full, /#timeframe-frame\{[^}]*left:calc\(2\.5vw \+ var\(--v9-safe-left\)\)!important[^}]*bottom:calc\(5dvh \+ var\(--v9-safe-bottom\)\)!important[^}]*z-index:2000!important/);
   assert.match(full, /@supports not\(height:100dvh\)\{#timeframe-frame\{bottom:calc\(5vh \+ var\(--v9-safe-bottom\)\)!important\}\}/);
