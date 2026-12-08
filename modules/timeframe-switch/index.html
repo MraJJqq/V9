@@ -22,7 +22,7 @@ var wheel=document.getElementById('wheel');
 var cards=P.map(function(t){var d=document.createElement('div');d.className='card';d.textContent=t;wheel.appendChild(d);return d});
 var pos=0,vel=0,target=null,drag=false,lastY=0,lastT=0,moved=0,tapCard=-1,idle=0,ch=40,pitch=50,cur=0;
 function measure(){ch=cards[0].offsetHeight||40;pitch=ch*1.22}
-measure();addEventListener('resize',measure);addEventListener('orientationchange',function(){setTimeout(measure,150)});if(window.ResizeObserver)new ResizeObserver(measure).observe(cards[0]);
+measure();addEventListener('resize',function(){measure();wake()});addEventListener('orientationchange',function(){setTimeout(function(){measure();wake()},150)});if(window.ResizeObserver)new ResizeObserver(function(){measure();wake()}).observe(cards[0]);
 function wrap(p){return((p+2.5)%5+5)%5-2.5}
 function render(){
   for(var i=0;i<N;i++){
@@ -38,7 +38,8 @@ function render(){
   var idx=((Math.round(pos)%N)+N)%N;
   if(idx!==cur){cur=idx;wheel.dispatchEvent(new CustomEvent('periodchange',{detail:RAW[idx],bubbles:true}))}
 }
-var last=performance.now(),pendingPeriod=null;
+var last=performance.now(),pendingPeriod=null,raf=0;
+function wake(){if(!raf){last=performance.now();raf=requestAnimationFrame(tick)}}
 function tick(now){
   var dt=Math.min(32,now-last)/16.67;last=now;
   if(!drag){
@@ -50,30 +51,31 @@ function tick(now){
   if(!drag&&target!==null&&Math.abs(target-pos)<0.0003&&Math.abs(vel)<0.0003&&pendingPeriod!==null){
     parent.postMessage({type:'VEGAS_TIMEFRAME_CHANGE',timeframe:pendingPeriod},location.origin);pendingPeriod=null;
   }
-  requestAnimationFrame(tick);
+  var moving=drag||(target===null&&Math.abs(vel)>=0.005)||(target!==null&&(Math.abs(target-pos)>=0.0003||Math.abs(vel)>=0.0003));
+  if(moving)raf=requestAnimationFrame(tick);else if(target!==null){pos=target;vel=0}
 }
 cards.forEach(function(c,i){c.addEventListener('pointerdown',function(){tapCard=i})});
 wheel.addEventListener('pointerdown',function(e){wheel.setPointerCapture(e.pointerId);drag=true;target=null;vel=0;lastY=e.clientY;lastT=performance.now();moved=0;wheel.style.cursor='grabbing'});
 wheel.addEventListener('pointermove',function(e){
   if(!drag)return;var dy=e.clientY-lastY,now=performance.now(),dt=Math.max(1,now-lastT);
-  var d=-dy/pitch*0.8;pos+=d;moved+=Math.abs(dy);vel=vel*0.6+(d/dt*16.67)*0.4;lastY=e.clientY;lastT=now;
+  var d=-dy/pitch*0.8;pos+=d;moved+=Math.abs(dy);vel=vel*0.6+(d/dt*16.67)*0.4;lastY=e.clientY;lastT=now;wake();
 });
 function end(){
   if(!drag)return;drag=false;wheel.style.cursor='grab';
   if(moved<6&&tapCard>=0){target=pos+wrap(tapCard-pos);vel=0}
   else{vel=Math.max(-0.22,Math.min(0.22,vel));target=null}
-  tapCard=-1;
+  tapCard=-1;wake();
 }
 wheel.addEventListener('pointerup',end);wheel.addEventListener('pointercancel',end);
 wheel.addEventListener('wheel',function(e){
   e.preventDefault();target=null;pos+=e.deltaY*0.0025;vel=0;
-  clearTimeout(idle);idle=setTimeout(function(){target=Math.round(pos)},90);
+  clearTimeout(idle);wake();idle=setTimeout(function(){target=Math.round(pos);wake()},90);
 },{passive:false});
 function handleArrowKey(k){
   if(k!=='ArrowUp'&&k!=='ArrowDown')return;
   if(drag)return;
   var base=target!==null?target:Math.round(pos);
-  target=base+(k==='ArrowDown'?1:-1);vel=0;
+  target=base+(k==='ArrowDown'?1:-1);vel=0;wake();
 }
 addEventListener('keydown',function(e){
   var k=e.key;if(k!=='ArrowUp'&&k!=='ArrowDown')return;
@@ -91,7 +93,7 @@ window.addEventListener('message',function(e){
 });
 wheel.addEventListener('pointerdown',function(){parent.postMessage({type:'VEGAS_TIMEFRAME_INTERACTION',active:true},location.origin)},true);
 ['pointerup','pointercancel','lostpointercapture'].forEach(function(type){wheel.addEventListener(type,function(){parent.postMessage({type:'VEGAS_TIMEFRAME_INTERACTION',active:false},location.origin)},true)});
-requestAnimationFrame(tick);
+render();
 })();
 </script>
 </body>
