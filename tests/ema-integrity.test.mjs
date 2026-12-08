@@ -17,6 +17,14 @@ test("all seven EMA periods use SMA seed and the standard recursive EMA formula"
   }
 });
 
+test("shorter EMA periods are not blocked by the longest configured period", async () => {
+  const source = await readFile(new URL("../kline/gate-kline-controller.js", import.meta.url), "utf8");
+  const readiness = source.match(/function isEmaSourceReady\(snapshot,rows,tf,now=Date\.now\(\)\)\{[\s\S]*?\n\}/);
+  assert.ok(readiness, "local EMA readiness predicate must exist");
+  assert.match(readiness[0], /closedCount>=Math\.min\(\.\.\.EMA_PERIODS\)/);
+  assert.doesNotMatch(readiness[0], /closedCount>=Math\.max\(\.\.\.EMA_PERIODS\)/);
+});
+
 test("REST render cannot mistake a boolean verification flag for EMA value arrays", async () => {
   const source = await readFile(new URL("../kline/gate-kline-controller.js", import.meta.url), "utf8");
   assert.match(source, /hasEma=!!emaValues&&typeof emaValues==="object"&&!Array\.isArray\(emaValues\)/);
