@@ -272,6 +272,11 @@ test("independent backfill scans all five periods, preserves valid rows, and nev
   await system.start();
   assert.equal(updated.length,callbacksAfterRestart,"once 2H orphan rows are removed, unchanged history must not trigger another EMA refresh");
   assert.equal(verifyCalls-verifyCallsAfterRestart,0,"routine patrols with unchanged verified rows must skip redundant EMA handoffs");
+  const resumeEventOffset=events.length;
+  system.suspend();
+  await system.resume();
+  const resumedSkips=new Set(events.slice(resumeEventOffset).filter(event=>event.status==="backfill-series-scan-skipped").map(event=>event.timeframe));
+  assert.equal(resumedSkips.size,5,"a normal page resume must reuse all five fresh local integrity proofs without rescanning their full histories");
   assert.equal((await readOne("seriesMeta",seeded.key)).fullHistoryGateVerifiedAt,firstFullHistoryAuditAt,"unchanged full Gate history must not be downloaded again on every patrol");
   const oneDayAgo=Date.now()-25*60*60*1000;
   const timedAuditDB=await openMarketDB();
