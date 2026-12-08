@@ -171,7 +171,7 @@ function isEmaSourceReady(snapshot,rows,tf,now=Date.now()){
 }
 function isEmaHistoryReady(snapshot,rows,tf,now=Date.now()){
  const valid=normalize(rows,tf),oldestTimestamp=valid[0]?.t??null;
- return isEmaSourceReady(snapshot,valid,tf,now)&&snapshot.historyBoundaryReached===true&&
+ return !!snapshot&&snapshot.cacheMode==="indexeddb"&&isEmaSourceReady(snapshot,valid,tf,now)&&snapshot.historyBoundaryReached===true&&
   snapshot.historyComplete===true&&snapshot.latestGapStatus==="clear"&&
   isValidHistoryBoundaryProof(snapshot.historyBoundaryProof,{key:snapshot.id,timeframe:tf,oldestTimestamp,status:snapshot.historyBoundaryStatus})&&
   isHistorySnapshotVerified(snapshot,valid,tf,now);
