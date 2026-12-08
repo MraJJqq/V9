@@ -8,11 +8,13 @@ const { INSTRUMENTS, GATE_CONTRACTS } = await import("../modules/shared/universe
 const root = new URL("../", import.meta.url);
 const source = path => readFile(new URL(path, root), "utf8");
 
-test("resume scans local K-line structure without bypassing the persisted 24-hour Gate source audit", async () => {
+test("resume reuses fresh local integrity proofs and preserves the persisted 24-hour Gate source audit", async () => {
   const backfill = await source("kline/backfill/v9-backfill-system.js");
   assert.match(backfill, /let forceFullHistoryAudit=forceSourceAudit;/);
   assert.match(backfill, /if\(invalidRawRows\.length\|\|structuralMismatch\)\{\s*forceFullHistoryAudit=true;/);
   assert.match(backfill, /Date\.now\(\)-meta\.fullHistoryGateVerifiedAt>=HISTORY_SOURCE_AUDIT_INTERVAL/);
+  assert.match(backfill, /if\(!forceFullScan&&routineProofFresh\)/);
+  assert.match(backfill, /function resume\(\)[\s\S]*?start\("scheduled"\)/);
 });
 
 test("legacy V6 viewport state migrates into the V9 key without being discarded", () => {
@@ -64,6 +66,8 @@ test("cards expose only batch quote updates and direct card ordering", async () 
   assert.doesNotMatch(cards, /VEGAS_SET_CARD_ORDER/);
   assert.match(cards, /VEGAS_CARD_INTERACTION/);
   assert.match(cards, /VEGAS_CARD_SELECT/);
+  assert.match(cards, /lastTransform=new Array\(N\)\.fill\(null\)/);
+  assert.match(cards, /if\(transform!==lastTransform\[i\]\)\{e\.style\.transform=transform;lastTransform\[i\]=transform\}/);
 });
 
 test("background is an independent system and preserves current visual baseline", async () => {
@@ -103,6 +107,9 @@ test("restored five-period wheel keeps its original geometry, transparent surfac
   assert.match(html, /VEGAS_TIMEFRAME_CHANGE/);
   assert.match(html, /VEGAS_TIMEFRAME_INTERACTION/);
   assert.match(html, /VEGAS_TIMEFRAME_SET/);
+  assert.match(html, /function wake\(\)\{if\(!raf\)\{last=performance\.now\(\);raf=requestAnimationFrame\(tick\)\}\}/);
+  assert.match(html, /if\(moving\)raf=requestAnimationFrame\(tick\)/);
+  assert.doesNotMatch(html, /requestAnimationFrame\(tick\);\s*\}\)\(\)/);
   assert.match(full, /--v9-timeframe-ch:clamp\(34px,7vmin,72px\)/);
   assert.match(full, /#timeframe-frame\{[^}]*left:calc\(2\.5vw \+ var\(--v9-safe-left\)\)!important[^}]*bottom:calc\(5dvh \+ var\(--v9-safe-bottom\)\)!important[^}]*z-index:2000!important/);
   assert.match(full, /@supports not\(height:100dvh\)\{#timeframe-frame\{bottom:calc\(5vh \+ var\(--v9-safe-bottom\)\)!important\}\}/);
