@@ -909,7 +909,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
       candles=persistedRows;loadedKey=key;complete=isHistorySnapshotVerified(persisted,persistedRows,tf);
       if(verifiedEma)render(candles,token,tf,verifiedEma);
      }
-     const emaReady=isEmaHistoryReady(persisted,persistedRows,tf);
+     const emaReady=!!verifiedEma;
       onState({symbol,contract:c,timeframe:tf,count:persistedRows.length,historyComplete:complete,status:"latest-gap-repaired",emaVerified:emaReady,emaDeferred:emaResult.deferred||!emaReady});
     }catch(error){
      const message=String(error?.message||error);
@@ -961,7 +961,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   const key=keyOf(nextContract,tf),snapshot=await read(key),rows=merge(snapshot.candles||[]);
   // EMA handoff requires a contiguous, current local series and independent
   // cache verification. Exchange-boundary completion remains a separate status.
-  if(!isEmaHistoryReady(snapshot,rows,tf)){
+  if(!isEmaSourceReady(snapshot,rows,tf)){
    if(contract===nextContract&&timeframe===tf){
     candles=rows;loadedKey=key;complete=false;
     render(rows,selection,tf,null,true);
