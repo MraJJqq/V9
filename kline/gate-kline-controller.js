@@ -163,7 +163,7 @@ export function isHistorySnapshotVerified(meta,rows,tf,now=Date.now()){
 function isEmaSourceReady(snapshot,rows,tf,now=Date.now()){
  const valid=normalize(rows,tf),oldestTimestamp=valid[0]?.t??null;
  const closedCount=valid.reduce((count,row)=>count+(isClosedCandle(row,tf)?1:0),0);
- return !!snapshot&&snapshot.cacheMode==="indexeddb"&&closedCount>=Math.max(...EMA_PERIODS)&&
+ return !!snapshot&&snapshot.cacheMode==="indexeddb"&&closedCount>=Math.min(...EMA_PERIODS)&&
   snapshot.candleCount===valid.length&&snapshot.oldestTimestamp===oldestTimestamp&&
   snapshot.newestTimestamp===(valid.at(-1)?.t??null)&&
   isHistoryCacheConsistent(snapshot,valid,tf)&&
