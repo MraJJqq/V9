@@ -17,6 +17,14 @@ test("all seven EMA periods use SMA seed and the standard recursive EMA formula"
   }
 });
 
+test("shorter EMA periods are not blocked by the longest configured period", async () => {
+  const source = await readFile(new URL("../kline/gate-kline-controller.js", import.meta.url), "utf8");
+  const readiness = source.match(/function isEmaSourceReady\(snapshot,rows,tf,now=Date\.now\(\)\)\{[\s\S]*?\n\}/);
+  assert.ok(readiness, "local EMA readiness predicate must exist");
+  assert.match(readiness[0], /closedCount>=Math\.min\(\.\.\.EMA_PERIODS\)/);
+  assert.doesNotMatch(readiness[0], /closedCount>=Math\.max\(\.\.\.EMA_PERIODS\)/);
+});
+
 test("REST render cannot mistake a boolean verification flag for EMA value arrays", async () => {
   const source = await readFile(new URL("../kline/gate-kline-controller.js", import.meta.url), "utf8");
   assert.match(source, /hasEma=!!emaValues&&typeof emaValues==="object"&&!Array\.isArray\(emaValues\)/);
@@ -39,6 +47,7 @@ test("diagnostics validate EMA record identity, closed-source signature and late
   assert.match(source, /sameCandleSnapshot\(emaMeta\.newestCandleSnapshot,rows\.at\(-1\)\)/);
   assert.match(source, /emaMeta\.closedSourceSignature===closedEmaSourceSignature\(rows,task\.timeframe\)/);
   assert.match(source, /record\.id!==task\.key\+\"\|\"\+candle\.t\|\|record\.series!==task\.key/);
+  assert.match(source, /record\.valueSignature!==emaRecordSignature\(record\)/);
 });
 
 
@@ -55,7 +64,17 @@ test("EMA calculation readiness requires a valid exchange-boundary proof", async
   assert.match(ready[0], /isHistorySnapshotVerified\(snapshot,valid,tf,now\)/);
   assert.match(ready[0], /findCandleGaps\(valid,tf\)\.length===0/);
   assert.match(ready[0], /hasLatestCoverage\(valid,tf,now\)/);
-  assert.match(source, /if\(!isEmaSourceReady\(historyMeta,rows,tf\)\)\{resolve\(null\);return\}/);
+  const lifecycle = source.match(/export function getEmaReadiness\(snapshot,rows,tf,now=Date\.now\(\)\)\{[\s\S]*?\n\}/);
+  assert.ok(lifecycle, "all EMA consumers must share one readiness classifier");
+  assert.match(lifecycle[0], /isEmaSourceReady\(snapshot,rows,tf,now\)/);
+  assert.match(lifecycle[0], /isEmaHistoryReady\(snapshot,rows,tf,now\)/);
+  assert.match(lifecycle[0], /"unavailable"/);
+  assert.match(lifecycle[0], /"provisional"/);
+  assert.match(lifecycle[0], /"verified"/);
+  assert.match(source, /getEmaReadiness\(historyMeta,rows,tf\)==="unavailable"/,
+    "contiguous local history may provide provisional EMA while independent backfill continues");
+  assert.match(source, /getEmaReadiness\(snapshot,sourceRows,tf\)==="unavailable"/);
+  assert.match(source, /getEmaReadiness\(snapshot,rows,tf\)==="unavailable"/);
 });
 
 test("backfill defers EMA while the exchange-history boundary is unconfirmed", async () => {
@@ -108,3 +127,19 @@ test("EMA overlay never calculates or carries forward local fallback values", as
     "new EMA input must not inherit prior locally-held values");
   assert.match(setEmaValues[0], /EMA_DEFS\.every/);
 });
+
+test("EMA cache rows are signed and routine reads avoid redundant full-history recalculation", async () => {
+  const source = await readFile(new URL("../kline/gate-kline-controller.js", import.meta.url), "utf8");
+  assert.match(source, /EMA_VERSION=5/);
+  assert.match(source, /record\.valueSignature=emaRecordSignature\(record\)/);
+  assert.match(source, /output\.valueSignature=emaRecordSignature\(output\)/);
+  const read = source.match(/async function readEmaSeries\(key,rows,db,verifyCalculation=false\)\{[\s\S]*?\n\}/);
+  assert.ok(read, "EMA cache reader must expose an explicit full-calculation verification mode");
+  assert.match(read[0], /record\?\.valueSignature!==emaRecordSignature\(record\)/);
+  assert.match(read[0], /if\(verifyCalculation\)\{[\s\S]*calculateEmaRows/);
+  const rebuild = source.match(/async function ensureEmaSeries\(key,rows,db\)\{[\s\S]*?\n\}/);
+  assert.ok(rebuild);
+  assert.match(rebuild[0], /readEmaSeries\(key,rows,db,true\)/,
+    "full rebuild/reuse path must retain independent formula verification");
+});
+

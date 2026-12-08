@@ -259,10 +259,10 @@ test("EMA renders from available local history while backfill continues", async 
   const overlay = await readFile(new URL("../kline/v9-vegas-ema.js", import.meta.url), "utf8");
   const view = await readFile(new URL("../kline/v9-kline-view.js", import.meta.url), "utf8");
   assert.doesNotMatch(controller, /cloudDataBase|syncCloudSnapshot|cloudLoaded|cloudDataReady|market-data/);
-  assert.match(controller, /async function readEmaSeries\(key,rows,db\)/);
+  assert.match(controller, /async function readEmaSeries\(key,rows,db,verifyCalculation=false\)/);
   assert.match(controller, /function isEmaSourceReady\(snapshot,rows,tf,now=Date\.now\(\)\)/);
-  assert.match(controller, /if\(!isEmaSourceReady\(historyMeta,rows,tf\)\)\{resolve\(null\);return\}/);
-  assert.match(controller, /if\(!isEmaSourceReady\(snapshot,sourceRows,tf\)\)\{/);
+  assert.match(controller, /getEmaReadiness\(historyMeta,rows,tf\)==="unavailable"\)\{resolve\(null\);return\}/);
+  assert.match(controller, /getEmaReadiness\(snapshot,sourceRows,tf\)==="unavailable"\)\{/);
   assert.match(controller, /timezone=utc8/);
   assert.match(controller, /if\(timeframe==="D"\)return;sendSubscription\("subscribe",next\)/);
   assert.match(controller, /expectedInterval=INTERVALS\[timeframe\]/);
@@ -352,7 +352,7 @@ test("K-line realtime writes and historical backfill share one per-series coordi
 test("historical candle mutations invalidate EMA metadata until a verified rebuild", async () => {
   const controller = await source("kline/gate-kline-controller.js");
   const backfill = await source("kline/backfill/v9-backfill-system.js");
-  assert.match(controller, /EMA_VERSION=4/);
+  assert.match(controller, /EMA_VERSION=5/);
   assert.match(controller, /newestCandleSnapshot:candleSnapshot\(rows\[rows\.length-1\]\)/);
   assert.match(controller, /meta\.closedSourceSignature!==closedEmaSourceSignature\(rows,tf\)/);
   assert.match(controller, /meta\.valid!==true/);
@@ -390,7 +390,7 @@ test("each foreground K-line refresh scans all local history while Gate source r
   const runtime = await source("modules/v9-runtime.js");
   const backfill = await source("kline/backfill/v9-backfill-system.js");
   const html = await source("index.html");
-  assert.match(html, /modules\/v9-runtime\.js\?v=v9-20261207-09/);
+  assert.match(html, /modules\/v9-runtime\.js\?v=v9-20261208-01/);
   const timer = runtime.slice(runtime.indexOf("function startForegroundTimers()"), runtime.indexOf("function stopForegroundTimers()"));
   assert.match(timer, /runKlineMaintenance\(\)/);
   const fullHistoryCheck = backfill.slice(backfill.indexOf("async function runTask("), backfill.indexOf("async function runTaskWithSeriesLease("));

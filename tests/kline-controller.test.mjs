@@ -855,6 +855,37 @@ test("EMA cache is provisionally built from sufficient contiguous local history 
   }
 });
 
+test("EMA row signature detects persisted value corruption and rebuilds the series", async () => {
+  const contract = "SIM_EMA_ROW_SIGNATURE_USDT", key = "gate-usdt:" + contract + ":1H";
+  const current = Math.floor(Date.now() / 3600000) * 3600;
+  const rows = Array.from({ length: 700 }, (_, index) => candle(current - (700 - index) * hour));
+  const oldFetch = globalThis.fetch;
+  globalThis.fetch = async () => response(rows);
+  const controller = createGateKlineController({ instruments: [], isHidden: () => false, enableHistoryBackfill: false });
+  try {
+    await controller.select("SIM_EMA_ROW_SIGNATURE", contract, "1H");
+    const id = key + "|" + rows[350].t;
+    const original = await readStore("emaRows", id);
+    assert.ok(original?.valueSignature, "new EMA records must persist a value signature");
+    const db = await openTestDB();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(["emaRows"], "readwrite"), store = tx.objectStore("emaRows"), request = store.get(id);
+      request.onsuccess = () => { const record = request.result; record.e12 += 0.5; store.put(record); };
+      request.onerror = () => reject(request.error);
+      tx.oncomplete = resolve;
+      tx.onerror = tx.onabort = () => reject(tx.error || new Error("EMA corruption fixture write failed"));
+    });
+    db.close();
+    await wait(controller.refresh());
+    const repaired = await readStore("emaRows", id);
+    assert.equal(repaired.e12, original.e12, "a changed EMA value must be rebuilt from the K-line source");
+    assert.equal(repaired.valueSignature, original.valueSignature, "the repaired row must have a matching signature");
+  } finally {
+    controller.destroy();
+    globalThis.fetch = oldFetch;
+  }
+});
+
 test("keeps multiple selected symbols in separate K-line cache series", async () => {
   const current = Math.floor(Date.now() / 3600000) * 3600;
   const oldFetch = globalThis.fetch;
