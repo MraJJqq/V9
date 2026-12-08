@@ -268,8 +268,8 @@ test("EMA renders from available local history while backfill continues", async 
   assert.match(controller, /mergePendingWriteRows\(pendingWrites\.get\(key\)/);
   assert.match(controller, /w\.setVegasEmaCandles\?\.\(emaRows,hasEma\?emaValues:null,preserveExisting\)/);
   assert.doesNotMatch(controller, /else if\(deferEma\)w\.setVegasEmaCandles\?\.\(\[\],\{\}\)/);
-  assert.match(controller, /if\(!hasEma&&\(!w\.canReuseVegasEmaCandles\|\|!w\.canReuseVegasEmaCandles\(emaRows,allowLatestOpenChange\)\)\)return/);
-  assert.match(controller, /setVegasEmaCandles\?\.\(\[\],\{\}\);render\(candles,token,tf,null,false,false\)/);
+  assert.match(controller, /preserveExisting=!hasEma&&!!w\.canReuseVegasEmaCandles\?\.\(emaRows,allowLatestOpenChange\)/);
+  assert.match(controller, /if\(!sameSelectedSeries\)frame\?\.contentWindow\?\.setVegasEmaCandles\?\.\(\[\],\{\}\);render\(candles,token,tf,null,false,false\)/);
   assert.match(backfill, /if\(!boundary\)\{[\s\S]*?stageAndMerge\([\s\S]*?verifySeries\(task\)[\s\S]*?boundaryCandidatePending/);
   assert.match(controller, /function isClosedCandle\(/);
   assert.match(controller, /function calculateEmaRows\(/);
