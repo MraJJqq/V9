@@ -274,7 +274,8 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
    emit({status:"backfill-series-scan-skipped",symbol,contract,timeframe:tf,reason:"verified history and Gate audit remain fresh",lastAuditAt:sourceAuditAt});
    return {...previousResult,skipped:true};
   }
-  let forceFullHistoryAudit=forceFullScan;
+  // Resume/open still verifies every local row, but Gate source reconciliation is governed by its persisted 24-hour proof.
+  let forceFullHistoryAudit=false;
   const staged=await readAll(backDB,STAGING,"series",key);if(staged.length)await stageAndMerge(backDB,marketDB,key,tf,staged.map(({id,series,...row})=>row));let rawRows=[],rows=[],meta={},initialFingerprint="";
   await withKlineSeriesLock(key,async()=>{
    rawRows=await readAll(marketDB,ROWS,"series",key);
