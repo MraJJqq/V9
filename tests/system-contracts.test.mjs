@@ -261,8 +261,8 @@ test("EMA renders from available local history while backfill continues", async 
   assert.doesNotMatch(controller, /cloudDataBase|syncCloudSnapshot|cloudLoaded|cloudDataReady|market-data/);
   assert.match(controller, /async function readEmaSeries\(key,rows,db\)/);
   assert.match(controller, /function isEmaSourceReady\(snapshot,rows,tf,now=Date\.now\(\)\)/);
-  assert.match(controller, /if\(!isEmaSourceReady\(historyMeta,rows,tf\)\)\{resolve\(null\);return\}/);
-  assert.match(controller, /if\(!isEmaSourceReady\(snapshot,sourceRows,tf\)\)\{/);
+  assert.match(controller, /getEmaReadiness\(historyMeta,rows,tf\)==="unavailable"\)\{resolve\(null\);return\}/);
+  assert.match(controller, /getEmaReadiness\(snapshot,sourceRows,tf\)==="unavailable"\)\{/);
   assert.match(controller, /timezone=utc8/);
   assert.match(controller, /if\(timeframe==="D"\)return;sendSubscription\("subscribe",next\)/);
   assert.match(controller, /expectedInterval=INTERVALS\[timeframe\]/);
