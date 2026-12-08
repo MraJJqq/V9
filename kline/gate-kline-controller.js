@@ -676,7 +676,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   return rows;
  }
  function isActive(c,tf){return !stopped&&c===contract&&tf===timeframe}
- function render(rows,token=selection,tf=timeframe,emaValues=null,deferEma=false,preserveViewport=true){if(stopped||token!==selection||tf!==timeframe)return;void deferEma;const w=frame?.contentWindow;if(!w)return;const live=tf==="2H"?aggregate2HLive(twoHourHourly):[],displayRows=live.length?merge(rows.filter(row=>row.t!==live[0].t),live):rows,emaRows=emaCandlesForRender(rows,displayRows,live.length>0),hasEma=!!emaValues&&typeof emaValues==="object"&&!Array.isArray(emaValues),allowLatestOpenChange=!!emaRows.length&&!isClosedCandle(emaRows[emaRows.length-1],tf),preserveExisting=!hasEma&&!!w.canReuseVegasEmaCandles?.(emaRows,allowLatestOpenChange);w.setCandles?.(displayRows,{preserveViewport});w.setVegasEmaCandles?.(emaRows,hasEma?emaValues:null,preserveExisting);w.setHistoryStatus?.(symbol,displayRows.length,complete,complete?"ready":"loading","",tf)}
+ function render(rows,token=selection,tf=timeframe,emaValues=null,deferEma=false,preserveViewport=true){if(stopped||token!==selection||tf!==timeframe)return;void deferEma;if((!Array.isArray(rows)||!rows.length)&&loadedKey===keyOf(contract,tf)&&candles.length)rows=candles;const w=frame?.contentWindow;if(!w)return;const live=tf==="2H"?aggregate2HLive(twoHourHourly):[],displayRows=live.length?merge(rows.filter(row=>row.t!==live[0].t),live):rows,emaRows=emaCandlesForRender(rows,displayRows,live.length>0),hasEma=!!emaValues&&typeof emaValues==="object"&&!Array.isArray(emaValues),allowLatestOpenChange=!!emaRows.length&&!isClosedCandle(emaRows[emaRows.length-1],tf),preserveExisting=!hasEma&&!!w.canReuseVegasEmaCandles?.(emaRows,allowLatestOpenChange);w.setCandles?.(displayRows,{preserveViewport});w.setVegasEmaCandles?.(emaRows,hasEma?emaValues:null,preserveExisting);w.setHistoryStatus?.(symbol,displayRows.length,complete,complete?"ready":"loading","",tf)}
  async function repairGaps(c,tf,source){
   let rows=source,guard=0;const key=keyOf(c,tf);
   while(canWork()&&guard++<10000){
@@ -1002,13 +1002,21 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   if(!TIMEFRAMES.includes(tf))throw new Error("Unsupported timeframe: "+tf);
   const item=bySymbol.get(nextSymbol),c=nextContract||item?.gateContract||item?.contract;
   if(!c)throw new Error("A Gate USDT perpetual contract is required");
-  const sameSelectedSeries=loadedKey===keyOf(c,tf);
-  selection++;const token=selection;twoHourHourly=[];symbol=nextSymbol;contract=c;timeframe=tf;complete=false;setSubscription();
-  frame?.contentWindow?.migrateLegacyViewportKey?.(keyOf(c,tf));
+  const key=keyOf(c,tf),sameSelectedSeries=loadedKey===key,previousComplete=complete;
+  selection++;const token=selection;twoHourHourly=[];symbol=nextSymbol;contract=c;timeframe=tf;complete=sameSelectedSeries?previousComplete:false;setSubscription();
+  frame?.contentWindow?.migrateLegacyViewportKey?.(key);
   try{
    await restoreEmaRepairTasks();
-   const cached=await read(keyOf(c,tf));if(!current(token)||!canWork())return false;
-   candles=merge(cached.candles);if(candles.length)loadedKey=keyOf(c,tf);complete=isHistorySnapshotVerified(cached,candles,tf);if(!sameSelectedSeries)frame?.contentWindow?.setVegasEmaCandles?.([],{});render(candles,token,tf,null,false,false);
+   const cached=await read(key);if(!current(token)||!canWork())return false;
+   const cachedRows=merge(cached.candles);
+   if(cachedRows.length)candles=sameSelectedSeries?merge(candles,cachedRows):cachedRows;
+   else if(!sameSelectedSeries)candles=[];
+   if(candles.length)loadedKey=key;else if(!sameSelectedSeries)loadedKey=null;
+   complete=cachedRows.length?isHistorySnapshotVerified(cached,cachedRows,tf):(sameSelectedSeries?previousComplete:false);
+   if(!sameSelectedSeries)frame?.contentWindow?.setVegasEmaCandles?.([] ,{});
+   render(candles,token,tf,null,false,false);
+   onState({symbol,contract,timeframe,count:candles.length,historyComplete:complete,status:"cache-loaded"});
+   const cachedEma=await readEmaSeries(key,candles,await getDB());
    onState({symbol,contract,timeframe,count:candles.length,historyComplete:complete,status:"cache-loaded"});
    const cachedEma=await readEmaSeries(keyOf(c,tf),candles,await getDB());
    if(!current(token)||!canWork())return false;
