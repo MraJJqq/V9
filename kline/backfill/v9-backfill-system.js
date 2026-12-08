@@ -168,12 +168,18 @@ async function removeUnpairedTwoHourRowsUnlocked(marketDB,key,validTimes){
  return removed;
 }
 async function removeUnpairedTwoHourRows(marketDB,key,validTimes){return withKlineSeriesLock(key,()=>removeUnpairedTwoHourRowsUnlocked(marketDB,key,validTimes))}
-async function verifyTwoHourSources(plan,backDB,marketDB,emit,failed,onSeriesUpdated){
+async function verifyTwoHourSources(plan,backDB,marketDB,emit,failed,onSeriesUpdated,forceCheck=false){
  const contracts=[...new Set(plan.map(task=>task.contract))];
  for(const contract of contracts){
   try{
   const oneKey=keyOf(contract,"1H"),twoKey=keyOf(contract,"2H");
-  const [oneRaw,twoRaw,oneTask,oneMeta]=await Promise.all([readAll(marketDB,ROWS,"series",oneKey),readAll(marketDB,ROWS,"series",twoKey),readOne(backDB,TASKS,oneKey),readOne(marketDB,META,oneKey)]);
+  const [oneMeta,twoMeta]=await Promise.all([readOne(marketDB,META,oneKey),readOne(marketDB,META,twoKey)]);
+  const sourceAuditAt=Number(oneMeta?.fullHistoryGateVerifiedAt)||0;
+  if(!forceCheck&&sourceAuditAt>0&&twoMeta?.twoHourSourceAuditAt===sourceAuditAt){
+   emit({status:"backfill-two-hour-source-check-skipped",contract,reason:"1H historical source audit unchanged",sourceAuditAt});
+   continue;
+  }
+  const [oneRaw,twoRaw,oneTask]=await Promise.all([readAll(marketDB,ROWS,"series",oneKey),readAll(marketDB,ROWS,"series",twoKey),readOne(backDB,TASKS,oneKey)]);
   const hourly=normalize(oneRaw.map(({id,series,...row})=>row),"1H"),expected=normalize(aggregateComplete2H(hourly),"2H"),expectedTimes=new Set(expected.map(row=>row.t));
   const oneHourSourceVerified=oneTask?.status==="completed"&&oneMeta?.historyComplete===true&&oneMeta?.historyBoundaryReached===true&&
    oneMeta.latestGapStatus==="clear"&&isVerifiedHistoryBoundary(oneMeta,oneKey,hourly,"1H")&&
@@ -197,6 +203,9 @@ async function verifyTwoHourSources(plan,backDB,marketDB,emit,failed,onSeriesUpd
   for(const row of expected){const found=byTime.get(row.t);if(!found){missingOrExtra++;continue}checked++;if(!sameOHLCV(found,row))mismatches++}
   for(const row of actual)if(!expectedTimes.has(row.t))missingOrExtra++;
   const verified=oneHourSourceVerified&&expected.length>0&&checked>0&&actual.length===expected.length&&missingOrExtra===0&&mismatches===0;
+  if(verified){
+   await stageAndMerge(backDB,marketDB,twoKey,"2H",[],{twoHourSourceAuditAt:sourceAuditAt,twoHourSourceAuditVerifiedAt:Date.now()});
+  }
   const task=await readOne(backDB,TASKS,twoKey);
   if(!verified){
    const sourceIncomplete=!oneHourSourceVerified||!expected.length,attempt=(task?.attempt||0)+(sourceIncomplete?0:1);
@@ -243,8 +252,19 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
  const owner=globalThis.crypto?.randomUUID?.()||("v9-backfill-"+Date.now()+"-"+Math.random().toString(36).slice(2));
  const emit=s=>{try{onState(s)}catch(_){}};
  const canWork=()=>canSchedule()&&!leaseLost;
-  async function runTask(task,backDB,marketDB){
-  const {symbol,contract,timeframe:tf,key}=task;let forceFullHistoryAudit=false;const staged=await readAll(backDB,STAGING,"series",key);if(staged.length)await stageAndMerge(backDB,marketDB,key,tf,staged.map(({id,series,...row})=>row));let rawRows=[],rows=[],meta={};
+  async function runTask(task,backDB,marketDB,forceFullScan=false){
+  const {symbol,contract,timeframe:tf,key}=task;
+  const [quickMeta,quickTask]=await Promise.all([readOne(marketDB,META,key),readOne(backDB,TASKS,key)]);
+  const previousResult=quickTask?.result||null,sourceAuditAt=Number(quickMeta?.fullHistoryGateVerifiedAt)||0;
+  const routineProofFresh=quickTask?.status==="running"&&previousResult?.cacheFingerprint&&quickMeta?.historyComplete===true&&quickMeta?.latestGapStatus==="clear"&&
+   isVerifiedHistoryBoundary(quickMeta,key,null,tf)&&Number(quickMeta?.candleCount)>0&&Number(quickMeta?.newestTimestamp)>=expectedLatestCandleTimestamp(tf)&&
+   quickMeta?.fullHistoryGateAuditVersion===2&&sourceAuditAt>0&&Date.now()-sourceAuditAt<HISTORY_SOURCE_AUDIT_INTERVAL;
+  if(!forceFullScan&&routineProofFresh){
+   emit({status:"backfill-series-scan-skipped",symbol,contract,timeframe:tf,reason:"verified history and Gate audit remain fresh",lastAuditAt:sourceAuditAt});
+   return {...previousResult,skipped:true};
+  }
+  let forceFullHistoryAudit=forceFullScan;
+  const staged=await readAll(backDB,STAGING,"series",key);if(staged.length)await stageAndMerge(backDB,marketDB,key,tf,staged.map(({id,series,...row})=>row));let rawRows=[],rows=[],meta={};
   await withKlineSeriesLock(key,async()=>{
    rawRows=await readAll(marketDB,ROWS,"series",key);
    rows=normalize(rawRows.map(({id,series,...r})=>r),tf);
@@ -412,13 +432,13 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
   if(emaCheck===false||(emaCheck&&typeof emaCheck==="object"&&(emaCheck.emaVerified===false||emaCheck.emaUpdated===false)))throw new Error("EMA cache verification failed after verified history boundary");
   return {symbol,contract,timeframe:tf,count:persisted.length,boundaryReached:true,cacheFingerprint:fingerprintRows(persisted),emaVerified:emaCheck===true||emaCheck?.emaVerified===true||emaCheck?.emaUpdated===true};
  }
- async function runTaskWithSeriesLease(task,backDB,marketDB){
+ async function runTaskWithSeriesLease(task,backDB,marketDB,forceFullScan=false){
   const seriesOwner=owner+"|"+task.key;
   while(canWork()){
    const acquired=await acquireLease(backDB,seriesOwner,task.key);
    if(acquired){
     const timer=setInterval(()=>{void renewLease(backDB,seriesOwner,task.key).then(ok=>{if(!ok){leaseLost=true;abort?.abort("series-lease-lost");emit({status:"backfill-series-lease-lost",key:task.key})}}).catch(error=>{leaseLost=true;abort?.abort("series-lease-error");emit({status:"backfill-series-lease-error",key:task.key,error:String(error?.message||error)})})},25000);
-    try{return await runTask(task,backDB,marketDB)}
+    try{return await runTask(task,backDB,marketDB,forceFullScan)}
     finally{clearInterval(timer);try{await releaseLease(backDB,seriesOwner,task.key)}catch(_){}}
    }
    await new Promise(resolve=>setTimeout(resolve,200));
@@ -446,9 +466,9 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
       const prior=old.get(task.key);
       // Every patrol scans the full local series; Gate source audits are rate-bounded.
       // Retry timestamps pace automatic retries, but never suppress an explicit/open full scan.
-      await writeTask(backDB,{id:task.key,...task,status:"running",historyCursor:task.historyCursor??prior?.historyCursor??null,updatedAt:Date.now()});
+      await writeTask(backDB,{id:task.key,...task,status:"running",historyCursor:task.historyCursor??prior?.historyCursor??null,result:prior?.result??null,updatedAt:Date.now()});
       try{
-       const result=await runTaskWithSeriesLease(task,backDB,marketDB);
+       const result=await runTaskWithSeriesLease(task,backDB,marketDB,reason!=="scheduled");
        if(result?.interrupted){await writeTask(backDB,{id:task.key,...task,status:"pending",historyCursor:task.historyCursor??prior?.historyCursor??null,updatedAt:Date.now()});return}
        if(result?.boundaryPending){
         const attempt=(prior?.attempt||0)+1,nextRetryAt=Date.now()+retryDelay(attempt);
@@ -482,7 +502,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
     }}
     emit({status:"backfill-started",total:plan.length,concurrency:CONCURRENCY});
     await Promise.all(Array.from({length:CONCURRENCY},worker));
-    if(canWork())await verifyTwoHourSources(plan,backDB,marketDB,emit,failed,onSeriesUpdated);
+    if(canWork())await verifyTwoHourSources(plan,backDB,marketDB,emit,failed,onSeriesUpdated,reason!=="scheduled");
     emit({status:"backfill-finished",total:plan.length,failed:failed.length,failedKeys:failed,interrupted:!canWork()});
     if(canWork())engineAttempt=0;
     if(canWork()){
