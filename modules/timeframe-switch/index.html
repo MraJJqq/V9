@@ -52,7 +52,7 @@ function tick(now){
     parent.postMessage({type:'VEGAS_TIMEFRAME_CHANGE',timeframe:pendingPeriod},location.origin);pendingPeriod=null;
   }
   var moving=!drag&&((target===null&&Math.abs(vel)>=0.005)||(target!==null&&(Math.abs(target-pos)>=0.0003||Math.abs(vel)>=0.0003)));
-  if(moving)raf=requestAnimationFrame(tick);else{raf=0;if(target!==null){pos=target;vel=0}}
+  if(moving)raf=requestAnimationFrame(tick);else if(target!==null){pos=target;vel=0}
 }
 cards.forEach(function(c,i){c.addEventListener('pointerdown',function(){tapCard=i})});
 wheel.addEventListener('pointerdown',function(e){wheel.setPointerCapture(e.pointerId);drag=true;target=null;vel=0;lastY=e.clientY;lastT=performance.now();moved=0;wheel.style.cursor='grabbing'});
