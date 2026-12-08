@@ -76,11 +76,12 @@ async function openBackfillDB(){
  });
 }
 async function clearMarketSeries(db,keys){
- const tx=db.transaction(["candleRows","seriesMeta"],"readwrite"),store=tx.objectStore("candleRows");
+ const tx=db.transaction(["candleRows","seriesMeta","emaRows"],"readwrite"),store=tx.objectStore("candleRows"),emaStore=tx.objectStore("emaRows");
  for(const key of keys){
   const req=store.index("series").getAll(key);
   req.onsuccess=()=>{for(const row of req.result||[])store.delete(row.id)};
   tx.objectStore("seriesMeta").delete(key);
+  const emaReq=emaStore.index("series").getAll(key);emaReq.onsuccess=()=>{for(const row of emaReq.result||[])emaStore.delete(row.id)};
  }
  await new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error)});
 }
@@ -102,6 +103,11 @@ async function seedIncompleteOneHourWithCompletedTwoHour(){
  market.close();back.close();return {twoHourKey:key};
 }
 async function seed(){
+ const keys=["1H","2H","4H","8H","D"].map(tf=>"gate-usdt:SIM_USDT:"+tf),cleanupMarket=await openMarketDB();
+ await clearMarketSeries(cleanupMarket,keys);cleanupMarket.close();
+ const cleanupBackfill=await openBackfillDB(),cleanupTx=cleanupBackfill.transaction(["tasks","staging"],"readwrite");
+ for(const key of keys){cleanupTx.objectStore("tasks").delete(key);const req=cleanupTx.objectStore("staging").index("series").getAll(key);req.onsuccess=()=>{for(const row of req.result||[])cleanupTx.objectStore("staging").delete(row.id)}}
+ await new Promise((resolve,reject)=>{cleanupTx.oncomplete=resolve;cleanupTx.onerror=cleanupTx.onabort=()=>reject(cleanupTx.error)});cleanupBackfill.close();
  const db=await openMarketDB(),tx=db.transaction(["candleRows","emaRows","seriesMeta"],"readwrite");
  const now=Date.now(),expected=expectedLatestCandleTimestamp("4H",now),t=expected-2*4*hour,key="gate-usdt:SIM_USDT:4H",currentHour=Math.floor(now/3600000)*hour,partial2H=Math.floor(currentHour/(2*hour))*2*hour,closed2H=partial2H-2*hour,partial2HKey="gate-usdt:SIM_USDT:2H";
  const oneHourKey="gate-usdt:SIM_USDT:1H",hourlyRows=Array.from({length:12},(_,i)=>candle(currentHour-(11-i)*hour));
