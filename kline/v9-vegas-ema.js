@@ -41,13 +41,13 @@ export function createVegasEmaOverlay({canvas,view=null}={}){
    }
    candles=incoming;emas=nextEmas;ask();return true;
   }
-  const nextEmas=new Map(),complete=EMA_DEFS.every(def=>{const source=precomputed?.[String(def.period)]??precomputed?.[def.period];return Array.isArray(source)&&source.length===incoming.length});
+  const nextEmas=new Map(),complete=EMA_DEFS.every(def=>{const source=precomputed?.[String(def.period)]??precomputed?.[def.period];return Array.isArray(source)&&source.length===incoming.length&&source.every(value=>value===null||Number.isFinite(value)&&value>0)});
   if(!complete&&candles.length&&canReuseCandles(incoming,true))return setCandles(incoming,null,true);
   for(const def of EMA_DEFS){const source=precomputed?.[String(def.period)]??precomputed?.[def.period],out=new Float64Array(incoming.length);out.fill(NaN);if(complete)for(let i=0;i<source.length;i++){const value=source[i];if(Number.isFinite(value)&&value>0)out[i]=value}nextEmas.set(def.period,out)}
   candles=incoming;emas=nextEmas;ask();return false
  }
  function setEmaValues(source){
-  const complete=EMA_DEFS.every(def=>{const values=source?.[String(def.period)]??source?.[def.period];return Array.isArray(values)&&values.length===candles.length});
+  const complete=EMA_DEFS.every(def=>{const values=source?.[String(def.period)]??source?.[def.period];return Array.isArray(values)&&values.length===candles.length&&values.every(value=>value===null||Number.isFinite(value)&&value>0)});
   if(!complete)return false;
   const next=new Map();
   for(const def of EMA_DEFS){
