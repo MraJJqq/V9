@@ -51,7 +51,7 @@ function tick(now){
   if(!drag&&target!==null&&Math.abs(target-pos)<0.0003&&Math.abs(vel)<0.0003&&pendingPeriod!==null){
     parent.postMessage({type:'VEGAS_TIMEFRAME_CHANGE',timeframe:pendingPeriod},location.origin);pendingPeriod=null;
   }
-  var moving=drag||(target===null&&Math.abs(vel)>=0.005)||(target!==null&&(Math.abs(target-pos)>=0.0003||Math.abs(vel)>=0.0003));
+  var moving=!drag&&((target===null&&Math.abs(vel)>=0.005)||(target!==null&&(Math.abs(target-pos)>=0.0003||Math.abs(vel)>=0.0003)));
   if(moving)raf=requestAnimationFrame(tick);else if(target!==null){pos=target;vel=0}
 }
 cards.forEach(function(c,i){c.addEventListener('pointerdown',function(){tapCard=i})});
