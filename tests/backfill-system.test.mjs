@@ -257,7 +257,7 @@ test("independent backfill scans all five periods, preserves valid rows, and nev
   const delayedCleanup=updated.slice(callbacksAfterFirstRun);
   assert.ok(delayedCleanup.length<=1&&delayedCleanup.every(item=>item.reason==="two-hour-unpaired-cleanup"),
     "only a final 2H orphan-row cleanup may be emitted when the 1H boundary becomes verifiable: "+JSON.stringify(delayedCleanup));
-  assert.equal(verifyCalls-verifyCallsBeforeRestart,5,"every series must verify its EMA cache after the fresh full-history Gate scan");
+  assert.equal(verifyCalls-verifyCallsBeforeRestart,0,"unchanged K-line rows must not trigger redundant EMA handoffs after a fresh full-history Gate scan");
   const callbacksAfterRestart=updated.length,verifyCallsAfterRestart=verifyCalls;
   await system.start();
   assert.equal(updated.length,callbacksAfterRestart,"once 2H orphan rows are removed, unchanged history must not trigger another EMA refresh");
