@@ -199,6 +199,19 @@ lifecycle.listen(window,"message",event=>{
  if(event.source===timeframeFrame?.contentWindow){
   if(event.data?.type==="VEGAS_TIMEFRAME_CHANGE"&&typeof event.data.timeframe==="string"){switchTimeframe(event.data.timeframe);return;}
   if(event.data?.type==="VEGAS_TIMEFRAME_INTERACTION"&&typeof event.data.active==="boolean"){setInteractionLock("timeframe-wheel",event.data.active);return;}
+  if(event.data?.type==="VEGAS_KEYBOARD_ACTION"){
+   const key=event.data.key;
+   if(key==="Space"){
+    if(!event.data.repeat&&!destroyed&&!isRuntimeHidden())setUserRotationPaused(!userRotationPaused);
+    return;
+   }
+   if(key==="ArrowLeft"||key==="ArrowRight"){
+    if(destroyed||isRuntimeHidden()||interactionLocks.size||!sessionQueue.length)return;
+    const base=desiredTarget().symbolIndex;
+    transitionToIndex(base+(key==="ArrowRight"?1:-1));
+    return;
+   }
+  }
   return;
  }
  if(event.source!==window)return;
