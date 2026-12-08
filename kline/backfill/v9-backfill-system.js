@@ -256,7 +256,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
   const {symbol,contract,timeframe:tf,key}=task;
   const [quickMeta,quickTask]=await Promise.all([readOne(marketDB,META,key),readOne(backDB,TASKS,key)]);
   const previousResult=quickTask?.result||null,sourceAuditAt=Number(quickMeta?.fullHistoryGateVerifiedAt)||0;
-  const routineProofFresh=quickTask?.status==="running"&&previousResult?.cacheFingerprint&&quickMeta?.historyComplete===true&&quickMeta?.latestGapStatus==="clear"&&
+  const routineProofFresh=quickTask?.status==="running"&&quickTask?.previousStatus==="completed"&&previousResult?.cacheFingerprint&&quickMeta?.historyComplete===true&&quickMeta?.latestGapStatus==="clear"&&
    isVerifiedHistoryBoundary(quickMeta,key,null,tf)&&Number(quickMeta?.candleCount)>0&&Number(quickMeta?.newestTimestamp)>=expectedLatestCandleTimestamp(tf)&&
    quickMeta?.fullHistoryGateAuditVersion===2&&sourceAuditAt>0&&Date.now()-sourceAuditAt<HISTORY_SOURCE_AUDIT_INTERVAL;
   if(!forceFullScan&&routineProofFresh){
@@ -468,7 +468,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
       const prior=old.get(task.key);
       // Every patrol scans the full local series; Gate source audits are rate-bounded.
       // Retry timestamps pace automatic retries, but never suppress an explicit/open full scan.
-      await writeTask(backDB,{id:task.key,...task,status:"running",historyCursor:task.historyCursor??prior?.historyCursor??null,result:prior?.result??null,updatedAt:Date.now()});
+      await writeTask(backDB,{id:task.key,...task,status:"running",historyCursor:task.historyCursor??prior?.historyCursor??null,result:prior?.result??null,previousStatus:prior?.status??null,updatedAt:Date.now()});
       try{
        const result=await runTaskWithSeriesLease(task,backDB,marketDB,reason!=="scheduled");
        if(result?.interrupted){await writeTask(backDB,{id:task.key,...task,status:"pending",historyCursor:task.historyCursor??prior?.historyCursor??null,updatedAt:Date.now()});return}
