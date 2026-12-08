@@ -219,6 +219,18 @@ test("all 22 catalog logos resolve to real local SVG assets", async () => {
   }
 });
 
+test("timeframe iframe forwards K-line navigation and rotation pause keys to the host runtime", async () => {
+  const runtime = await source("modules/v9-runtime.js");
+  const timeframe = await source("modules/timeframe-switch/index.html");
+  assert.match(timeframe, /k==='ArrowLeft'\|\|k==='ArrowRight'\|\|e\.code==='Space'/);
+  assert.match(timeframe, /type:'VEGAS_KEYBOARD_ACTION'/);
+  assert.match(timeframe, /parent\.postMessage/);
+  assert.match(runtime, /event\.data\?\.type==="VEGAS_KEYBOARD_ACTION"/);
+  assert.match(runtime, /key==="ArrowLeft"\|\|key==="ArrowRight"/);
+  assert.match(runtime, /key==="Space"/);
+  assert.match(runtime, /event\.source===timeframeFrame\?\.contentWindow/);
+});
+
 test("host, cards, timeframe and Logo retain their message integration contracts", async () => {
   const runtime = await source("modules/v9-runtime.js");
   const cards = await source("cards/rolling-cards.js");
