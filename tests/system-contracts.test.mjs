@@ -400,7 +400,7 @@ test("each foreground K-line refresh scans all local history while Gate source r
   assert.match(backfill, /latestCoveragePresent=rows\.length>0&&rows\.at\(-1\)\.t>=expectedLatestCandleTimestamp\(tf\)/);
   assert.match(backfill, /candleSourceWins\(row,localExpected\.find\(item=>item\.t===row\.t\)\)/);
   assert.match(backfill, /fullHistoryAuditDue=forceFullHistoryAudit\|\|meta\.fullHistoryGateAuditVersion!==2\|\|!Number\.isFinite\(meta\.fullHistoryGateVerifiedAt\)\|\|/);
-  assert.match(backfill, /HISTORY_SOURCE_AUDIT_INTERVAL=30\*60\*1000/);
+  assert.match(backfill, /HISTORY_SOURCE_AUDIT_INTERVAL=24\*60\*60\*1000/);
   assert.match(backfill, /if\(expected<historyFrom\)/);
   assert.match(backfill, /full-history-audit-deferred/);
   assert.doesNotMatch(backfill, /async function isSeriesComplete/);
@@ -419,7 +419,7 @@ test("five-minute Gate latest patrol checks all 22 instruments across all five p
   assert.match(controller, /latest-patrol-finished/);
   assert.doesNotMatch(controller, /auditHistoricalSample|historicalAuditBatch/);
   assert.match(backfill, /fullHistoryAuditDue=forceFullHistoryAudit\|\|meta\.fullHistoryGateAuditVersion!==2\|\|!Number\.isFinite\(meta\.fullHistoryGateVerifiedAt\)\|\|/);
-  assert.match(backfill, /HISTORY_SOURCE_AUDIT_INTERVAL=30\*60\*1000/);
+  assert.match(backfill, /HISTORY_SOURCE_AUDIT_INTERVAL=24\*60\*60\*1000/);
   assert.match(controller, /latestPatrolOffset/);
   assert.match(controller, /refreshAllRequested=true/);
   assert.match(controller, /async function queueEmaRepair\(key,error\)/);
