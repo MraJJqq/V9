@@ -13,7 +13,8 @@ test("every backfill patrol scans local history and preserves the persisted 24-h
   assert.match(backfill, /let forceFullHistoryAudit=forceSourceAudit;/);
   assert.match(backfill, /if\(invalidRawRows\.length\|\|structuralMismatch\)\{\s*forceFullHistoryAudit=true;/);
   assert.match(backfill, /Date\.now\(\)-meta\.fullHistoryGateVerifiedAt>=HISTORY_SOURCE_AUDIT_INTERVAL/);
-  assert.doesNotMatch(backfill, /routineProofFresh|backfill-series-scan-skipped/);\n  assert.match(backfill, /Every backfill patrol verifies the complete persisted local series/);
+  assert.doesNotMatch(backfill, /routineProofFresh|backfill-series-scan-skipped/);
+  assert.match(backfill, /Every backfill patrol verifies the complete persisted local series/);
   assert.match(backfill, /function resume\(\)[\s\S]*?start\("scheduled"\)/);
 });
 
