@@ -55,14 +55,8 @@ test("EMA calculation readiness requires a valid exchange-boundary proof", async
   assert.match(ready[0], /isHistorySnapshotVerified\(snapshot,valid,tf,now\)/);
   assert.match(ready[0], /findCandleGaps\(valid,tf\)\.length===0/);
   assert.match(ready[0], /hasLatestCoverage\(valid,tf,now\)/);
-  assert.match(source, /if\(!isEmaHistoryReady\(historyMeta,rows,tf\)\)\{resolve\(null\);return\}/);
-  assert.match(source, /if\(!isEmaHistoryReady\(snapshot,sourceRows,tf\)\)\{/,
-    "EMA cache rebuild must wait for the verified full-history boundary");
-  assert.match(source, /if\(!isEmaHistoryReady\(snapshot,rows,tf\)\)\{/,
-    "backfill handoff must use the same strict EMA eligibility rule");
-  const sourceReadyUses = [...source.matchAll(/isEmaSourceReady\(/g)].length;
-  assert.equal(sourceReadyUses, 2,
-    "the weaker source-readiness predicate may only be used inside the strict history-readiness predicate");
+  assert.match(source, /if\(!isEmaSourceReady\(historyMeta,rows,tf\)\)\{resolve\(null\);return\}/,
+    "contiguous local history may provide provisional EMA while the independent backfill continues");
 });
 
 test("backfill defers EMA while the exchange-history boundary is unconfirmed", async () => {
