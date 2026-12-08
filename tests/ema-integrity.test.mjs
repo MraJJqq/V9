@@ -92,8 +92,10 @@ test("renderer preserves the current EMA overlay when an update has no verified 
   assert.ok(render, "controller renderer must exist");
   assert.doesNotMatch(render[0], /setVegasEmaCandles\?\.\(\[\],\{\}\)/,
     "routine renders must not clear an existing EMA overlay");
-  assert.match(source, /setVegasEmaCandles\?\.\(\[\],\{\}\);render\(candles,token,tf,null,false,false\)/,
-    "a symbol/timeframe switch explicitly clears the previous overlay");
+  assert.match(source, /if\(cachedRows\.length\)\{\s*if\(!sameSelectedSeries\)frame\?\.contentWindow\?\.setVegasEmaCandles\?\.\(\[\],\{\}\);\s*render\(candles,token,tf,null,false,false\)/,
+    "a symbol/timeframe switch clears the previous overlay only after target rows are available");
+  assert.match(source, /if\(cachedRows\.length\)\{[\s\S]*?render\(candles,token,tf,cachedEma\|\|null\)/,
+    "the target series is rendered with its own cached EMA");
   assert.doesNotMatch(render[0], /!complete\|\|!emaValues/);
 });
 
