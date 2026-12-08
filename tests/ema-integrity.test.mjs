@@ -47,6 +47,7 @@ test("diagnostics validate EMA record identity, closed-source signature and late
   assert.match(source, /sameCandleSnapshot\(emaMeta\.newestCandleSnapshot,rows\.at\(-1\)\)/);
   assert.match(source, /emaMeta\.closedSourceSignature===closedEmaSourceSignature\(rows,task\.timeframe\)/);
   assert.match(source, /record\.id!==task\.key\+\"\|\"\+candle\.t\|\|record\.series!==task\.key/);
+  assert.match(source, /record\.valueSignature!==emaRecordSignature\(record\)/);
 });
 
 
