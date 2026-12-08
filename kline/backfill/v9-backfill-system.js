@@ -238,7 +238,7 @@ export function isVerifiedHistoryBoundary(meta,key=null,rows=null,tf=null){
 }
 
 export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUpdated=()=>{},verifySeries=async()=>true,isHidden=()=>document.hidden}={}){
- let stopped=false,running=false,paused=false,runPromise=null,abort=null,retryTimer=0,retryAt=0,lockTimer=0,leaseLost=false,engineAttempt=0,rerunRequested=false;
+ let stopped=false,running=false,paused=false,runPromise=null,abort=null,retryTimer=0,retryAt=0,lockTimer=0,leaseLost=false,engineAttempt=0,rerunRequested=false,rerunReason="scheduled";
  const canSchedule=()=>!stopped&&!paused&&!isHidden();
  function clearRetry(){if(retryTimer){clearTimeout(retryTimer);retryTimer=0}retryAt=0}
  function scheduleRetry(delay){
@@ -466,8 +466,8 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
     async function worker(){while(canWork()){
       const task=queue.shift();if(!task)return;
       const prior=old.get(task.key);
-      // Every patrol scans the full local series; Gate source audits are rate-bounded.
-      // Retry timestamps pace automatic retries, but never suppress an explicit/open full scan.
+      // Scheduled patrols reuse a recent verified completion proof; open, resume, integrity,
+      // incomplete, and stale-audit paths still inspect the full local series.
       await writeTask(backDB,{id:task.key,...task,status:"running",historyCursor:task.historyCursor??prior?.historyCursor??null,result:prior?.result??null,previousStatus:prior?.status??null,updatedAt:Date.now()});
       try{
        const result=await runTaskWithSeriesLease(task,backDB,marketDB,reason!=="scheduled");
@@ -520,12 +520,12 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
       if(lockTimer){clearInterval(lockTimer);lockTimer=0}
       if(lease&&backDB)try{await releaseLease(backDB,owner)}catch(_){}
       backDB?.close();marketDB?.close();running=false;abort=null;runPromise=null;
-      if(rerunRequested&&canSchedule()){rerunRequested=false;queueMicrotask(()=>{if(canSchedule())void start()})}
+      if(rerunRequested&&canSchedule()){const nextReason=rerunReason;rerunRequested=false;rerunReason="scheduled";queueMicrotask(()=>{if(canSchedule())void start(nextReason)})}
       if(leaseLost&&canSchedule())scheduleRetry(30000);
      }
   })();return runPromise;
  }
- function requestFullScan(reason="scheduled"){if(!canSchedule())return runPromise;if(running){if(reason==="integrity-mismatch")rerunRequested=true;return runPromise}return start(reason)}
+ function requestFullScan(reason="scheduled"){if(!canSchedule())return runPromise;if(running){if(reason!=="scheduled"){rerunRequested=true;rerunReason=reason}return runPromise}return start(reason)}
  async function exportDiagnostics(){
   const db=await openBackfillDB();try{
    const [tasks,staged,lease]=await Promise.all([readAll(db,TASKS,null),readAll(db,STAGING,null),readOne(db,LOCKS,"global")]);
