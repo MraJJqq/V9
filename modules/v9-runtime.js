@@ -4,7 +4,7 @@ import { createPageLifecycle } from "./shared/page-lifecycle-v9.js";
 import { INSTRUMENTS, GATE_CONTRACTS, createSessionQueue } from "./shared/universe-v9.js";
 import { createV9KlineView } from "../kline/v9-kline-view.js?v=v9-local-kline-20261207-01";
 import { createGateKlineController } from "../kline/gate-kline-controller.js?v=v9-ema-refactor-20261208-01";
-import { createV9BackfillSystem } from "../kline/backfill/v9-backfill-system.js?v=v9-ema-refactor-20261208-01";
+import { createV9BackfillSystem } from "../kline/backfill/v9-backfill-system.js?v=v9-backfill-incremental-20261208-1";
 import { createKlineMaintenanceCoordinator } from "../kline/maintenance-coordinator.js?v=v9-kline-coordination-20261206-10";
 import { createKlineRotationPause } from "./kline-rotation-pause.js?v=v9-local-kline-20261207-01";
 
@@ -183,7 +183,7 @@ async function refreshCardQuotes(){
  }catch(error){if(error.name!=="AbortError"&&!isRuntimeHidden()&&!destroyed)console.warn("[VEGAS V9 Gate card quotes]",error);}
  finally{if(quoteAbort===abort)quoteAbort=null;quoteBusy=false;}
 }
-function runKlineMaintenance(){if(destroyed||isRuntimeHidden())return;void maintenance.run()}
+function runKlineMaintenance(reason="scheduled"){if(destroyed||isRuntimeHidden())return;void maintenance.run(reason)}
 function startForegroundTimers(){if(destroyed||isRuntimeHidden())return;if(!foregroundInterval)foregroundInterval=lifecycle.interval(()=>{refreshCardQuotes();runKlineMaintenance();},300000);}
 function stopForegroundTimers(){foregroundInterval?.();foregroundInterval=null;quoteAbort?.abort();quoteAbort=null;}
 function suspendRuntime(){if(destroyed)return;interactionLocks.clear();if(interactionResumeTimer!==null){clearTimeout(interactionResumeTimer);interactionResumeTimer=null;}document.documentElement.classList.add("vegas-page-hidden");stopForegroundTimers();stopSymbolRotation();maintenance.suspend();}
@@ -212,6 +212,6 @@ function initializeCards(){
  return ready;
 }
 if(!initializeCards()&&document.readyState!=="complete")lifecycle.listen(window,"load",initializeCards,{once:true});
-void selectSymbol(sessionQueue[logoIndex].symbol,true);runKlineMaintenance();sendTimeframeState();startSymbolRotation();refreshCardQuotes();startForegroundTimers();
+void selectSymbol(sessionQueue[logoIndex].symbol,true);runKlineMaintenance("open");sendTimeframeState();startSymbolRotation();refreshCardQuotes();startForegroundTimers();
 window.V9Kline=Object.freeze({select:selectSymbol,setTimeframe:switchTimeframe,refresh:()=>controller.refresh(),exportDiagnostics:async()=>({market:await controller.exportDiagnostics(),backfill:await backfill.exportDiagnostics()}),get state(){return controller.state;}});
 console.info("[VEGAS V9] mounted",INSTRUMENTS.length,"Gate K-line + 5 timeframes + local cards");
