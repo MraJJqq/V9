@@ -261,7 +261,7 @@ test("independent backfill scans all five periods, preserves valid rows, and nev
   const callbacksAfterRestart=updated.length,verifyCallsAfterRestart=verifyCalls;
   await system.start();
   assert.equal(updated.length,callbacksAfterRestart,"once 2H orphan rows are removed, unchanged history must not trigger another EMA refresh");
-  assert.equal(verifyCalls-verifyCallsAfterRestart,5,"every patrol must still independently verify EMA after inspecting local history");
+  assert.equal(verifyCalls-verifyCallsAfterRestart,0,"routine patrols with unchanged verified rows must skip redundant EMA handoffs");
   assert.equal((await readOne("seriesMeta",seeded.key)).fullHistoryGateVerifiedAt,firstFullHistoryAuditAt,"unchanged full Gate history must not be downloaded again on every patrol");
   const thirtyMinuteAgo=Date.now()-31*60*1000;
   const timedAuditDB=await openMarketDB();
