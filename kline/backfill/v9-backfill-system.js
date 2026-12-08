@@ -257,7 +257,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
   const [quickMeta,quickTask]=await Promise.all([readOne(marketDB,META,key),readOne(backDB,TASKS,key)]);
   const previousResult=quickTask?.result||null,sourceAuditAt=Number(quickMeta?.fullHistoryGateVerifiedAt)||0;
   const routineProofFresh=quickTask?.status==="running"&&quickTask?.previousStatus==="completed"&&previousResult?.cacheFingerprint&&quickMeta?.historyComplete===true&&quickMeta?.latestGapStatus==="clear"&&
-   isVerifiedHistoryBoundary(quickMeta,key,null,tf)&&Number(quickMeta?.candleCount)>0&&Number(quickMeta?.newestTimestamp)>=expectedLatestCandleTimestamp(tf)&&
+   isVerifiedHistoryBoundary(quickMeta,key,null,tf)&&Number(quickMeta?.candleCount)>0&&quickMeta?.localHistoryFingerprint===previousResult?.cacheFingerprint&&quickMeta?.localHistoryFingerprintCount===quickMeta?.candleCount&&Number(quickMeta?.newestTimestamp)>=expectedLatestCandleTimestamp(tf)&&
    quickMeta?.fullHistoryGateAuditVersion===2&&sourceAuditAt>0&&Date.now()-sourceAuditAt<HISTORY_SOURCE_AUDIT_INTERVAL;
   if(!forceFullScan&&routineProofFresh){
    emit({status:"backfill-series-scan-skipped",symbol,contract,timeframe:tf,reason:"verified history and Gate audit remain fresh",lastAuditAt:sourceAuditAt});
@@ -428,7 +428,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
    return {more:true,historyCursor:rows[0].t,symbol,contract,timeframe:tf,count:rows.length,emaVerified:emaCheck===true||emaCheck?.emaVerified===true||emaCheck?.emaUpdated===true};
   }
   if(!boundaryProof||boundaryProof.seriesKey!==key||boundaryProof.timeframe!==tf||boundaryProof.oldestTimestamp!==rows[0].t)throw new Error("Historical boundary proof does not match the persisted series");
-   const patch={historyBoundaryReached:true,historyBoundaryStatus:boundaryStatus,historyBoundaryProof:boundaryProof,historyBoundaryCandidate:null,historyComplete:true,latestGapStatus:"clear",requestStatus:"history-complete-verified",lastError:null,...historyAuditPatch};
+   const patch={historyBoundaryReached:true,historyBoundaryStatus:boundaryStatus,historyBoundaryProof:boundaryProof,historyBoundaryCandidate:null,historyComplete:true,latestGapStatus:"clear",requestStatus:"history-complete-verified",localHistoryFingerprint:fingerprintRows(persisted),localHistoryFingerprintCount:persisted.length,lastError:null,...historyAuditPatch};
   await stageAndMerge(backDB,marketDB,key,tf,[],patch);
   const emaCheck=(dataChanged||!meta.historyComplete||previousResult?.emaVerified!==true)?await verifySeries(task):{emaVerified:true,emaUpdated:true};
   if(emaCheck===false||(emaCheck&&typeof emaCheck==="object"&&(emaCheck.emaVerified===false||emaCheck.emaUpdated===false)))throw new Error("EMA cache verification failed after verified history boundary");
