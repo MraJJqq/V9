@@ -23,7 +23,7 @@ export function createVegasEmaOverlay({canvas,view=null}={}){
    const nextIndex=positions.get(row.t);if(nextIndex===undefined)return false;
    const candidate=incoming[nextIndex];
    if(row.o===candidate.o&&row.h===candidate.h&&row.l===candidate.l&&row.c===candidate.c&&row.v===candidate.v)return true;
-   return index===candles.length-1&&(hasNewer||allowLatestOpenChange)&&nextIndex<incoming.length-1;
+   return index===candles.length-1&&(hasNewer||allowLatestOpenChange||nextIndex===incoming.length-1);
   });
  }
  function setCandles(next,precomputed=null,preserveExisting=false){
