@@ -965,7 +965,10 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     if(clearedLatestTask){failed.delete(key);retryAttempts.delete(key);retryDueAt.delete(key)}
     onState({symbol,contract:c,timeframe:tf,status:"latest-gap-repaired",count:repaired.length,emaVerified:!!verifiedEma,emaDeferred:emaResult.deferred});
    }catch(error){
-    const savedAfterRepair=await read(key);
+    const savedAfterRepair=await read(key),savedRows=normalize(savedAfterRepair.candles||[],tf);
+    if(isActive(c,tf)&&current(token)&&savedRows.length&&hasLatestCoverage(savedRows,tf)&&findCandleGaps(savedRows,tf).length===0){
+     candles=retainActiveRows(c,tf,savedRows);loadedKey=key;complete=isHistorySnapshotVerified(savedAfterRepair,savedRows,tf);render(candles,token,tf,null);
+    }
     const message=String(error?.message||error),attempt=(retryAttempts.get(key)||0)+1,nextRetryAt=Date.now()+historyRetryDelay(attempt);
     retryAttempts.set(key,attempt);retryDueAt.set(key,nextRetryAt);failed.set(key,message);
     await write(key,[],cached.historyBoundaryReached===true,"history-gap-pending",message);
