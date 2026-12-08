@@ -303,8 +303,8 @@ async function readEmaSeries(key,rows,db,verifyCalculation=false){
 }
 async function verifyLatestEma(key,rows,db){
  if(!Array.isArray(rows)||!rows.length||!db)return null;
- // Validate every persisted EMA row and metadata field against a fresh calculation
- // from closed candles; a valid-looking latest value is not sufficient.
+ // Validate every persisted EMA row and its source metadata using per-row value signatures.
+ // Full formula recalculation is reserved for rebuilds and explicit integrity audits.
  return readEmaSeries(key,rows,db);
 }
 async function updateLatestEma(key,rows,db){
