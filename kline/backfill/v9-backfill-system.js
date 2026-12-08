@@ -238,7 +238,7 @@ export function isVerifiedHistoryBoundary(meta,key=null,rows=null,tf=null){
 }
 
 export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUpdated=()=>{},verifySeries=async()=>true,isHidden=()=>document.hidden}={}){
- let stopped=false,running=false,paused=false,runPromise=null,abort=null,retryTimer=0,retryAt=0,lockTimer=0,leaseLost=false,engineAttempt=0,rerunRequested=false;
+ let stopped=false,running=false,paused=false,runPromise=null,abort=null,retryTimer=0,retryAt=0,lockTimer=0,leaseLost=false,engineAttempt=0,rerunRequested=false,hasCompletedRuntimeScan=false;
  const canSchedule=()=>!stopped&&!paused&&!isHidden();
  function clearRetry(){if(retryTimer){clearTimeout(retryTimer);retryTimer=0}retryAt=0}
  function scheduleRetry(delay){
@@ -256,7 +256,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
   const {symbol,contract,timeframe:tf,key}=task;
   const [quickMeta,quickTask]=await Promise.all([readOne(marketDB,META,key),readOne(backDB,TASKS,key)]);
   const previousResult=quickTask?.result||null,sourceAuditAt=Number(quickMeta?.fullHistoryGateVerifiedAt)||0;
-  const routineProofFresh=quickTask?.status==="running"&&quickTask?.previousStatus==="completed"&&previousResult?.cacheFingerprint&&quickMeta?.historyComplete===true&&quickMeta?.latestGapStatus==="clear"&&
+  const routineProofFresh=hasCompletedRuntimeScan&&quickTask?.status==="running"&&quickTask?.previousStatus==="completed"&&previousResult?.cacheFingerprint&&quickMeta?.historyComplete===true&&quickMeta?.latestGapStatus==="clear"&&
    isVerifiedHistoryBoundary(quickMeta,key,null,tf)&&Number(quickMeta?.candleCount)>0&&quickMeta?.localHistoryFingerprint===previousResult?.cacheFingerprint&&quickMeta?.localHistoryFingerprintCount===quickMeta?.candleCount&&Number(quickMeta?.newestTimestamp)>=expectedLatestCandleTimestamp(tf)&&
    quickMeta?.fullHistoryGateAuditVersion===2&&sourceAuditAt>0&&Date.now()-sourceAuditAt<HISTORY_SOURCE_AUDIT_INTERVAL;
   if(!forceFullScan&&routineProofFresh){
@@ -506,6 +506,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
     await Promise.all(Array.from({length:CONCURRENCY},worker));
     if(canWork())await verifyTwoHourSources(plan,backDB,marketDB,emit,failed,onSeriesUpdated,reason!=="scheduled");
     emit({status:"backfill-finished",total:plan.length,failed:failed.length,failedKeys:failed,interrupted:!canWork()});
+    if(canWork()&&failed.length===0)hasCompletedRuntimeScan=true;
     if(canWork())engineAttempt=0;
     if(canWork()){
       const currentTasks=await readAll(backDB,TASKS,null);
