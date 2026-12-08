@@ -1120,7 +1120,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     let invalid=0;
     for(let i=0;i<rows.length;i++){
      const candle=rows[i],record=emaByTime.get(candle.t),value=record?.["e"+period],closedIndex=isClosedCandle(candle,task.timeframe)?i:i-1,shouldExist=closedIndex>=period-1;
-     if(!record||record.id!==task.key+"|"+candle.t||record.series!==task.key||record.t!==candle.t||record.sourceClose!==candle.c||
+     if(!record||record.id!==task.key+"|"+candle.t||record.series!==task.key||record.t!==candle.t||record.sourceClose!==candle.c||record.valueSignature!==emaRecordSignature(record)||
         (shouldExist?!(Number.isFinite(value)&&value>0):value!==null))invalid++;
     }
     emaErrors[String(period)]=invalid;
