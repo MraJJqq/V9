@@ -334,8 +334,8 @@ test("EMA renders from available local history while backfill continues", async 
   assert.match(view, /persistViewport\(\)/);
   assert.doesNotMatch(controller, /getContracts|assertContract|contractsPromise/);
   const activeSelect = controller.slice(controller.indexOf("async function select("), controller.indexOf("async function refresh("));
-  assert.ok(activeSelect.indexOf("await updateLatest(c,tf,token,true,cached)") < activeSelect.indexOf("startHistoryQueue(forceLatest)"), "active latest data must load before background full-history queue");
-  assert.match(controller, /history-backfill-paused/);
+  assert.ok(activeSelect.indexOf("await updateLatest(c,tf,token,true,cached)") >= 0, "active latest data must load directly");
+  assert.doesNotMatch(activeSelect, /startHistoryQueue|runHistoryQueue/);
   assert.match(controller, /markDBUnavailable/);
 });
 
@@ -469,7 +469,7 @@ test("realtime K-line updates use one all-series WebSocket plan without a five-m
   const runtime = await source("modules/v9-runtime.js");
   const maintenance = await source("kline/maintenance-coordinator.js");
   assert.match(controller, /requestTimeoutMs=GATE_REQUEST_TIMEOUT_MS/);
-  assert.doesNotMatch(controller, /enableHistoryBackfill|startHistoryQueue|runHistoryQueue|runBackfillPeriod|repairGaps\\(/);
+  assert.doesNotMatch(controller, /enableHistoryBackfill|startHistoryQueue|runHistoryQueue|runBackfillPeriod|repairGaps/);
   assert.match(controller, /wsPlan=buildWebSocketSubscriptionPlan\(instruments\)/);
   assert.match(controller, /for\(const timeframe of \["1H","4H","8H"\]\)/);
   assert.match(controller, /setInterval\(sendNextWsSubscription,120\)/);
