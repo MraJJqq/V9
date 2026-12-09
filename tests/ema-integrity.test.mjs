@@ -123,7 +123,7 @@ test("renderer preserves the current EMA overlay when an update has no verified 
   assert.doesNotMatch(render[0], /setVegasEmaCandles\?\.\(\[\],\{\}\)/,
     "routine renders must not clear an existing EMA overlay");
   assert.match(source, /if\(cachedRows\.length\)render\(candles,token,tf,null,false,false\)/,
-    "a symbol/timeframe switch renders only the target series cache and its matching EMA");
+    "cached K-line paints first; matching cached EMA attaches asynchronously");
   assert.match(render[0], /displayedEmaKey===seriesKey/,
     "last-known-good EMA may only be reused for the same symbol/timeframe identity");
   assert.match(render[0], /if\(!sameEmaSeries\)\{w\.setVegasEmaCandles\?\.\(\[\],\{\},false\)/,
