@@ -106,7 +106,7 @@ function render(calm){
 
 /* ---- 主循环：有事才跑，跟随设备刷新率，静止时完全停止 ---- */
 var vel=0,dir=1,vis=true,raf=0,last=0,drag=false;
-var paused=SPEED===0||matchMedia("(prefers-reduced-motion: reduce)").matches;
+var paused=true;
 var pid=-1,lx=0,cx=0,sx=0,lastTap=0,tapSymbol=null,lastTouchEnd=0;
 var st=new Float64Array(8),sp=new Float64Array(8),sn=0;   // 拖动采样环形缓冲（松手惯性用）
 
