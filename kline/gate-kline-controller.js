@@ -605,7 +605,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
  async function flushPendingWrites(){
   if(writeTimer){clearTimeout(writeTimer);writeTimer=0}
   const jobs=[...pendingWrites.entries()];pendingWrites.clear();
-  await Promise.all(jobs.map(async([key,p])=>{
+  let cursor=0;const worker=async()=>{while(cursor<jobs.length){const [key,p]=jobs[cursor++];
    try{
     await write(key,p.rows,p.done,p.status,p.error,true);
     const snapshot=await read(key),emaResult=await updateEmaCache(key,snapshot.candles);
@@ -621,11 +621,14 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
      const hourlyRows=merge(snapshot.candles),closed=aggregate2H(hourlyRows.slice(-12)),twoSnapshot=await read(twoKey);
      const byTime=new Map((twoSnapshot.candles||[]).map(row=>[row.t,row]));
      const changed=closed.filter(row=>{const old=byTime.get(row.t);return !old||old.o!==row.o||old.h!==row.h||old.l!==row.l||old.c!==row.c||old.v!==row.v});
-     if(changed.length)await write(twoKey,changed,twoSnapshot.historyBoundaryReached===true,"websocket-hourly-aggregation");
-     const persistedTwo=await read(twoKey),twoResult=await updateEmaCache(twoKey,persistedTwo.candles);
-     if(twoResult.status==="failed")throw new Error("2H EMA persistence failed after local 1H aggregation");
-     const twoDB=await getDB(),twoEma=twoResult.updated&&twoDB?await readEmaSeries(twoKey,persistedTwo.candles,twoDB):null;
-     if(twoResult.updated&&!twoEma)throw new Error("2H EMA read-back verification failed");
+     let persistedTwo=twoSnapshot,twoResult={updated:false,deferred:false},twoEma=null;
+     if(changed.length){
+      await write(twoKey,changed,twoSnapshot.historyBoundaryReached===true,"websocket-hourly-aggregation");
+      persistedTwo=await read(twoKey);twoResult=await updateEmaCache(twoKey,persistedTwo.candles);
+      if(twoResult.status==="failed")throw new Error("2H EMA persistence failed after local 1H aggregation");
+      const twoDB=await getDB();twoEma=twoResult.updated&&twoDB?await readEmaSeries(twoKey,persistedTwo.candles,twoDB):null;
+      if(twoResult.updated&&!twoEma)throw new Error("2H EMA read-back verification failed");
+     }
      if(isActive(hourlyContract,"2H")){
       twoHourHourly=hourlyRows.slice(-12);
       candles=retainActiveRows(hourlyContract,"2H",persistedTwo.candles);loadedKey=twoKey;complete=isHistorySnapshotVerified(persistedTwo,persistedTwo.candles,"2H");
@@ -639,7 +642,8 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     onState({status:"realtime-write-verification-failed",key,error:message,repairRequired:true});
     void queueEmaRepair(key,error);if(!cacheRetryTimer)markDBUnavailable(error);
    }
-  }));
+  }};
+  await Promise.all(Array.from({length:Math.min(4,jobs.length)},worker));
  }
  async function request(url,tf,priority="history",seriesKey=null){
   if(!canWork())throw new Error("History request paused");
