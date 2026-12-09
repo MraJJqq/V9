@@ -249,12 +249,11 @@ export function calculateEmaRows(rows,tf,now=Date.now()){
   return [period,values];
  }));
 }
-async function ensureEmaSeries(key,rows,db){
+async function ensureEmaSeries(key,rows,db,snapshot=null){
  if(!Array.isArray(rows)||!rows.length||!db)return false;
  const tf=key.slice(key.lastIndexOf(":")+1);
  const cached=await readEmaSeries(key,rows,db,true);if(cached)return cached;
- const snapshot=await read(key);
- if(getEmaReadiness(snapshot,rows,tf)!=="verified")return false;
+ if(!snapshot||getEmaReadiness(snapshot,rows,tf)!=="verified")return false;
  return new Promise((resolve,reject)=>{
   let tx;try{tx=db.transaction([EMA_STORE,META_STORE],"readwrite")}catch(error){reject(error);return}
   const store=tx.objectStore(EMA_STORE),metaStore=tx.objectStore(META_STORE),rowsByTime=new Map(rows.map(row=>[row.t,row]));
@@ -324,7 +323,7 @@ async function readEmaSeries(key,rows,db,verifyCalculation=false){
 async function loadOrRebuildEmaSeries(key,rows,snapshot,db){
  let values=await readEmaSeries(key,rows,db);
  if(values||!db||getEmaReadiness(snapshot,rows,key.slice(key.lastIndexOf(":")+1))!=="verified")return values;
- const rebuilt=await ensureEmaSeries(key,rows,db);
+ const rebuilt=await ensureEmaSeries(key,rows,db,snapshot);
  if(!rebuilt)return null;
  return readEmaSeries(key,rows,db,true);
 }
@@ -334,7 +333,7 @@ async function verifyLatestEma(key,rows,db){
  // Full formula recalculation is reserved for rebuilds and explicit integrity audits.
  return readEmaSeries(key,rows,db);
 }
-async function updateLatestEma(key,rows,db){
+async function updateLatestEma(key,rows,db,snapshot=null){
  if(!Array.isArray(rows)||!rows.length||!db)return false;
  return new Promise((resolve,reject)=>{
   let tx;try{tx=db.transaction([EMA_STORE,META_STORE],"readwrite")}catch(error){reject(error);return}
@@ -388,7 +387,7 @@ async function updateLatestEma(key,rows,db){
   };
   metaReq.onerror=()=>fail(tx.error);
   tx.oncomplete=()=>{if(!finished){finished=true;resolve(true)}};
-  tx.onabort=()=>{if(needsFull&&!finished){finished=true;void ensureEmaSeries(key,rows,db).then(()=>resolve(true),reject)}else if(!finished)fail(tx.error)};
+  tx.onabort=()=>{if(needsFull&&!finished){finished=true;void ensureEmaSeries(key,rows,db,snapshot).then(()=>resolve(true),reject)}else if(!finished)fail(tx.error)};
   tx.onerror=()=>{if(!needsFull)fail(tx.error)};
  });
 }
@@ -419,13 +418,13 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
      onState({status:"ema-deferred-history-incomplete",key,historyBoundaryReached:snapshot.historyBoundaryReached===true});
      return {status:"deferred",updated:false,deferred:true,reason:"local-history-not-ready"};
     }
-    let result=full?await ensureEmaSeries(key,sourceRows,db):await updateLatestEma(key,sourceRows,db);
+    let result=full?await ensureEmaSeries(key,sourceRows,db,snapshot):await updateLatestEma(key,sourceRows,db,snapshot);
     if(result===false)throw new Error("EMA cache update was not persisted");
     // Independently verify the entire persisted series. If an incremental prior value
     // was corrupt, rebuild all periods from the closed-candle source before returning.
     let verified=await readEmaSeries(key,sourceRows,db);
     if(!verified&&!full){
-     result=await ensureEmaSeries(key,sourceRows,db);
+     result=await ensureEmaSeries(key,sourceRows,db,snapshot);
      if(result===false)throw new Error("EMA full rebuild was not persisted");
      verified=await readEmaSeries(key,sourceRows,db);
     }
