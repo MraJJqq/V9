@@ -1,7 +1,9 @@
 const WS_URL="wss://fx-ws.gateio.ws/v4/ws/usdt";
 const CHANNEL="futures.candlesticks";
 const NATIVE_INTERVALS=Object.freeze([["1h","1H"],["4h","4H"],["8h","8H"],["1d","D"]]);
-const ACK_TIMEOUT_MS=15000,RECONNECT_BASE_MS=1000,RECONNECT_MAX_MS=30000;
+export const WS_SUBSCRIBE_ACK_TIMEOUT_MS=15000;
+const RECONNECT_BASE_MS=1000,RECONNECT_MAX_MS=30000;
+export function websocketReconnectDelay(attempt){return Math.min(RECONNECT_MAX_MS,RECONNECT_BASE_MS*2**Math.min(5,Math.max(0,Number(attempt)||0)));}
 export function buildGateSubscriptionPlan(instruments=[]){
  const seen=new Set(),plan=[];
  for(const instrument of instruments){
@@ -22,7 +24,7 @@ export function createGateWebSocketSubscriptions({
 }={}){
  if(typeof onCandle!=="function")throw new TypeError("WebSocket subscription requires onCandle");
  const plan=buildGateSubscriptionPlan(instruments),byKey=new Map(plan.map(item=>[item.interval+"|"+item.contract,item]));
- let socket=null,started=false,destroyed=false,attempt=0,nextId=1,lastPongAt=0;
+ let socket=null,started=false,destroyed=false,attempt=0,nextId=1,lastPongAt=0,connectedAt=0;
  let reconnectTimer=0,pingTimer=0,watchdogTimer=0,ackTimer=0,sendTimer=0;
  let pendingAcks=new Map(),acknowledged=0,connectionGeneration=0;
  function clearTimers(){
@@ -40,7 +42,7 @@ export function createGateWebSocketSubscriptions({
  }
  function scheduleReconnect(reason){
   if(!started||destroyed||reconnectTimer)return;
-  const delay=Math.min(RECONNECT_MAX_MS,RECONNECT_BASE_MS*2**Math.min(5,attempt++));
+  const delay=websocketReconnectDelay(attempt++);
   onState({status:"websocket-reconnect-scheduled",reason,retryInMs:delay,attempt});
   reconnectTimer=setTimeoutImpl(()=>{reconnectTimer=0;connect()},delay);
  }
@@ -52,14 +54,14 @@ export function createGateWebSocketSubscriptions({
   onState({status:"websocket-connecting",subscriptions:plan.length});
   ws.onopen=()=>{
    if(socket!==ws||!started)return;
-   attempt=0;lastPongAt=Date.now();pendingAcks.clear();acknowledged=0;
+   connectedAt=Date.now();lastPongAt=connectedAt;pendingAcks.clear();acknowledged=0;
    let index=0;
    const sendNext=()=>{
     if(socket!==ws||generation!==connectionGeneration||ws.readyState!==WebSocketImpl.OPEN||!started)return;
     if(index>=plan.length){
      ackTimer=setTimeoutImpl(()=>{
       if(socket===ws&&pendingAcks.size){onState({status:"websocket-subscribe-ack-timeout",pending:pendingAcks.size,total:plan.length});try{ws.close()}catch(_){}}
-     },ACK_TIMEOUT_MS);
+     },WS_SUBSCRIBE_ACK_TIMEOUT_MS);
      return;
     }
     const sub=plan[index++],id=nextId++;
@@ -103,6 +105,7 @@ export function createGateWebSocketSubscriptions({
   ws.onclose=()=>{
    if(socket!==ws)return;
    socket=null;clearTimers();pendingAcks.clear();acknowledged=0;
+   if(Date.now()-connectedAt>=60000)attempt=0;
    onState({status:"websocket-disconnected"});
    scheduleReconnect("socket-close");
   };
