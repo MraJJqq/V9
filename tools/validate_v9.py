@@ -157,24 +157,23 @@ if "modules/logo/host.css" in index_source:
     fail("index.html still loads the Logo-specific host stylesheet")
 
 controller = (ROOT / "kline/gate-kline-controller.js").read_text(encoding="utf-8")
-latest_write = controller.find('await write(key,merged,cached.historyBoundaryReached===true,enableHistoryBackfill?"latest-data-updated":"latest-data-updated-independent")')
-gap_repair = controller.find("const repaired=await repairGaps(c,tf,merged)")
+latest_write = controller.find('await write(key,merged,cached.historyBoundaryReached===true,"latest-data-updated-independent")')
+tail_repair = controller.find("const repaired=await repairLatestTail(c,tf,merged)")
 latest_ema = controller.find("updateEmaCache(key,persistedRows)")
-if min(latest_write, latest_ema, gap_repair) < 0 or not (latest_write < gap_repair < latest_ema):
-    fail("foreground EMA persistence must remain after latest gap repair and persisted-cache verification")
-delegated_start = controller.find("if(!enableHistoryBackfill){")
-delegated_end = controller.find("\n   }\n   try{\n    const repaired=await repairGaps(c,tf,merged);", delegated_start)
-delegated_block = controller[delegated_start:delegated_end] if delegated_start >= 0 and delegated_end >= 0 else ""
-if ("const repaired=await repairGaps(c,tf,merged);" not in delegated_block or
-        "const persisted=await read(key),persistedRows=normalize(persisted.candles,tf);" not in delegated_block or
-        "updateEmaCache(key,persistedRows)" not in delegated_block or
-        "verifyLatestEma(key,persistedRows,db)" not in delegated_block or
-        "status:\"latest-gap-repaired\"" not in delegated_block):
-    fail("delegated foreground refresh must repair and verify latest K-line continuity and EMA for every timeframe")
+if min(latest_write, tail_repair, latest_ema) < 0 or not (latest_write < tail_repair < latest_ema):
+    fail("foreground EMA persistence must remain after latest-tail repair and persisted-cache verification")
+latest_recovery = controller[controller.find("async function updateLatest(c,tf"):controller.find("async function reconcileBackfillUpdate(")]
+if ("const persisted=await read(key),persistedRows=normalize(persisted.candles,tf);" not in latest_recovery or
+        "verifyLatestEma(key,persistedRows,db)" not in latest_recovery or
+        'status:"latest-gap-repaired"' not in latest_recovery):
+    fail("latest-tail recovery must verify persisted K-line and EMA data for every timeframe")
+if any(token in controller for token in ("enableHistoryBackfill", "startHistoryQueue", "runHistoryQueue", "runBackfillPeriod", "repairGaps(", "async function older(")):
+    fail("legacy controller full-history queue or full-series gap repair remains")
+backfill_source = (ROOT / "kline/backfill/v9-backfill-system.js").read_text(encoding="utf-8")
 backfill_source = (ROOT / "kline/backfill/v9-backfill-system.js").read_text(encoding="utf-8")
 if "updateEmaCache" in backfill_source or "emaRows" in backfill_source[backfill_source.find("async function stageAndMerge"):backfill_source.find("function retryDelay")]:
     fail("independent backfill must not update EMA rows or EMA metadata")
-if ("createV9BackfillSystem" not in runtime or "enableHistoryBackfill:false" not in runtime or
+if "createV9BackfillSystem" not in runtime or
         "maintenance=createKlineMaintenanceCoordinator({controller,backfill,isHidden:isRuntimeHidden})" not in runtime or
         "function runKlineMaintenance(){if(destroyed||isRuntimeHidden())return;void maintenance.run()}" not in runtime or
         "lifecycle.interval(()=>{refreshCardQuotes()},300000)" not in runtime or "refreshCardQuotes();runKlineMaintenance()" in runtime):
@@ -214,7 +213,7 @@ if "discardedLegacyArray" not in controller:
 # Static CSS/JS entry resources use explicit per-system cache tokens.
 STATIC_ASSET_VERSION = "v9-static-20261207-06"
 KLINE_SYNC_VERSION = "v9-local-kline-20261207-01"
-CONTROLLER_SYNC_VERSION = "v9-unified-websocket-20261209-6"
+CONTROLLER_SYNC_VERSION = "v9-unified-websocket-20261209-7"
 APP_UPDATE_VERSION = "v9-20261209-07"
 CARDS_PAUSED_VERSION = "v9-cards-paused-20261209-01"
 static_versions = set()
