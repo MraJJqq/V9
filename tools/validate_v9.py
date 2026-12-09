@@ -170,10 +170,9 @@ if ("const persisted=await read(key),persistedRows=normalize(persisted.candles,t
 if any(token in controller for token in ("enableHistoryBackfill", "startHistoryQueue", "runHistoryQueue", "runBackfillPeriod", "repairGaps(", "async function older(")):
     fail("legacy controller full-history queue or full-series gap repair remains")
 backfill_source = (ROOT / "kline/backfill/v9-backfill-system.js").read_text(encoding="utf-8")
-backfill_source = (ROOT / "kline/backfill/v9-backfill-system.js").read_text(encoding="utf-8")
 if "updateEmaCache" in backfill_source or "emaRows" in backfill_source[backfill_source.find("async function stageAndMerge"):backfill_source.find("function retryDelay")]:
     fail("independent backfill must not update EMA rows or EMA metadata")
-if "createV9BackfillSystem" not in runtime or
+if ("createV9BackfillSystem" not in runtime or
         "maintenance=createKlineMaintenanceCoordinator({controller,backfill,isHidden:isRuntimeHidden})" not in runtime or
         "function runKlineMaintenance(){if(destroyed||isRuntimeHidden())return;void maintenance.run()}" not in runtime or
         "lifecycle.interval(()=>{refreshCardQuotes()},300000)" not in runtime or "refreshCardQuotes();runKlineMaintenance()" in runtime):
@@ -183,7 +182,7 @@ if "maintenance.suspend()" not in runtime or "void maintenance.resume()" not in 
 if "newestTimestamp:candles.at(-1)?.t" not in controller:
     fail("controller must expose the actual newest cached candle timestamp")
 if "PAGE=2000" not in controller:
-    fail("Gate history retrieval must use bounded pages and continue historical pagination")
+    fail("latest-tail range recovery must use bounded Gate requests")
 if "hasLatestCoverage" not in controller or "latest-verified" not in controller:
     fail("latest candle integrity verification is missing")
 if "latest-verified" not in controller:
