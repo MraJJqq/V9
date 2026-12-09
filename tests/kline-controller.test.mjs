@@ -828,7 +828,7 @@ test("keeps K-line updates available when IndexedDB read/write transactions fail
   }
 });
 
-test("EMA cache is provisionally built from sufficient contiguous local history before boundary confirmation", async () => {
+test("EMA cache remains absent while contiguous local history has no exchange-boundary proof", async () => {
   const contract = "SIM_EMA_RECOVERY_USDT", key = "gate-usdt:" + contract + ":1H";
   const current = Math.floor(Date.now() / 3600000) * 3600;
   const initial = Array.from({ length: 700 }, (_, index) => candle(current - (700 - index) * hour));
@@ -840,22 +840,21 @@ test("EMA cache is provisionally built from sufficient contiguous local history 
   });
   try {
     await controller.select("SIM_EMA_RECOVERY", contract, "1H");
-    const firstMeta = await readStore("seriesMeta", "ema|" + key);
-    assert.ok(firstMeta, "sufficient contiguous local history may produce provisional EMA metadata");
-    assert.equal((await readSeries("emaRows", key)).length, initial.length);
+    assert.equal(await readStore("seriesMeta", "ema|" + key), null);
+    assert.equal((await readSeries("emaRows", key)).length, 0);
     const newlyBackfilled = candle(current - 701 * hour);
     rows = [newlyBackfilled, ...initial, candle(current)];
     await wait(controller.refresh());
-    const updatedMeta = await readStore("seriesMeta", "ema|" + key);
-    assert.ok(updatedMeta, "EMA remains available and is recalculated as older history is added");
-    assert.equal((await readSeries("emaRows", key)).length, rows.length);
+    assert.equal(await readStore("seriesMeta", "ema|" + key), null,
+      "adding more local history still does not substitute for an exchange-boundary proof");
+    assert.equal((await readSeries("emaRows", key)).length, 0);
   } finally {
     controller.destroy();
     globalThis.fetch = oldFetch;
   }
 });
 
-test("EMA row signature detects persisted value corruption and rebuilds the series", async () => {
+test("EMA row signature detects persisted value corruption and rebuilds only after boundary proof", async () => {
   const contract = "SIM_EMA_ROW_SIGNATURE_USDT", key = "gate-usdt:" + contract + ":1H";
   const current = Math.floor(Date.now() / 3600000) * 3600;
   const rows = Array.from({ length: 700 }, (_, index) => candle(current - (700 - index) * hour));
@@ -864,6 +863,29 @@ test("EMA row signature detects persisted value corruption and rebuilds the seri
   const controller = createGateKlineController({ instruments: [], isHidden: () => false, enableHistoryBackfill: false });
   try {
     await controller.select("SIM_EMA_ROW_SIGNATURE", contract, "1H");
+    const now = Date.now(), oldest = rows[0].t, probeSpan = 100 * hour, probeFrom = Math.max(0, oldest - probeSpan);
+    const proof = {
+      version: 2, seriesKey: key, timeframe: "1H", oldestTimestamp: oldest,
+      method: "gate-api-empty-multi-window-confirmed", firstVerifiedAt: now - 60000, verifiedAt: now,
+      confirmationRounds: 2,
+      probeWindows: [{ from: probeFrom, to: oldest - 1 }, { from: Math.max(0, probeFrom - probeSpan), to: probeFrom - 1 }],
+      emptyWindows: 2
+    };
+    const db = await openTestDB();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(["seriesMeta"], "readwrite");
+      tx.objectStore("seriesMeta").put({
+        id: key, cacheMode: "indexeddb", historyBoundaryReached: true,
+        historyBoundaryStatus: proof.method, historyBoundaryProof: proof, historyComplete: true,
+        latestGapStatus: "clear", candleCount: rows.length, oldestTimestamp: oldest,
+        newestTimestamp: rows.at(-1).t
+      });
+      tx.oncomplete = resolve;
+      tx.onerror = tx.onabort = () => reject(tx.error || new Error("EMA proof fixture write failed"));
+    });
+    db.close();
+    const handoff = await controller.reconcileBackfillUpdate(contract, "1H");
+    assert.equal(handoff.emaVerified, true, "verified history proof permits EMA cache creation");
     const id = key + "|" + rows[350].t;
     const original = await readStore("emaRows", id);
     assert.ok(original?.valueSignature, "new EMA records must persist a value signature");
