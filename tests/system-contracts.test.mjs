@@ -447,8 +447,7 @@ test("five-minute REST latest patrol is paused while independent full-history ba
   assert.match(timer, /refreshCardQuotes\(\)/);
   const startup = runtime.slice(runtime.indexOf("void selectSymbol(sessionQueue[logoIndex].symbol,true)"), runtime.indexOf("sendTimeframeState();startSymbolRotation()"));
   assert.match(startup, /runKlineMaintenance\(\)/);
-  assert.match(controller, /reason:"websocket-primary"/);
-  assert.match(controller, /skipped:true/);
+  assert.doesNotMatch(controller, /refreshAll/);
   const fullHistoryCheck = backfill.slice(backfill.indexOf("async function runTask("), backfill.indexOf("async function runTaskWithSeriesLease("));
   assert.match(fullHistoryCheck, /fetchRange\(contract,tf,historyFrom,expected,abort\.signal\)/);
   assert.match(fullHistoryCheck, /Persisted full-local-history verification failed/);
@@ -472,7 +471,6 @@ test("realtime K-line updates use one all-series WebSocket plan without a five-m
   assert.match(controller, /wsPlan=buildWebSocketSubscriptionPlan\(instruments\)/);
   assert.match(controller, /for\(const timeframe of \["1H","4H","8H"\]\)/);
   assert.match(controller, /setInterval\(sendNextWsSubscription,120\)/);
-  assert.match(controller, /reason:"websocket-primary"/);
   assert.match(controller, /if\(seriesTimeframe==="1H"/);
   assert.match(controller, /if\(seriesTimeframe==="8H"/);
   assert.doesNotMatch(controller, /latestPatrolOffset|latest-patrol-started|createLocalInventory/);
