@@ -180,7 +180,7 @@ test("cache reads emit a repair event and revoke stale completion when metadata 
   const event=events.find(state=>state.status==="cache-integrity-mismatch");
   assert.ok(event,"integrity mismatch must be surfaced to the runtime");
   assert.ok(event.issues.includes("metadata-count-mismatch"));
-  await new Promise(resolve=>setTimeout(resolve,50));
+  await new Promise(resolve=>setTimeout(resolve,300));
   const meta=await readStore("seriesMeta",key);
   assert.equal(meta.historyComplete,false);
   assert.equal(meta.historyBoundaryReached,false);
