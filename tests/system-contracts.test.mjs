@@ -309,7 +309,8 @@ test("EMA renders from available local history while backfill continues", async 
   assert.match(controller, /if\(!sameEmaSeries\)\{w\.setVegasEmaCandles\?\.\(\[\],\{\},false\)/);
   assert.doesNotMatch(controller, /else if\(deferEma\)w\.setVegasEmaCandles\?\.\(\[\],\{\}\)/);
   assert.match(controller, /preserveExisting=!hasEma&&sameEmaSeries&&!!w\.canReuseVegasEmaCandles\?\.\(emaRows,allowLatestOpenChange\)/);
-  assert.match(controller, /if\(cachedRows\.length\)render\(candles,token,tf,cachedEma\|\|null,false,false\)/);
+  assert.match(controller, /if\(cachedRows\.length\)render\(candles,token,tf,null,false,false\)/);
+  assert.match(controller, /render\(candles,token,tf,cachedEma,false,false\)/);
   assert.doesNotMatch(controller, /if\(!latestEma\)frame\?\.contentWindow\?\.setVegasEmaCandles/);
   assert.match(controller, /await updateLatest\(c,tf,token,true,cached\);[\s\S]*?const latestSnapshot=await read\(key\)/);
   assert.match(backfill, /if\(!boundary\)\{[\s\S]*?stageAndMerge\([\s\S]*?verifySeries\(task\)[\s\S]*?boundaryCandidatePending/);
