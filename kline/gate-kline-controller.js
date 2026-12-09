@@ -1228,6 +1228,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
  async function refreshAll(inventory=null){
   if(stopped||!canWork())return {total:0,updated:0,failed:0,skipped:true};
   const expectedRealtimeCount=buildRealtimeSubscriptionPlan().length;
+  if(ws&&!wsReady&&ws.readyState!==WebSocket.CLOSED)return {total:expectedRealtimeCount,updated:0,failed:0,skipped:true,reason:"websocket-subscriptions-pending"};
   if(wsReady&&ws&&ws.readyState===WebSocket.OPEN&&!forceLatestSweep)return {total:expectedRealtimeCount,updated:0,failed:0,skipped:true,reason:"websocket-live"};
   if(allSeriesRefreshPromise){refreshAllRequested=true;return allSeriesRefreshPromise;}
   const basePlan=buildPatrolPlan(instruments,symbol,timeframe),offset=basePlan.length?latestPatrolOffset%basePlan.length:0;
