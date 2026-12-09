@@ -17,7 +17,9 @@ var N=SYMS.length,W=172,H=100,TAU=Math.PI*2,step=TAU/N,A=SHOW*step;
 
 /* ---- 状态：全部用定长数组，运行中零分配 ---- */
 var ring=document.getElementById("ring"),vp=document.getElementById("vp");
-var els=[],pe=[],ce=[],lastTransform=new Array(N).fill(null);
+var els=[],pe=[],ce=[],lastX=new Float64Array(N),lastY=new Float64Array(N),lastScale=new Float64Array(N),slotAngle=new Float64Array(N),slotSin=new Float64Array(N),slotCos=new Float64Array(N);
+lastX.fill(NaN);lastY.fill(NaN);lastScale.fill(NaN);
+for(var si=0;si<N;si++){slotAngle[si]=si*step;slotSin[si]=Math.sin(slotAngle[si]);slotCos[si]=Math.cos(slotAngle[si]);}
 var price=new Float64Array(N),open=new Float64Array(N),op=new Float64Array(N);
 var dirty=new Uint8Array(N),hid=new Uint8Array(N).fill(1),dn=new Int8Array(N).fill(-1);
 var lastPriceText=new Array(N).fill(null),lastChangeText=new Array(N).fill(null);
@@ -82,16 +84,21 @@ function layout(force){
 var pos=0;
 function loadLogo(i){var img=els[i].querySelector(".ico");if(img&&!img.getAttribute("src")&&img.dataset.src)img.src=img.dataset.src;}
 function render(calm){
+  var sinPos=Math.sin(pos),cosPos=Math.cos(pos);
   for(var slot=0;slot<N;slot++){
     var i=order[slot];
-    var f=pos+slot*step;f-=TAU*Math.round(f/TAU);
+    var f=pos+slotAngle[slot];f-=TAU*Math.round(f/TAU);
     var a=f<0?-f:f,e=els[i];
     if(a>=A){if(!hid[i]){hid[i]=1;op[i]=0;e.style.opacity=0;e.style.pointerEvents="none"}continue}   // 背面：透明且不再更新
     if(hid[i]){hid[i]=0;e.style.pointerEvents="auto";loadLogo(i);if(dirty[i])flush(i)}                           // 入场时文字已就绪
     else if(calm&&dirty[i])flush(i);
-    var c=Math.cos(f);
-    var transform="translate3d("+(x0+Math.sin(f)*Rx).toFixed(1)+"px,"+(y0-(1-c)*Ry).toFixed(1)+"px,0) scale("+(bs*(.62+.38*c)).toFixed(3)+")";
-    if(transform!==lastTransform[i]){e.style.transform=transform;lastTransform[i]=transform}
+    var sinF=sinPos*slotCos[slot]+cosPos*slotSin[slot];
+    var c=cosPos*slotCos[slot]-sinPos*slotSin[slot];
+    var tx=Math.round((x0+sinF*Rx)*10)/10,ty=Math.round((y0-(1-c)*Ry)*10)/10,sc=Math.round(bs*(.62+.38*c)*1000)/1000;
+    if(tx!==lastX[i]||ty!==lastY[i]||sc!==lastScale[i]){
+      e.style.transform="translate3d("+tx.toFixed(1)+"px,"+ty.toFixed(1)+"px,0) scale("+sc.toFixed(3)+")";
+      lastX[i]=tx;lastY[i]=ty;lastScale[i]=sc;
+    }
     var o=(1-a/A)*2.4;o=o>1?1:o;o=Math.round(o*OPACITY*40)/40;
     if(o!==op[i]){op[i]=o;e.style.opacity=o}
   }
