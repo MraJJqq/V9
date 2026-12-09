@@ -69,8 +69,9 @@ test("incremental EMA corruption triggers a full-series rebuild before success",
 test("diagnostics validate EMA record identity, closed-source signature and latest snapshot", async () => {
   const source = await readFile(new URL("../kline/gate-kline-controller.js", import.meta.url), "utf8");
   assert.match(source, /emaMeta\.valid===true/);
-  assert.match(source, /sameCandleSnapshot\(emaMeta\.newestCandleSnapshot,rows\.at\(-1\)\)/);
-  assert.match(source, /emaMeta\.closedSourceSignature===closedEmaSourceSignature\(rows,task\.timeframe\)/);
+  assert.match(source, /isEmaCacheMetadataCompatible\(emaMeta,rows,task\.timeframe\)/);
+  assert.match(source, /meta\.closedSourceSignature!==closedEmaSourceSignature\(valid,tf\)/);
+  assert.match(source, /isClosedCandle\(candle,task\.timeframe\)&&record\.sourceClose!==candle\.c/);
   assert.match(source, /record\.id!==task\.key\+\"\|\"\+candle\.t\|\|record\.series!==task\.key/);
   assert.match(source, /record\.valueSignature!==emaRecordSignature\(record\)/);
 });
