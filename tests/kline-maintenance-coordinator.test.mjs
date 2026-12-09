@@ -9,54 +9,50 @@ function deferred(){
   return {promise,resolve};
 }
 
-test("maintenance coordinator queues a scheduled cycle received during an active cycle",async()=>{
-  const gate=deferred();
-  let refreshCalls=0,backfillCalls=0;
-  const controller={refreshAll(){refreshCalls++;return refreshCalls===1?gate.promise:Promise.resolve({updated:1})},suspend(){},resume(){},destroy(){}};
+test("maintenance coordinator uses backfill as the sole integrity entry",async()=>{
+  let backfillCalls=0,refreshAllCalls=0;
+  const controller={refreshAll(){refreshAllCalls++},suspend(){},resume(){},destroy(){}};
   const backfill={requestFullScan(){backfillCalls++;return Promise.resolve({completed:true})},suspend(){},resume(){},destroy(){}};
-  const coordinator=createKlineMaintenanceCoordinator({controller,backfill});
-  const first=coordinator.run("open");
-  const overlapping=coordinator.run("scheduled");
-  assert.equal(overlapping,first);
-  assert.equal(coordinator.state.pendingRun,true);
-  gate.resolve({updated:1});
-  await first;
-  await new Promise(resolve=>setImmediate(resolve));
-  assert.equal(refreshCalls,2);
+  const coordinator=createKlineMaintenanceCoordinator({controller,backfill,auditIntervalMs:60000});
+  await coordinator.run("open");
+  await coordinator.run("scheduled");
   assert.equal(backfillCalls,1);
-  assert.equal(coordinator.state.pendingRun,false);
+  assert.equal(refreshAllCalls,0);
   coordinator.destroy();
 });
 
-test("integrity-mismatch reason is not downgraded by a later scheduled trigger",async()=>{
-  const gate=deferred();
+test("integrity mismatch forces a backfill scan",async()=>{
   const reasons=[];
-  const controller={refreshAll(){return gate.promise},suspend(){},resume(){},destroy(){}};
+  const controller={suspend(){},resume(){},destroy(){}};
   const backfill={requestFullScan(reason){reasons.push(reason);return Promise.resolve()},suspend(){},resume(){},destroy(){}};
-  const coordinator=createKlineMaintenanceCoordinator({controller,backfill});
-  const first=coordinator.run("open");
-  coordinator.run("integrity-mismatch");
-  coordinator.run("scheduled");
-  gate.resolve();
-  await first;
-  await new Promise(resolve=>setImmediate(resolve));
+  const coordinator=createKlineMaintenanceCoordinator({controller,backfill,auditIntervalMs:60000});
+  await coordinator.run("open");
+  await coordinator.run("integrity-mismatch");
   assert.deepEqual(reasons,["open","integrity-mismatch"]);
   coordinator.destroy();
 });
 
-test("destroy prevents a queued maintenance rerun",async()=>{
-  const gate=deferred();
-  let refreshCalls=0;
-  const controller={refreshAll(){refreshCalls++;return gate.promise},suspend(){},resume(){},destroy(){}};
-  const backfill={requestFullScan(){return Promise.resolve()},suspend(){},resume(){},destroy(){}};
-  const coordinator=createKlineMaintenanceCoordinator({controller,backfill});
-  const first=coordinator.run("open");
-  coordinator.run("scheduled");
+test("daily audit timer triggers the independent backfill system",async()=>{
+  let calls=0;
+  const controller={suspend(){},resume(){},destroy(){}};
+  const backfill={requestFullScan(){calls++;return Promise.resolve()},suspend(){},resume(){},destroy(){}};
+  const coordinator=createKlineMaintenanceCoordinator({controller,backfill,auditIntervalMs:1000});
+  await coordinator.run("open");
+  await new Promise(resolve=>setTimeout(resolve,1100));
+  assert.equal(calls,2);
   coordinator.destroy();
-  gate.resolve();
-  await first;
-  await new Promise(resolve=>setImmediate(resolve));
-  assert.equal(refreshCalls,1);
+});
+
+test("foreground resume restores backfill scheduling without forcing an early full scan",async()=>{
+  const calls=[];
+  const controller={suspend(){},resume(){calls.push("controller-resume");return Promise.resolve()},destroy(){}};
+  const backfill={requestFullScan(){calls.push("scan");return Promise.resolve()},suspend(){},resume(scan=true){calls.push(scan?"resume-scan":"resume-only");return Promise.resolve()},destroy(){}};
+  const coordinator=createKlineMaintenanceCoordinator({controller,backfill,auditIntervalMs:60000});
+  await coordinator.run("open");
+  coordinator.suspend();
+  await coordinator.resume();
+  assert.deepEqual(calls,["scan","controller-resume","resume-only"]);
+  coordinator.destroy();
 });
 
 test("REST candles win conflicts against newer WebSocket timestamps",()=>{
