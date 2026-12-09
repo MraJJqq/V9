@@ -49,10 +49,10 @@ export function aggregateDailyFrom8H(rows=[]){
  for(const row of normalize(rows,"8H")){
   const timestamp=Math.floor((row.t-offset)/day)*day+offset;
   let group=groups.get(timestamp);
-  if(!group){group={t:timestamp,o:row.o,h:row.h,l:row.l,c:row.c,v:row.v,last:row.t};groups.set(timestamp,group)}
-  else{group.h=Math.max(group.h,row.h);group.l=Math.min(group.l,row.l);group.c=row.c;group.v+=row.v;group.last=row.t}
+  if(!group){group={t:timestamp,o:row.o,h:row.h,l:row.l,c:row.c,v:row.v,last:row.t,_wsReceivedAt:Number(row._wsReceivedAt)||0};groups.set(timestamp,group)}
+  else{group.h=Math.max(group.h,row.h);group.l=Math.min(group.l,row.l);group.c=row.c;group.v+=row.v;group.last=row.t;group._wsReceivedAt=Math.max(group._wsReceivedAt,Number(row._wsReceivedAt)||0)}
  }
- return [...groups.values()].sort((a,b)=>a.t-b.t).map(({last,...row})=>row);
+ return [...groups.values()].sort((a,b)=>a.t-b.t).map(({last,...row})=>row._wsReceivedAt?row:{t:row.t,o:row.o,h:row.h,l:row.l,c:row.c,v:row.v});
 }
 export function parseGateCandleIdentity(message){
  const first=Array.isArray(message?.result)?message.result[0]:null;
