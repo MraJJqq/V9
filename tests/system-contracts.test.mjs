@@ -394,7 +394,7 @@ test("historical candle mutations invalidate EMA metadata until a verified rebui
   const backfill = await source("kline/backfill/v9-backfill-system.js");
   assert.match(controller, /EMA_VERSION=5/);
   assert.match(controller, /newestCandleSnapshot:candleSnapshot\(rows\[rows\.length-1\]\)/);
-  assert.match(controller, /meta\.closedSourceSignature!==closedEmaSourceSignature\(rows,tf\)/);
+  assert.match(controller, /meta\.closedSourceSignature!==closedEmaSourceSignature\(valid,tf\)/);
   assert.match(controller, /meta\.valid!==true/);
   assert.match(controller, /valid:true,candleCount:rows\.length/);
   assert.match(backfill, /valid:false,invalidatedAt:Date\.now\(\)/);
