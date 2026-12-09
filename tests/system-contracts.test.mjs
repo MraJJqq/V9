@@ -313,7 +313,6 @@ test("EMA renders from available local history while backfill continues", async 
   assert.match(controller, /timezone=utc8/);
   assert.match(controller, /buildWebSocketSubscriptionPlan\(instruments\)/);
   assert.match(controller, /parseGateCandleIdentity\(message\)/);
-  assert.match(controller, /aggregateDailyFrom8H\(/);
   assert.match(controller, /for\(const timeframe of \["1H","4H","8H"\]\)/);
   assert.match(controller, /aggregate2HLive\(twoHourHourly\)/);
   assert.match(controller, /mergePendingWriteRows\(pendingWrites\.get\(key\)/);
@@ -479,7 +478,8 @@ test("realtime K-line updates use one all-series WebSocket plan without a five-m
   assert.match(controller, /for\(const timeframe of \["1H","4H","8H"\]\)/);
   assert.match(controller, /setInterval\(sendNextWsSubscription,120\)/);
   assert.match(controller, /if\(seriesTimeframe==="1H"/);
-  assert.match(controller, /if\(seriesTimeframe==="8H"/);
+  assert.match(controller, /if\(seriesTimeframe==="8H"[\s\S]*?updateLatest\(seriesContract,"D",selection\)/);
+  assert.doesNotMatch(controller, /aggregateDailyFrom8H|websocket-8h-daily-aggregation/);
   assert.doesNotMatch(controller, /latestPatrolOffset|latest-patrol-started|createLocalInventory/);
   assert.match(controller, /async function queueEmaRepair\(key,error\)/);
   assert.match(controller, /async function runEmaRepairQueue\(\)/);
