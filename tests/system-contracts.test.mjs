@@ -481,7 +481,7 @@ test("realtime K-line updates use one all-series WebSocket plan without a five-m
   assert.doesNotMatch(maintenance, /createLocalInventory|refreshAll\(inventory\)/);
   assert.doesNotMatch(maintenance, /controller\.refreshAll\(/);
   assert.match(maintenance, /backfill\.requestFullScan\(reason\)/);
-  assert.match(maintenance, /BACKFILL_AUDIT_INTERVAL=\d+/);
+  assert.match(maintenance, /BACKFILL_AUDIT_INTERVAL=Math\.max/);
   assert.match(maintenance, /scheduleAudit\(\)/);
   assert.match(maintenance, /setTimeout\(\(\)=>\{auditTimer=null;if\(canRun\(\)\)void run\("daily-audit"\)/);
   assert.match(maintenance, /backfill\.resume\(false\)/);
