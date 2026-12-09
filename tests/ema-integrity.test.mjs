@@ -96,7 +96,7 @@ test("renderer preserves the current EMA overlay when an update has no verified 
     "a symbol/timeframe switch renders only the target series cache and its matching EMA");
   assert.match(source, /if\(!latestEma\)frame\?\.contentWindow\?\.setVegasEmaCandles\?\.\(\[\],\{\}\)/,
     "fallback recovery clears the old overlay only when target EMA cannot be restored");
-  assert.match(source, /if\(cachedRows\.length\)\{[\s\S]*?render\(candles,token,tf,cachedEma\|\|null\)/,
+  assert.match(source, /if\(cachedRows\.length\)render\(candles,token,tf,cachedEma\|\|null,false,false\)/,
     "the target series is rendered with its own cached EMA");
   assert.doesNotMatch(render[0], /!complete\|\|!emaValues/);
 });
