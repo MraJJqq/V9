@@ -516,6 +516,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
  let symbol="",contract="",timeframe="4H",candles=[],twoHourHourly=[],complete=false,ws=null,retryTimer=0,pingTimer=0,stopped=false,selection=0,writeTimer=0,loadedKey="",wsReconnectAttempts=0,wsSendTimer=0;
  const pendingWrites=new Map(),requestControllers=new Set(),latestJobs=new Map(),latestCheckedAt=new Map(),backfillJobs=new Set(),emaRepairTasks=new Map();
  const wsPlan=buildWebSocketSubscriptionPlan(instruments),wsSubscriptions=new Map(),pendingWsAcks=new Map(),wsAckOrder=[];
+ function currentWsPlan(){if(wsPlan.length)return wsPlan;if(!contract)return [];const tf=timeframe==="2H"?"1H":timeframe;return [{symbol,contract,timeframe:tf,interval:INTERVALS[tf],key:keyOf(contract,tf)}]}
  let emaRepairTimer=0,emaRepairTimerDue=0,emaRepairRestorePromise=null,emaRepairTasksLoaded=false;
  let queueRunning=false,queueRestartRequested=false,paused=false,historyRetryTimer=0,historyRoundTimer=0;
  const completed=new Set(),failed=new Map(),retryAttempts=new Map(),retryDueAt=new Map();
@@ -814,10 +815,10 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
  }
  function sendNextWsSubscription(){
   if(!ws||ws.readyState!==WebSocket.OPEN||!canWork())return;
-  const next=wsPlan.find(item=>!wsSubscriptions.has(item.key));
+  const plan=currentWsPlan(),next=plan.find(item=>!wsSubscriptions.has(item.key));
   if(!next){
    if(wsSendTimer){clearInterval(wsSendTimer);wsSendTimer=0}
-   onState({status:"websocket-subscriptions-sent",total:wsPlan.length,acknowledged:[...wsSubscriptions.values()].filter(x=>x.acknowledged).length});
+   onState({status:"websocket-subscriptions-sent",total:currentWsPlan().length,acknowledged:[...wsSubscriptions.values()].filter(x=>x.acknowledged).length});
    return;
   }
   try{
@@ -842,7 +843,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    try{ws?.close()}catch(_){}return;
   }
   entry.acknowledged=true;entry.acknowledgedAt=Date.now();
-  onState({status:"websocket-subscribe-acknowledged",contract:entry.contract,timeframe:entry.timeframe,key,acknowledged:wsPlan.length-pendingWsAcks.size,total:wsPlan.length});
+  onState({status:"websocket-subscribe-acknowledged",contract:entry.contract,timeframe:entry.timeframe,key,acknowledged:currentWsPlan().length-pendingWsAcks.size,total:wsPlan.length});
  }
  function closeWS(){
   if(retryTimer){clearTimeout(retryTimer);retryTimer=0}
@@ -854,7 +855,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
  }
  let wsSocket=null;
  function subscribe(){
-  if(!canWork()||!wsPlan.length)return;
+  if(!canWork()||!currentWsPlan().length)return;
   if(!ws){
    try{
     const socket=new WebSocket(WS_URL);ws=socket;wsSocket=socket;
@@ -906,7 +907,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     };
     socket.onerror=()=>{try{socket.close()}catch(_){}};
    }catch(error){ws=null;wsSocket=null;scheduleWsReconnect("socket-construction-failed");return}
-  }
+  }else if(ws.readyState===WebSocket.OPEN){sendNextWsSubscription()}
  }
  async function runBackfillPeriod(c,tf){
   const key=keyOf(c,tf),cached=await read(key);
@@ -1155,7 +1156,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   const item=bySymbol.get(nextSymbol),c=nextContract||item?.gateContract||item?.contract;
   if(!c)throw new Error("A Gate USDT perpetual contract is required");
   const key=keyOf(c,tf),sameSelectedSeries=loadedKey===key,previousComplete=complete;
-  selection++;const token=selection;twoHourHourly=[];symbol=nextSymbol;contract=c;timeframe=tf;complete=sameSelectedSeries?previousComplete:false;subscribe();
+  selection++;const token=selection;twoHourHourly=[];symbol=nextSymbol;contract=c;timeframe=tf;complete=sameSelectedSeries?previousComplete:false;if(!wsPlan.length){for(const entry of pendingWsAcks.values())clearTimeout(entry.timer);pendingWsAcks.clear();wsAckOrder.length=0;wsSubscriptions.clear()}subscribe();
   frame?.contentWindow?.migrateLegacyViewportKey?.(key);
   try{
    await restoreEmaRepairTasks();
