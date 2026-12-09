@@ -622,7 +622,7 @@ test("a successful WebSocket reconnect triggers REST recovery after every subscr
     await new Promise((resolve, reject) => {
       const startedAt = Date.now();
       const poll = () => {
-        if (states.some(state => state.status === "websocket-reconnect-recovery-started")) return resolve();
+        if (states.some(state => state.status === "websocket-reconnect-recovery-finished")) return resolve();
         if (Date.now() - startedAt > 5000) return reject(new Error("reconnect REST recovery did not start"));
         setTimeout(poll, 20);
       };
