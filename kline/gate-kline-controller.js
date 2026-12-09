@@ -868,7 +868,9 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    try{ws?.close()}catch(_){}return;
   }
   entry.acknowledged=true;entry.acknowledgedAt=Date.now();
-  onState({status:"websocket-subscribe-acknowledged",contract:entry.contract,timeframe:entry.timeframe,key,acknowledged:[...wsSubscriptions.values()].filter(item=>item.acknowledged).length,total:currentWsPlan().length});
+  const acknowledged=[...wsSubscriptions.values()].filter(item=>item.acknowledged).length,total=currentWsPlan().length;
+  onState({status:"websocket-subscribe-acknowledged",contract:entry.contract,timeframe:entry.timeframe,key,acknowledged,total});
+  if(wsNeedsFullRecovery&&wsSubscriptions.size===total&&pendingWsAcks.size===0){wsNeedsFullRecovery=false;void runWsReconnectRecovery()}
  }
  function closeWS(){
   if(retryTimer){clearTimeout(retryTimer);retryTimer=0}
@@ -878,7 +880,24 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   const old=ws;ws=null;
   if(old){old.onclose=null;old.onmessage=null;old.onerror=null;old.onopen=null;try{old.close()}catch(_){}}
  }
- let wsSocket=null;
+ let wsSocket=null,wsEverConnected=false,wsNeedsFullRecovery=false,wsRecoveryEpoch=0;
+ async function runWsReconnectRecovery(){
+  const plan=currentWsPlan(),epoch=++wsRecoveryEpoch;
+  if(!plan.length||!canWork())return;
+  let cursor=0,completed=0,failed=0;
+  for(const entry of plan){const state=wsSubscriptions.get(entry.key);if(state)state.lastRecoveryAt=Date.now()}
+  onState({status:"websocket-reconnect-recovery-started",total:plan.length,concurrency:2});
+  const worker=async()=>{
+   while(epoch===wsRecoveryEpoch&&canWork()&&cursor<plan.length){
+    const entry=plan[cursor++];
+    try{const ok=await updateLatest(entry.contract,entry.timeframe,null,true);if(ok)completed++;else failed++}
+    catch(error){failed++;onState({status:"websocket-reconnect-recovery-series-failed",contract:entry.contract,timeframe:entry.timeframe,key:entry.key,error:String(error?.message||error)})}
+    const state=wsSubscriptions.get(entry.key);if(state)state.lastUpdateAt=Date.now();
+   }
+  };
+  await Promise.all([worker(),worker()]);
+  if(epoch===wsRecoveryEpoch)onState({status:"websocket-reconnect-recovery-finished",total:plan.length,completed,failed,interrupted:!canWork()});
+ }
  function subscribe(){
   if(!canWork()||!currentWsPlan().length)return;
   if(!ws){
@@ -1233,7 +1252,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   // REST latest polling is reserved for per-series stale recovery and explicit foreground selection.
   return {total:instruments.length*TIMEFRAMES.length,nativeSubscriptions:wsPlan.length,updated:0,failed:0,skipped:true,reason:"websocket-primary"};
  }
- function suspend(){paused=true;if(emaRepairTimer){clearTimeout(emaRepairTimer);emaRepairTimer=0;emaRepairTimerDue=0}if(historyRoundTimer){clearTimeout(historyRoundTimer);historyRoundTimer=0}if(historyRetryTimer){clearTimeout(historyRetryTimer);historyRetryTimer=0}if(cacheRetryTimer){clearTimeout(cacheRetryTimer);cacheRetryTimer=0}for(const controller of requestControllers)controller.abort("page-hidden");closeWS();void flushPendingWrites()}
+ function suspend(){paused=true;wsRecoveryEpoch++;if(emaRepairTimer){clearTimeout(emaRepairTimer);emaRepairTimer=0;emaRepairTimerDue=0}if(historyRoundTimer){clearTimeout(historyRoundTimer);historyRoundTimer=0}if(historyRetryTimer){clearTimeout(historyRetryTimer);historyRetryTimer=0}if(cacheRetryTimer){clearTimeout(cacheRetryTimer);cacheRetryTimer=0}for(const controller of requestControllers)controller.abort("page-hidden");closeWS();void flushPendingWrites()}
  function resume(){
   if(stopped||isHidden())return false;
   paused=false;forceLatestSweep=true;
@@ -1246,7 +1265,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   }
   return startHistoryQueue(true);
  }
- function destroy(){if(stopped)return;stopped=true;paused=true;if(emaRepairTimer){clearTimeout(emaRepairTimer);emaRepairTimer=0;emaRepairTimerDue=0}if(historyRoundTimer){clearTimeout(historyRoundTimer);historyRoundTimer=0}if(historyRetryTimer){clearTimeout(historyRetryTimer);historyRetryTimer=0}if(cacheRetryTimer){clearTimeout(cacheRetryTimer);cacheRetryTimer=0}selection++;for(const controller of requestControllers)controller.abort("controller-destroyed");closeWS();void flushPendingWrites()}
+ function destroy(){if(stopped)return;stopped=true;paused=true;wsRecoveryEpoch++;if(emaRepairTimer){clearTimeout(emaRepairTimer);emaRepairTimer=0;emaRepairTimerDue=0}if(historyRoundTimer){clearTimeout(historyRoundTimer);historyRoundTimer=0}if(historyRetryTimer){clearTimeout(historyRetryTimer);historyRetryTimer=0}if(cacheRetryTimer){clearTimeout(cacheRetryTimer);cacheRetryTimer=0}selection++;for(const controller of requestControllers)controller.abort("controller-destroyed");closeWS();void flushPendingWrites()}
 
  async function exportDiagnostics(){
   const db=await getDB();
