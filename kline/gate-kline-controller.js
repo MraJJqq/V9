@@ -759,7 +759,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
  }
  const REALTIME_TIMEFRAMES=Object.freeze(["1H","4H","8H","D"]);
  const WS_INTERVAL_TO_TIMEFRAME=Object.freeze({"1h":"1H","4h":"4H","8h":"8H","1d":"D"});
- const subscriptionStates=new Map(),pendingSubscriptionAcks=new Map(),lastSeriesUpdateAt=new Map();
+ const subscriptionStates=new Map(),pendingSubscriptionAcks=new Map(),lastSeriesUpdateAt=new Map(),recoveringSubscriptions=new Set();
  let wsMessageId=0,wsSendQueueTimer=0,wsSendQueue=[],wsSendQueuePump=null,wsReady=false,wsCatchupRunning=false;
  const subscriptionKey=sub=>sub.contract+"|"+sub.timeframe;
  function buildRealtimeSubscriptionPlan(){
@@ -775,7 +775,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
  }
  function clearSubscriptionTracking(){
   for(const entry of pendingSubscriptionAcks.values())clearTimeout(entry.timer);
-  pendingSubscriptionAcks.clear();subscriptionStates.clear();wsSendQueue=[];wsSendQueuePump=null;wsReady=false;
+  pendingSubscriptionAcks.clear();subscriptionStates.clear();lastSeriesUpdateAt.clear();recoveringSubscriptions.clear();wsSendQueue=[];wsSendQueuePump=null;wsReady=false;
   if(wsSendQueueTimer){clearTimeout(wsSendQueueTimer);wsSendQueueTimer=0}
  }
  function scheduleWsReconnect(reason="socket-close"){
@@ -848,7 +848,20 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     pingTimer=setInterval(()=>{if(ws===socket&&socket.readyState===WebSocket.OPEN)socket.send(JSON.stringify({time:Math.floor(Date.now()/1000),channel:"futures.ping"}))},20000);
     wsWatchdogTimer=setInterval(()=>{
      if(ws!==socket||socket.readyState!==WebSocket.OPEN)return;
-     if(Date.now()-lastPongAt>65000){try{socket.close()}catch(_){}}
+     const now=Date.now();
+     if(now-lastPongAt>65000){try{socket.close()}catch(_){}return}
+     for(const sub of subscriptionStates.values()){
+      if(sub.status!=="subscribed")continue;
+      const key=subscriptionKey(sub),last=lastSeriesUpdateAt.get(keyOf(sub.contract,sub.timeframe))||0;
+      if(last&&now-last>=WS_CANDLE_STALE_MS&&!recoveringSubscriptions.has(key)){
+       recoveringSubscriptions.add(key);
+       onState({status:"websocket-series-stale",contract:sub.contract,timeframe:sub.timeframe,staleMs:now-last});
+       sendSubscription("unsubscribe",sub);
+       subscriptionStates.set(key,{...sub,status:"recovering"});
+       wsSendQueue.push(sub);
+      }
+     }
+     if(wsSendQueue.length&&!pendingSubscriptionAcks.size&&!wsSendQueueTimer)wsSendQueuePump?.();
     },20000);
     startSubscriptionQueue(socket);
    };
@@ -867,7 +880,12 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
       try{socket.close()}catch(_){}return;
      }
      subscriptionStates.set(pending.key,{...pending.sub,status:"subscribed"});
+     lastSeriesUpdateAt.set(keyOf(pending.sub.contract,pending.sub.timeframe),Date.now());
      onState({status:"websocket-subscribe-acknowledged",contract:pending.sub.contract,timeframe:pending.sub.timeframe,acknowledged:[...subscriptionStates.values()].filter(item=>item.status==="subscribed").length,total:buildRealtimeSubscriptionPlan().length});
+     if(recoveringSubscriptions.delete(pending.key)){
+      const recovery=async()=>{const ok=await updateLatest(pending.sub.contract,pending.sub.timeframe,null,true);if(ok&&pending.sub.timeframe==="1H")await updateLatest(pending.sub.contract,"2H",null,true)};
+      void recovery().catch(error=>onState({status:"websocket-series-recovery-failed",contract:pending.sub.contract,timeframe:pending.sub.timeframe,error:String(error?.message||error)}));
+     }
      if(wsSendQueue.length)wsSendQueuePump?.();else finishRealtimeSubscriptionSetup();
      return;
     }
