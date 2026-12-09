@@ -1262,7 +1262,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   }
   return startHistoryQueue(true);
  }
- function destroy(){if(stopped)return;stopped=true;paused=true;if(emaRepairTimer){clearTimeout(emaRepairTimer);emaRepairTimer=0;emaRepairTimerDue=0}if(historyRoundTimer){clearTimeout(historyRoundTimer);historyRoundTimer=0}if(historyRetryTimer){clearTimeout(historyRetryTimer);historyRetryTimer=0}if(cacheRetryTimer){clearTimeout(cacheRetryTimer);cacheRetryTimer=0}selection++;for(const controller of requestControllers)controller.abort("controller-destroyed");closeWS();void flushPendingWrites()}
+ function destroy(){if(stopped)return;stopped=true;paused=true;if(emaRepairTimer){clearTimeout(emaRepairTimer);emaRepairTimer=0;emaRepairTimerDue=0}if(historyRoundTimer){clearTimeout(historyRoundTimer);historyRoundTimer=0}if(historyRetryTimer){clearTimeout(historyRetryTimer);historyRetryTimer=0}if(cacheRetryTimer){clearTimeout(cacheRetryTimer);cacheRetryTimer=0}selection++;for(const controller of requestControllers)controller.abort("controller-destroyed");void flushPendingWrites()}
 
  async function exportDiagnostics(){
   const db=await getDB();
