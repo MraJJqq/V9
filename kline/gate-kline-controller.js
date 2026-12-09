@@ -1097,6 +1097,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
       render(candles,token,tf,verifiedEma||null);
      }
      const emaReady=!!verifiedEma;
+      if(tf==="1H"||tf==="8H")scheduleWrite(key,[],false,"rest-derived-series-refresh");
       onState({symbol,contract:c,timeframe:tf,count:persistedRows.length,historyComplete:complete,status:"latest-gap-repaired",emaVerified:emaReady,emaDeferred:emaResult.deferred||!emaReady});
     }catch(error){
      const message=String(error?.message||error),attempt=(retryAttempts.get(key)||0)+1;
@@ -1131,6 +1132,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     let clearedLatestTask=false;
     try{clearedLatestTask=await clearRepairTask(key,"latest")}catch(error){onState({status:"repair-task-cleanup-failed",key,error:String(error?.message||error)})}
     if(clearedLatestTask){failed.delete(key);retryAttempts.delete(key);retryDueAt.delete(key)}
+    if(tf==="1H"||tf==="8H")scheduleWrite(key,[],false,"rest-derived-series-refresh");
     onState({symbol,contract:c,timeframe:tf,status:"latest-gap-repaired",count:repaired.length,emaVerified:!!verifiedEma,emaDeferred:emaResult.deferred});
    }catch(error){
     const savedAfterRepair=await read(key),savedRows=normalize(savedAfterRepair.candles||[],tf);
@@ -1172,6 +1174,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    candles=retainActiveRows(nextContract,tf,rows);loadedKey=key;complete=isHistorySnapshotVerified(snapshot,rows,tf);
    render(candles,selection,tf,emaValues);
   }
+  if(tf==="1H"||tf==="8H")scheduleWrite(key,[],false,"backfill-derived-series-refresh");
   return {key,count:rows.length,emaUpdated:!!verifiedEma,emaVerified:!!verifiedEma};
  }
  async function select(nextSymbol,nextContract,tf=timeframe,forceLatest=false){
