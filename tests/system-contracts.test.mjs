@@ -299,8 +299,10 @@ test("EMA renders from available local history while backfill continues", async 
   assert.doesNotMatch(controller, /cloudDataBase|syncCloudSnapshot|cloudLoaded|cloudDataReady|market-data/);
   assert.match(controller, /async function readEmaSeries\(key,rows,db,verifyCalculation=false\)/);
   assert.match(controller, /function isEmaSourceReady\(snapshot,rows,tf,now=Date\.now\(\)\)/);
-  assert.match(controller, /isEmaRestoreSourceReady\(historyMeta,rows,tf\)\)\{resolve\(null\);return\}/);
-  assert.match(controller, /getEmaReadiness\(snapshot,sourceRows,tf\)==="unavailable"\)\{/);
+  assert.match(controller, /isEmaCacheReadSourceReady\(rows,tf\)/);
+  assert.match(controller, /cacheProofValid=meta\?\.version===EMA_VERSION&&isValidHistoryBoundaryProof/);
+  assert.match(controller, /legacyProofValid=meta\?\.version===5&&isEmaHistoryReady/);
+  assert.match(controller, /getEmaReadiness\(snapshot,sourceRows,tf\)!=="verified"\)\{/);
   assert.match(controller, /timezone=utc8/);
   assert.match(controller, /buildWebSocketSubscriptionPlan\(instruments\)/);
   assert.match(controller, /parseGateCandleIdentity\(message\)/);
@@ -308,11 +310,12 @@ test("EMA renders from available local history while backfill continues", async 
   assert.match(controller, /for\(const timeframe of \["1H","4H","8H"\]\)/);
   assert.match(controller, /aggregate2HLive\(twoHourHourly\)/);
   assert.match(controller, /mergePendingWriteRows\(pendingWrites\.get\(key\)/);
-  assert.match(controller, /w\.setVegasEmaCandles\?\.\(emaRows,hasEma\?emaValues:null,preserveExisting\)/);
+  assert.match(controller, /displayedEmaKey===seriesKey/);
+  assert.match(controller, /if\(!sameEmaSeries\)\{w\.setVegasEmaCandles\?\.\(\[\],\{\},false\)/);
   assert.doesNotMatch(controller, /else if\(deferEma\)w\.setVegasEmaCandles\?\.\(\[\],\{\}\)/);
-  assert.match(controller, /preserveExisting=!hasEma&&!!w\.canReuseVegasEmaCandles\?\.\(emaRows,allowLatestOpenChange\)/);
+  assert.match(controller, /preserveExisting=!hasEma&&sameEmaSeries&&!!w\.canReuseVegasEmaCandles\?\.\(emaRows,allowLatestOpenChange\)/);
   assert.match(controller, /if\(cachedRows\.length\)render\(candles,token,tf,cachedEma\|\|null,false,false\)/);
-  assert.match(controller, /if\(!latestEma\)frame\?\.contentWindow\?\.setVegasEmaCandles\?\.\(\[\],\{\}\)/);
+  assert.doesNotMatch(controller, /if\(!latestEma\)frame\?\.contentWindow\?\.setVegasEmaCandles/);
   assert.match(controller, /await updateLatest\(c,tf,token,true,cached\);[\s\S]*?const latestSnapshot=await read\(key\)/);
   assert.match(backfill, /if\(!boundary\)\{[\s\S]*?stageAndMerge\([\s\S]*?verifySeries\(task\)[\s\S]*?boundaryCandidatePending/);
   assert.match(controller, /function isClosedCandle\(/);
@@ -393,7 +396,7 @@ test("K-line realtime writes and historical backfill share one per-series coordi
 test("historical candle mutations invalidate EMA metadata until a verified rebuild", async () => {
   const controller = await source("kline/gate-kline-controller.js");
   const backfill = await source("kline/backfill/v9-backfill-system.js");
-  assert.match(controller, /EMA_VERSION=\d+/);
+  assert.match(controller, /EMA_VERSION=6/);
   assert.match(controller, /newestCandleSnapshot:candleSnapshot\(rows\[rows\.length-1\]\)/);
   assert.match(controller, /export function isEmaCacheMetadataCompatible\(meta,rows,tf\)/);
   assert.match(controller, /meta\.closedSourceSignature!==closedEmaSourceSignature\(valid,tf\)/);
