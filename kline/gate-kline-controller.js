@@ -226,6 +226,17 @@ export function aggregate2HLive(rows,now=Date.now()){
 function openDB(){return new Promise((resolve,reject)=>{if(!("indexedDB"in window))return reject(new Error("IndexedDB unavailable; durable K-line cache cannot start"));const q=indexedDB.open(DB_NAME,DB_VERSION);q.onupgradeneeded=()=>{const db=q.result;if(!db.objectStoreNames.contains(STORE)){const rows=db.createObjectStore(STORE,{keyPath:"id"});rows.createIndex("series","series",{unique:false})}if(!db.objectStoreNames.contains(META_STORE))db.createObjectStore(META_STORE,{keyPath:"id"});if(!db.objectStoreNames.contains(EMA_STORE)){const ema=db.createObjectStore(EMA_STORE,{keyPath:"id"});ema.createIndex("series","series",{unique:false})}if(!db.objectStoreNames.contains(LEGACY_STORE))db.createObjectStore(LEGACY_STORE,{keyPath:"id"})};q.onsuccess=()=>{q.result.onversionchange=()=>q.result.close();resolve(q.result)};q.onerror=()=>reject(q.error||new Error("IndexedDB open failed"));q.onblocked=()=>reject(new Error("IndexedDB upgrade blocked"))})}
 function isClosedCandle(row,tf,now=Date.now()){return !!row&&row.t<=expectedLatestCandleTimestamp(tf,now)}
 export function closedEmaSourceSignature(rows,tf){return emaSourceSignature(rows.filter(row=>isClosedCandle(row,tf)))}
+ // EMA depends only on closed-candle closes. An in-progress candle may change
+ // OHLCV repeatedly without invalidating the durable EMA series.
+ export function isEmaCacheMetadataCompatible(meta,rows,tf){
+  const valid=normalize(rows,tf),latest=valid.at(-1);
+  if(!meta||!valid.length||meta.candleCount!==valid.length||
+     meta.oldestTimestamp!==valid[0].t||meta.newestTimestamp!==latest.t||
+     meta.closedSourceSignature!==closedEmaSourceSignature(valid,tf))return false;
+  if(isClosedCandle(latest,tf))
+   return meta.newestClose===latest.c&&sameCandleSnapshot(meta.newestCandleSnapshot,latest);
+  return true;
+ }
 export function emaCandlesForRender(rows,displayRows,hasLiveAggregate){return hasLiveAggregate?rows:displayRows}
 function candleSnapshot(row){return row?{t:row.t,o:row.o,h:row.h,l:row.l,c:row.c,v:row.v}:null}
 function sameCandleSnapshot(a,b){return !!a&&!!b&&a.t===b.t&&a.o===b.o&&a.h===b.h&&a.l===b.l&&a.c===b.c&&a.v===b.v}
@@ -280,13 +291,13 @@ async function readEmaSeries(key,rows,db,verifyCalculation=false){
    if(!isEmaRestoreSourceReady(historyMeta,rows,tf)){resolve(null);return}
    if(!meta||meta.version!==EMA_VERSION||!(meta.valid===true||meta.invalidationReason==="local-history-not-ready")||!hasCurrentEmaPeriods(meta)||meta.candleCount!==rows.length||
       meta.oldestTimestamp!==rows[0].t||meta.newestTimestamp!==rows[rows.length-1].t||
-      meta.newestClose!==rows[rows.length-1].c||!sameCandleSnapshot(meta.newestCandleSnapshot,rows[rows.length-1])||
-      meta.sourceSignature!==emaSourceSignature(rows)||meta.closedSourceSignature!==closedEmaSourceSignature(rows,tf)||!Array.isArray(records)||records.length!==rows.length){resolve(null);return}
+      !isEmaCacheMetadataCompatible(meta,rows,tf)||!Array.isArray(records)||records.length!==rows.length){resolve(null);return}
    records.sort((a,b)=>a.t-b.t);
    const periods=EMA_PERIODS,values=Object.fromEntries(periods.map(period=>[String(period),[]]));
    for(let i=0;i<rows.length;i++){
     const record=records[i],candle=rows[i];
-    if(record?.id!==key+"|"+candle.t||record?.series!==key||record?.t!==candle.t||record?.sourceClose!==candle.c||record?.valueSignature!==emaRecordSignature(record)){resolve(null);return}
+    if(record?.id!==key+"|"+candle.t||record?.series!==key||record?.t!==candle.t||
+       (isClosedCandle(candle,tf)&&record?.sourceClose!==candle.c)||record?.valueSignature!==emaRecordSignature(record)){resolve(null);return}
     for(const period of periods){
      const value=record["e"+period],closedIndex=isClosedCandle(candle,tf)?i:i-1,shouldExist=closedIndex>=period-1;
      if(shouldExist?!(Number.isFinite(value)&&value>0):value!==null){resolve(null);return}
