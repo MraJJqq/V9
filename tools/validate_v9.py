@@ -104,18 +104,24 @@ if "universe-v9.js" not in runtime or "page-lifecycle-v9.js" not in runtime:
 if "createV9KlineView" not in runtime:
     fail("runtime is not wired to the V9 K-line view")
 if "selectSymbol(sessionQueue[logoIndex].symbol,true)" not in runtime:
-    fail("every V9 page open must force a complete K-line gap patrol")
+    fail("V9 startup must select and initialize the first K-line series")
 controller = (ROOT / "kline/gate-kline-controller.js").read_text(encoding="utf-8")
-if "buildPatrolPlan" not in controller or "ordered.flatMap(item=>periods.map(tf=>" not in controller:
-    fail("full-universe K-line patrol planning is missing")
+if "wsPlan=buildWebSocketSubscriptionPlan(instruments)" not in controller:
+    fail("all-series Gate WebSocket subscription plan is missing")
+if 'for(const timeframe of ["1H","4H","8H"])' not in controller:
+    fail("native realtime subscriptions must cover 1H, 4H and 8H for every instrument")
+if "parseGateCandleIdentity(message)" not in controller:
+    fail("WebSocket messages must be routed by their own contract and interval")
 if "instruments:GATE_INSTRUMENTS" not in runtime:
-    fail("K-line patrol must receive the authoritative V9 instrument universe")
-if "gap-patrol-started" not in controller or "gap-patrol-completed" not in controller:
-    fail("K-line patrol lifecycle status reporting is missing")
-if "failed.has(key)" not in controller or "retryDueAt.get(key)||0)>Date.now()&&!forceLatestSweep" not in controller:
-    fail("a fresh page-open patrol must retry pending series regardless of their previous backoff time")
-if "const concurrency=Math.min(2,total)" not in controller:
-    fail("K-line patrol must use bounded concurrency so one long history cannot starve the other series")
+    fail("realtime K-line manager must receive the authoritative V9 instrument universe")
+if "websocket-subscribe-timeout" not in controller or "pendingWsAcks=new Map()" not in controller:
+    fail("per-series WebSocket subscription acknowledgement and timeout handling is missing")
+if "async function runWsReconnectRecovery()" not in controller or "websocket-reconnect-recovery-finished" not in controller:
+    fail("all-series WebSocket reconnect recovery is missing")
+if 'reason:"websocket-primary"' not in controller:
+    fail("five-minute REST latest patrol must remain paused while WebSocket is primary")
+if "aggregate2HLive(twoHourHourly)" not in controller or "aggregateDailyFrom8H(" not in controller:
+    fail("2H and UTC+8 daily realtime derived-series updates are missing")
 
 # Guard the global layout contract: the timeframe iframe's outer size has one owner.
 if (ROOT / "modules/timeframe-switch/host.css").exists():
@@ -171,7 +177,7 @@ if "updateEmaCache" in backfill_source or "emaRows" in backfill_source[backfill_
 if ("createV9BackfillSystem" not in runtime or "enableHistoryBackfill:false" not in runtime or
         "maintenance=createKlineMaintenanceCoordinator({controller,backfill,isHidden:isRuntimeHidden})" not in runtime or
         "function runKlineMaintenance(){if(destroyed||isRuntimeHidden())return;void maintenance.run()}" not in runtime or
-        "refreshCardQuotes();runKlineMaintenance()" not in runtime):
+        "lifecycle.interval(()=>{refreshCardQuotes()},300000)" not in runtime or "refreshCardQuotes();runKlineMaintenance()" in runtime):
     fail("runtime must coordinate latest-candle updates and independent full-history backfill through one maintenance lifecycle")
 if "maintenance.suspend()" not in runtime or "void maintenance.resume()" not in runtime:
     fail("page lifecycle must suspend and resume both K-line engines through the maintenance coordinator")
@@ -208,8 +214,8 @@ if "discardedLegacyArray" not in controller:
 # Static CSS/JS entry resources use explicit per-system cache tokens.
 STATIC_ASSET_VERSION = "v9-static-20261207-06"
 KLINE_SYNC_VERSION = "v9-local-kline-20261207-01"
-CONTROLLER_SYNC_VERSION = "v9-ema-refactor-20261208-01"
-APP_UPDATE_VERSION = "v9-20261208-01"
+CONTROLLER_SYNC_VERSION = "v9-unified-websocket-20261209-4"
+APP_UPDATE_VERSION = "v9-20261209-05"
 CARDS_PAUSED_VERSION = "v9-cards-paused-20261209-01"
 static_versions = set()
 static_version_sources = {}

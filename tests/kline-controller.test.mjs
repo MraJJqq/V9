@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import "fake-indexeddb/auto";
 
-const { aggregate2H, aggregate2HLive, buildPatrolPlan, createGateKlineController, emaCandlesForRender, expectedLatestCandleTimestamp, findCandleGaps, findMissingRangeTimestamps, isValidCandle, GATE_REQUEST_TIMEOUT_MS, WS_CANDLE_STALE_MS, hasLatestCoverage, historyRetryDelay, twoHourRangeWindows, mergePendingWriteRows, mergeCandleRows, candleSourceWins, isHistoryCacheConsistent, areCandleSeriesEqual, isHistorySnapshotVerified, isTwoHourSourceCheckVerified, isWebSocketCandleStale, websocketReconnectDelay, inspectCandleCacheIntegrity } = await import("../kline/gate-kline-controller.js");
+const { aggregate2H, aggregate2HLive, aggregateDailyFrom8H, buildPatrolPlan, createGateKlineController, emaCandlesForRender, expectedLatestCandleTimestamp, findCandleGaps, findMissingRangeTimestamps, isValidCandle, GATE_REQUEST_TIMEOUT_MS, WS_CANDLE_STALE_MS, hasLatestCoverage, historyRetryDelay, twoHourRangeWindows, mergePendingWriteRows, mergeCandleRows, candleSourceWins, isHistoryCacheConsistent, areCandleSeriesEqual, isHistorySnapshotVerified, isTwoHourSourceCheckVerified, isWebSocketCandleStale, websocketReconnectDelay, inspectCandleCacheIntegrity, buildWebSocketSubscriptionPlan, parseGateCandleIdentity } = await import("../kline/gate-kline-controller.js");
 const { sameEmaCandleSeries } = await import("../kline/v9-vegas-ema.js");
 const hour = 3600;
 const candle = (t, close = 100) => ({ t, o: close, h: close + 2, l: close - 2, c: close + 1, v: 1 });
@@ -13,6 +13,30 @@ Object.defineProperty(globalThis, "navigator", { configurable: true, value: { st
 
 class TestWebSocket { static OPEN = 1; static instances = []; constructor(url) { this.url = url; this.readyState = 0; this.sent = []; TestWebSocket.instances.push(this); } send(value) { this.sent.push(JSON.parse(value)); } open() { this.readyState = TestWebSocket.OPEN; this.onopen?.(); } message(value) { this.onmessage?.({ data: JSON.stringify(value) }); } close() { this.readyState = 3; } }
 Object.defineProperty(globalThis, "WebSocket", { configurable: true, writable: true, value: TestWebSocket });
+
+test("all-series WebSocket plan subscribes each instrument to the three native Gate periods",()=>{
+ const instruments=Array.from({length:22},(_,index)=>({symbol:"S"+index,gateContract:"C"+index+"_USDT"}));
+ const plan=buildWebSocketSubscriptionPlan(instruments);
+ assert.equal(plan.length,66);
+ assert.equal(new Set(plan.map(item=>item.key)).size,66);
+ assert.deepEqual([...new Set(plan.map(item=>item.timeframe))],["1H","4H","8H"]);
+ assert.ok(plan.every(item=>item.interval===({ "1H":"1h","4H":"4h","8H":"8h" })[item.timeframe]));
+});
+test("UTC+8 daily realtime bars are aggregated from the three 8H windows",()=>{
+ const start=utc("2026-12-08T16:00:00Z");
+ const rows=[
+  {...candle(start,100),h:105,l:98,v:1,_wsReceivedAt:1000},
+  {...candle(start+8*hour,105),h:112,l:103,v:2,_wsReceivedAt:2000},
+  {...candle(start+16*hour,110),h:120,l:90,v:3,_wsReceivedAt:3000}
+ ];
+ assert.deepEqual(aggregateDailyFrom8H(rows,Date.parse("2026-12-09T10:00:00Z")),[{t:start,o:100,h:120,l:90,c:111,v:6,_wsReceivedAt:3000}]);
+});
+test("Gate candle identity routes by the message contract and native interval",()=>{
+ assert.deepEqual(parseGateCandleIdentity({result:[{n:"4h_BTC_USDT"}]}),{contract:"BTC_USDT",timeframe:"4H",interval:"4h"});
+ assert.deepEqual(parseGateCandleIdentity({result:[{n:"1h_ETH_USDT"}]}),{contract:"ETH_USDT",timeframe:"1H",interval:"1h"});
+ assert.equal(parseGateCandleIdentity({result:[{n:"2h_ETH_USDT"}]}),null);
+ assert.equal(parseGateCandleIdentity({result:[]}),null);
+});
 
 function response(rows) { return { ok: true, status: 200, json: async () => rows }; }
 function waitForState(expected, timeoutMs = 6000) {
@@ -501,6 +525,29 @@ test("2H aggregation emits only complete closed 1H pairs across UTC boundary", (
   assert.equal(rows.some(row => row.t === utc("2026-11-22T00:00:00Z")), false, "an incomplete active hourly pair must not produce a 2H candle");
 });
 
+test("background symbol WebSocket updates are routed and synthesize that symbol's 2H series",async()=>{
+ const contractA="SIM_MULTI_A_USDT",contractB="SIM_MULTI_B_USDT";
+ const start=utc("2026-12-08T20:00:00Z"),oldFetch=globalThis.fetch,oldNow=Date.now;
+ Date.now=()=>Date.parse("2026-12-08T22:30:00Z");
+ globalThis.fetch=async()=>response([candle(start-2*hour),candle(start-hour),candle(start),candle(start+hour)]);
+ const controller=createGateKlineController({instruments:[
+  {symbol:"SIM_MULTI_A",gateContract:contractA},
+  {symbol:"SIM_MULTI_B",gateContract:contractB}
+ ],isHidden:()=>false,enableHistoryBackfill:false});
+ try{
+  await controller.select("SIM_MULTI_A",contractA,"1H");
+  const socket=TestWebSocket.instances.at(-1);assert.ok(socket);
+  socket.open();
+  await new Promise(resolve=>setTimeout(resolve,800));
+  socket.message({channel:"futures.candlesticks",event:"update",result:[{n:"1h_"+contractB,t:start,o:100,h:105,l:98,c:104,v:2}]});
+  socket.message({channel:"futures.candlesticks",event:"update",result:[{n:"1h_"+contractB,t:start+hour,o:104,h:108,l:102,c:107,v:3}]});
+  await new Promise(resolve=>setTimeout(resolve,1800));
+  const one=await readStore("candleRows","gate-usdt:"+contractB+":1H|"+(start+hour));
+  const two=await readStore("candleRows","gate-usdt:"+contractB+":2H|"+start);
+  assert.equal(one?.c,107,"non-selected symbol 1H update is persisted by its message identity");
+  assert.equal(two?.c,107,"non-selected symbol 2H is synthesized from its 1H pair");
+ }finally{controller.destroy();globalThis.fetch=oldFetch;Date.now=oldNow}
+});
 test("2H controller subscribes to Gate 1H websocket, renders live candles, and persists only closed 2H bars", async () => {
   const contract = "SIM_WS_2H_USDT", key = "gate-usdt:" + contract + ":2H";
   const start = utc("2026-11-21T22:00:00Z");
@@ -548,6 +595,92 @@ test("2H controller subscribes to Gate 1H websocket, renders live candles, and p
 
 test("retry backoff grows exponentially and caps at five minutes", () => {
   assert.deepEqual([0, 1, 2, 3, 4, 5, 6].map(historyRetryDelay), [30000, 60000, 120000, 240000, 300000, 300000, 300000]);
+});
+
+test("a successful WebSocket reconnect triggers REST recovery after every subscription is re-acknowledged", async () => {
+  const oldFetch = globalThis.fetch, states = [], contract = "SIM_RECONNECT_USDT";
+  let fetchCount = 0;
+  globalThis.fetch = async () => {
+    fetchCount++;
+    const latest = expectedLatestCandleTimestamp("1H");
+    return response([candle(latest - 2 * hour), candle(latest - hour), candle(latest)]);
+  };
+  const controller = createGateKlineController({ instruments: [], isHidden: () => false, enableHistoryBackfill: false, onState: state => states.push(state) });
+  try {
+    await controller.select("SIM_RECONNECT", contract, "1H");
+    const first = TestWebSocket.instances.at(-1);
+    assert.ok(first);
+    first.open();
+    first.message({ channel: "futures.candlesticks", event: "subscribe", result: { status: "success" } });
+    first.onclose?.();
+    const reconnectStartedAt = Date.now();
+    while (TestWebSocket.instances.at(-1) === first && Date.now() - reconnectStartedAt < 5000) {
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    const second = TestWebSocket.instances.at(-1);
+    assert.ok(second && second !== first, "closed socket must reconnect");
+    second.open();
+    second.message({ channel: "futures.candlesticks", event: "subscribe", result: { status: "success" } });
+    await new Promise((resolve, reject) => {
+      const startedAt = Date.now();
+      const poll = () => {
+        if (states.some(state => state.status === "websocket-reconnect-recovery-finished")) return resolve();
+        if (Date.now() - startedAt > 5000) return reject(new Error("reconnect REST recovery did not start"));
+        setTimeout(poll, 20);
+      };
+      poll();
+    });
+    assert.ok(fetchCount >= 2, "reconnect recovery must perform a fresh REST latest request");
+    const finished = states.find(state => state.status === "websocket-reconnect-recovery-finished");
+    assert.ok(finished, "reconnect recovery must report completion");
+    assert.equal(finished.total, 1);
+    assert.equal(finished.completed, 1);
+    assert.equal(finished.failed, 0);
+  } finally {
+    controller.destroy();
+    globalThis.fetch = oldFetch;
+  }
+});
+
+test("foreground resume re-ACKs the all-series WebSocket plan before REST recovery", async () => {
+  const oldFetch = globalThis.fetch, states = [], contract = "SIM_RESUME_RECOVERY_USDT";
+  let fetchCount = 0;
+  globalThis.fetch = async () => {
+    fetchCount++;
+    const latest = expectedLatestCandleTimestamp("1H");
+    return response([candle(latest - 2 * hour), candle(latest - hour), candle(latest)]);
+  };
+  const controller = createGateKlineController({ instruments: [], isHidden: () => false, enableHistoryBackfill: false, onState: state => states.push(state) });
+  try {
+    await controller.select("SIM_RESUME_RECOVERY", contract, "1H");
+    const first = TestWebSocket.instances.at(-1);
+    assert.ok(first);
+    first.open();
+    first.message({ channel: "futures.candlesticks", event: "subscribe", result: { status: "success" } });
+    controller.suspend();
+    await controller.resume();
+    const second = TestWebSocket.instances.at(-1);
+    assert.ok(second && second !== first, "foreground resume must create a fresh socket");
+    second.open();
+    second.message({ channel: "futures.candlesticks", event: "subscribe", result: { status: "success" } });
+    await new Promise((resolve, reject) => {
+      const startedAt = Date.now();
+      const poll = () => {
+        if (states.some(state => state.status === "websocket-reconnect-recovery-finished")) return resolve();
+        if (Date.now() - startedAt > 5000) return reject(new Error("foreground all-series REST recovery did not finish"));
+        setTimeout(poll, 20);
+      };
+      poll();
+    });
+    assert.ok(fetchCount >= 3, "resume must refresh the selected series and then recover the subscribed series");
+    const finished = states.find(state => state.status === "websocket-reconnect-recovery-finished");
+    assert.equal(finished.total, 1);
+    assert.equal(finished.completed, 1);
+    assert.equal(finished.failed, 0);
+  } finally {
+    controller.destroy();
+    globalThis.fetch = oldFetch;
+  }
 });
 
 test("WebSocket reconnect backoff grows exponentially and caps at thirty seconds", () => {
@@ -1263,6 +1396,22 @@ test("full 110-series patrol isolates one failed series and completes the remain
     controller.destroy();
     globalThis.fetch = oldFetch;
   }
+});
+
+test("all-series WebSocket plan covers 22 instruments and disables the five-minute REST patrol",async()=>{
+ const instruments=Array.from({length:22},(_,index)=>({symbol:"SIM_REALTIME_"+index,gateContract:"SIM_REALTIME_"+index+"_USDT"}));
+ const controller=createGateKlineController({instruments,isHidden:()=>false,enableHistoryBackfill:false});
+ try{
+  const plan=buildWebSocketSubscriptionPlan(instruments);
+  assert.equal(plan.length,66);
+  assert.equal(new Set(plan.map(item=>item.key)).size,66);
+  const result=await controller.refreshAll();
+  assert.equal(result.reason,"websocket-primary");
+  assert.equal(result.skipped,true);
+  assert.equal(result.total,110);
+  assert.equal(result.nativeSubscriptions,66);
+  assert.equal(controller.state.historyQueue.total,110);
+ }finally{controller.destroy()}
 });
 
 test("runtime REST refresh repairs latest-tail gaps and verifies EMA for all five timeframes", async () => {

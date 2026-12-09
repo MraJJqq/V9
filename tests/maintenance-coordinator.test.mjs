@@ -61,56 +61,46 @@ test("maintenance coordinator owns suspend, resume and destroy lifecycle", async
 });
 
 
-test("latest-update engine uses the device-local inventory while backfill rereads persisted rows", async () => {
-  const inventory = new Map([["series-A", { cacheMode: "indexeddb", candles: [] }]]);
+test("maintenance coordinator does not read every cache series for realtime updates", async () => {
   const calls = [];
   const controller = {
-    async createLocalInventory() { calls.push("inventory"); return inventory; },
-    async refreshAll(snapshot) { calls.push(["update", snapshot]); return true; },
+    async createLocalInventory() { throw new Error("full inventory must not be requested"); },
+    async refreshAll(...args) { calls.push(["update", args.length]); return true; },
     suspend() {}, resume: async () => true, destroy() {}
   };
   const backfill = {
-    async requestFullScan(reason, snapshot) { calls.push(["backfill", reason, snapshot]); return true; },
+    async requestFullScan(reason, ...args) { calls.push(["backfill", reason, args.length]); return true; },
     suspend() {}, resume: async () => true, destroy() {}
   };
   const coordinator = createKlineMaintenanceCoordinator({ controller, backfill, isHidden: () => false });
   await coordinator.run("open");
-  assert.equal(calls[0], "inventory");
-  assert.equal(calls[1][0], "update");
-  assert.equal(calls[1][1], inventory);
-  assert.equal(calls[2][0], "backfill");
-  assert.equal(calls[2][1], "open");
-  assert.equal(calls[2][2], undefined, "backfill must not consume a pre-update inventory snapshot");
+  assert.deepEqual(calls, [["update", 0], ["backfill", "open", 0]]);
   coordinator.destroy();
 });
 
-test("inventory failure does not block either independent maintenance engine", async () => {
+test("realtime update failure does not block independent history backfill", async () => {
   const calls = [];
   const controller = {
-    async createLocalInventory() { throw new Error("IndexedDB inventory unavailable"); },
-    async refreshAll(snapshot) { calls.push(["update", snapshot]); return true; },
+    async refreshAll() { calls.push("update"); throw new Error("WebSocket manager unavailable"); },
     suspend() {}, resume: async () => true, destroy() {}
   };
   const backfill = {
-    async requestFullScan(reason, snapshot) { calls.push(["backfill", snapshot]); return true; },
+    async requestFullScan() { calls.push("backfill"); return true; },
     suspend() {}, resume: async () => true, destroy() {}
   };
   const coordinator = createKlineMaintenanceCoordinator({ controller, backfill, isHidden: () => false });
   const result = await coordinator.run();
-  assert.equal(result.inventory.status, "rejected");
-  assert.equal(calls.length, 2);
-  assert.equal(calls[0][1], null);
-  assert.equal(calls[1][1], undefined, "backfill must read persisted rows directly");
+  assert.equal(result.update.status, "rejected");
+  assert.deepEqual(calls, ["update", "backfill"]);
+  assert.equal(result.failed, 1);
   coordinator.destroy();
 });
 
-
-test("resume uses a fresh device-local inventory for latest update and backfill rereads storage", async () => {
-  const inventory = new Map([["series-resume", { candles: [] }]]);
+test("resume restarts realtime updates without rebuilding a full cache inventory", async () => {
   const calls = [];
   const controller = {
-    async createLocalInventory() { calls.push("inventory"); return inventory; },
-    async refreshAll(snapshot) { calls.push(["update", snapshot]); },
+    async createLocalInventory() { throw new Error("full inventory must not be requested"); },
+    async refreshAll(...args) { calls.push(["update", args.length]); },
     suspend() {}, resume: async () => calls.push("resume"), destroy() {}
   };
   const backfill = {
@@ -121,7 +111,7 @@ test("resume uses a fresh device-local inventory for latest update and backfill 
   const coordinator = createKlineMaintenanceCoordinator({ controller, backfill, isHidden: () => false });
   coordinator.suspend();
   await coordinator.resume();
-  assert.deepEqual(calls, ["resume", "inventory", ["update", inventory], ["backfill-resume"]]);
+  assert.deepEqual(calls, ["resume", ["update", 0], ["backfill-resume"]]);
   coordinator.destroy();
 });
 
