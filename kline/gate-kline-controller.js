@@ -180,7 +180,7 @@ function isEmaSourceReady(snapshot,rows,tf,now=Date.now()){
 function isEmaCacheReadSourceReady(rows,tf){
  const valid=normalize(rows,tf),closedCount=valid.reduce((count,row)=>count+(isClosedCandle(row,tf)?1:0),0);
  return valid.length===rows.length&&valid.length>0&&closedCount>=Math.min(...EMA_PERIODS)&&
-  findCandleGaps(valid,tf).length===0&&hasLatestCoverage(valid,tf);
+  findCandleGaps(valid,tf).length===0;
 }
 function isEmaHistoryReady(snapshot,rows,tf,now=Date.now()){
  const valid=normalize(rows,tf),oldestTimestamp=valid[0]?.t??null;
