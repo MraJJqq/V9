@@ -481,7 +481,8 @@ test("realtime K-line updates use one all-series WebSocket plan without a five-m
   assert.match(controller, /emaRepair\|/);
   assert.match(controller, /EMA persistence failed independent read-back verification/);
   assert.doesNotMatch(maintenance, /createLocalInventory|refreshAll\(inventory\)/);
-  assert.doesNotMatch(maintenance, /controller\.refreshAll\(/);\n  assert.match(maintenance, /backfill\.requestFullScan\(reason\)/);
+  assert.doesNotMatch(maintenance, /controller\.refreshAll\(/);
+  assert.match(maintenance, /backfill\.requestFullScan\(reason\)/);
   assert.match(backfill, /HISTORY_SOURCE_AUDIT_INTERVAL=24\*60\*60\*1000/);
   assert.match(runtime, /maintenance\.run\(\)/);
   assert.match(controller, /const TIMEFRAMES=Object\.freeze\(\["1H","2H","4H","8H","D"\]\)/);
