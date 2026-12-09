@@ -486,8 +486,9 @@ test("realtime K-line updates use one all-series WebSocket plan without a five-m
   assert.match(maintenance, /setTimeout\(\(\)=>\{auditTimer=null;if\(canRun\(\)\)void run\("daily-audit"\)/);
   assert.match(maintenance, /backfill\.resume\(false\)/);
   const latestRecovery = controller.slice(controller.indexOf("async function updateLatest("), controller.indexOf("async function reconcileBackfillUpdate("));
-  assert.match(latestRecovery, /repairLatestTail\(c,tf,merged\)/);
-  assert.doesNotMatch(latestRecovery, /repairGaps\(c,tf,merged\)/);
+  const delegatedRealtimeRecovery = latestRecovery.slice(latestRecovery.indexOf("if(!enableHistoryBackfill){"), latestRecovery.indexOf("\\n   try{\\n    const repaired=await repairGaps"));
+  assert.match(delegatedRealtimeRecovery, /repairLatestTail\(c,tf,merged\)/);
+  assert.doesNotMatch(delegatedRealtimeRecovery, /repairGaps\(/);
 
   assert.match(backfill, /HISTORY_SOURCE_AUDIT_INTERVAL=24\*60\*60\*1000/);
   assert.match(runtime, /maintenance\.run\(\)/);
