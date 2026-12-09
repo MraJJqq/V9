@@ -301,7 +301,10 @@ test("EMA renders from available local history while backfill continues", async 
   assert.match(cachedReader[0], /isEmaCacheReadSourceReady\(rows,tf\)/);
   assert.doesNotMatch(cachedReader[0], /isValidHistoryBoundaryProof|isEmaHistoryReady|historyMeta/,
     "valid cached EMA display must not depend on history-boundary proof");
-  assert.match(controller, /getEmaReadiness\(snapshot,sourceRows,tf\)!=="verified"\)\{/);
+  assert.match(controller, /export function isEmaLocalSourceReady\(snapshot,rows,tf,now=Date\.now\(\)\)/);
+  assert.match(controller, /if\(!isEmaLocalSourceReady\(snapshot,sourceRows,tf\)\)\{/);
+  assert.match(controller, /sameEmaSourceRows\(candles,latestRows,tf\)/);
+  assert.match(controller, /const currentRows=normalize\(candles,tf\),currentEma=await readEmaSeries\(key,currentRows,db\)/);
   assert.match(controller, /timezone=utc8/);
   assert.match(controller, /if\(timeframe==="D"\)return;sendSubscription\("subscribe",next\)/);
   assert.match(controller, /expectedInterval=INTERVALS\[timeframe\]/);
