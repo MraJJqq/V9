@@ -118,8 +118,8 @@ if "websocket-subscribe-timeout" not in controller or "pendingWsAcks=new Map()" 
     fail("per-series WebSocket subscription acknowledgement and timeout handling is missing")
 if "async function runWsReconnectRecovery()" not in controller or "websocket-reconnect-recovery-finished" not in controller:
     fail("all-series WebSocket reconnect recovery is missing")
-if 'reason:"websocket-primary"' not in controller:
-    fail("five-minute REST latest patrol must remain paused while WebSocket is primary")
+if "refreshAll" in controller:
+    fail("obsolete controller-wide REST refresh API must be removed; backfill is the sole integrity scan")
 if "aggregate2HLive(twoHourHourly)" not in controller or "aggregateDailyFrom8H(" not in controller:
     fail("2H and UTC+8 daily realtime derived-series updates are missing")
 
@@ -214,7 +214,7 @@ if "discardedLegacyArray" not in controller:
 # Static CSS/JS entry resources use explicit per-system cache tokens.
 STATIC_ASSET_VERSION = "v9-static-20261207-06"
 KLINE_SYNC_VERSION = "v9-local-kline-20261207-01"
-CONTROLLER_SYNC_VERSION = "v9-unified-websocket-20261209-4"
+CONTROLLER_SYNC_VERSION = "v9-unified-websocket-20261209-5"
 APP_UPDATE_VERSION = "v9-20261209-06"
 CARDS_PAUSED_VERSION = "v9-cards-paused-20261209-01"
 static_versions = set()
