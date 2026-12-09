@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import "fake-indexeddb/auto";
 
-const { aggregate2H, aggregate2HLive, aggregateDailyFrom8H, buildPatrolPlan, createGateKlineController, emaCandlesForRender, expectedLatestCandleTimestamp, findCandleGaps, findMissingRangeTimestamps, isValidCandle, GATE_REQUEST_TIMEOUT_MS, WS_CANDLE_STALE_MS, hasLatestCoverage, historyRetryDelay, twoHourRangeWindows, mergePendingWriteRows, mergeCandleRows, candleSourceWins, isHistoryCacheConsistent, areCandleSeriesEqual, isHistorySnapshotVerified, isTwoHourSourceCheckVerified, isWebSocketCandleStale, websocketReconnectDelay, inspectCandleCacheIntegrity, buildWebSocketSubscriptionPlan, parseGateCandleIdentity } = await import("../kline/gate-kline-controller.js");
+const { aggregate2H, aggregate2HLive, aggregateDailyFrom8H, buildPatrolPlan, createGateKlineController, emaCandlesForRender, expectedLatestCandleTimestamp, findCandleGaps, findMissingRangeTimestamps, isValidCandle, GATE_REQUEST_TIMEOUT_MS, WS_CANDLE_STALE_MS, WS_CANDLE_STALE_RECOVERY_ENABLED, hasLatestCoverage, historyRetryDelay, twoHourRangeWindows, mergePendingWriteRows, mergeCandleRows, candleSourceWins, isHistoryCacheConsistent, areCandleSeriesEqual, isHistorySnapshotVerified, isTwoHourSourceCheckVerified, isWebSocketCandleStale, websocketReconnectDelay, inspectCandleCacheIntegrity, buildWebSocketSubscriptionPlan, parseGateCandleIdentity } = await import("../kline/gate-kline-controller.js");
 const { sameEmaCandleSeries } = await import("../kline/v9-vegas-ema.js");
 const hour = 3600;
 const candle = (t, close = 100) => ({ t, o: close, h: close + 2, l: close - 2, c: close + 1, v: 1 });
@@ -220,8 +220,9 @@ test("same-timestamp merge uses request-start provenance so a newer REST correct
   assert.equal(mergeCandleRows([oldRest], [websocket])[0].c, websocket.c);
 });
 
-test("WebSocket candle freshness watchdog has a bounded threshold", () => {
+test("five-minute automatic WebSocket REST recovery is paused without removing its diagnostic threshold", () => {
   assert.equal(WS_CANDLE_STALE_MS, 5 * 60 * 1000);
+  assert.equal(WS_CANDLE_STALE_RECOVERY_ENABLED, false);
   assert.equal(isWebSocketCandleStale(1000, 1000 + WS_CANDLE_STALE_MS - 1), false);
   assert.equal(isWebSocketCandleStale(1000, 1000 + WS_CANDLE_STALE_MS), true);
 });
@@ -245,10 +246,10 @@ test("switching symbols resets the WebSocket candle freshness baseline", async (
     await controller.select("SIM_FRESH_A", "SIM_FRESH_A_USDT", "1H");
     const socket = TestWebSocket.instances.at(-1);
     socket.open();
-    socket.message({ channel: "futures.candlesticks", event: "subscribe", result: { status: "success" } });
+    socket.message({ id: socket.sent.at(-1).id, channel: "futures.candlesticks", event: "subscribe", result: { status: "success" } });
     now += WS_CANDLE_STALE_MS + 1000;
     await controller.select("SIM_FRESH_B", "SIM_FRESH_B_USDT", "1H");
-    socket.message({ channel: "futures.candlesticks", event: "subscribe", result: { status: "success" } });
+    socket.message({ id: socket.sent.at(-1).id, channel: "futures.candlesticks", event: "subscribe", result: { status: "success" } });
     socket.message({ channel: "futures.pong", event: "pong" });
     assert.ok(watchdogs.length >= 2, "WebSocket heartbeat and freshness watchdog must be installed");
     watchdogs.at(-1)();
@@ -611,7 +612,7 @@ test("a successful WebSocket reconnect triggers REST recovery after every subscr
     const first = TestWebSocket.instances.at(-1);
     assert.ok(first);
     first.open();
-    first.message({ channel: "futures.candlesticks", event: "subscribe", result: { status: "success" } });
+    first.message({ id: first.sent.at(-1).id, channel: "futures.candlesticks", event: "subscribe", result: { status: "success" } });
     first.onclose?.();
     const reconnectStartedAt = Date.now();
     while (TestWebSocket.instances.at(-1) === first && Date.now() - reconnectStartedAt < 5000) {
@@ -620,7 +621,7 @@ test("a successful WebSocket reconnect triggers REST recovery after every subscr
     const second = TestWebSocket.instances.at(-1);
     assert.ok(second && second !== first, "closed socket must reconnect");
     second.open();
-    second.message({ channel: "futures.candlesticks", event: "subscribe", result: { status: "success" } });
+    second.message({ id: second.sent.at(-1).id, channel: "futures.candlesticks", event: "subscribe", result: { status: "success" } });
     await new Promise((resolve, reject) => {
       const startedAt = Date.now();
       const poll = () => {
@@ -656,13 +657,13 @@ test("foreground resume re-ACKs the all-series WebSocket plan before REST recove
     const first = TestWebSocket.instances.at(-1);
     assert.ok(first);
     first.open();
-    first.message({ channel: "futures.candlesticks", event: "subscribe", result: { status: "success" } });
+    first.message({ id: first.sent.at(-1).id, channel: "futures.candlesticks", event: "subscribe", result: { status: "success" } });
     controller.suspend();
     await controller.resume();
     const second = TestWebSocket.instances.at(-1);
     assert.ok(second && second !== first, "foreground resume must create a fresh socket");
     second.open();
-    second.message({ channel: "futures.candlesticks", event: "subscribe", result: { status: "success" } });
+    second.message({ id: second.sent.at(-1).id, channel: "futures.candlesticks", event: "subscribe", result: { status: "success" } });
     await new Promise((resolve, reject) => {
       const startedAt = Date.now();
       const poll = () => {
