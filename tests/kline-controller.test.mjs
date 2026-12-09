@@ -1063,7 +1063,7 @@ test("does not rewrite unchanged candle rows during a latest refresh", async () 
   }
 });
 
-test("verified provisional EMA cache is reusable across restarts when its local K-line source still matches", async () => {
+test("EMA cache is not generated or persisted before the exchange-history boundary is verified", async () => {
   const contract = "SIM_EMA_REUSE_USDT", key = "gate-usdt:" + contract + ":1H";
   const current = Math.floor(Date.now() / 3600000) * 3600;
   const rows = Array.from({ length: 700 }, (_, index) => candle(current - (700 - index) * hour));
@@ -1073,21 +1073,18 @@ test("verified provisional EMA cache is reusable across restarts when its local 
     if (url.searchParams.has("from")) return response([]);
     return response(rows);
   };
-  const instruments = [{ symbol: "SIM_EMA_REUSE", gateContract: contract }];
-  const first = createGateKlineController({ instruments, isHidden: () => false, enableHistoryBackfill: false });
-  const second = createGateKlineController({ instruments, isHidden: () => false, enableHistoryBackfill: false });
+  const controller = createGateKlineController({
+    instruments: [{ symbol: "SIM_EMA_REUSE", gateContract: contract }],
+    isHidden: () => false, enableHistoryBackfill: false
+  });
   try {
-    await first.select("SIM_EMA_REUSE", contract, "1H");
-    assert.ok(await readStore("seriesMeta", "ema|" + key));
-    assert.equal((await readSeries("emaRows", key)).length, rows.length);
-    first.destroy();
-    await second.select("SIM_EMA_REUSE", contract, "1H");
-    assert.ok(await readStore("seriesMeta", "ema|" + key),
-      "restart may reuse provisional EMA when all local source signatures still match");
-    assert.equal((await readSeries("emaRows", key)).length, rows.length);
+    await controller.select("SIM_EMA_REUSE", contract, "1H");
+    assert.equal(await readStore("seriesMeta", "ema|" + key), null,
+      "local continuity alone must not authorize EMA metadata");
+    assert.equal((await readSeries("emaRows", key)).length, 0,
+      "local continuity alone must not persist EMA values");
   } finally {
-    first.destroy();
-    second.destroy();
+    controller.destroy();
     globalThis.fetch = oldFetch;
   }
 });
