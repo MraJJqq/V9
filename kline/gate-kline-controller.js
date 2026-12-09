@@ -863,7 +863,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   const key=wsAckOrder.shift(),entry=key?pendingWsAcks.get(key):null;
   if(!entry)return;
   clearTimeout(entry.timer);pendingWsAcks.delete(key);
-  if(message.error||message.result?.status==="error"){
+  if(message.error||(message.result?.status&&message.result.status!=="success")){
    onState({status:"websocket-subscribe-failed",contract:entry.contract,timeframe:entry.timeframe,key,error:message.error||message.result});
    try{ws?.close()}catch(_){}return;
   }
@@ -905,7 +905,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     const socket=new WebSocket(WS_URL);ws=socket;wsSocket=socket;
     socket.onopen=()=>{
      if(ws!==socket||!canWork())return;
-     wsReconnectAttempts=0;lastPongAt=Date.now();
+     wsEverConnected=true;wsReconnectAttempts=0;lastPongAt=Date.now();
      clearWsSubscriptionState();
      pingTimer=setInterval(()=>{if(ws===socket&&socket.readyState===WebSocket.OPEN)socket.send(JSON.stringify({time:Math.floor(Date.now()/1000),channel:"futures.ping"}))},20000);
      wsSendTimer=setInterval(sendNextWsSubscription,120);
@@ -944,6 +944,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     };
     socket.onclose=()=>{
      if(ws!==socket)return;
+     if(wsEverConnected)wsNeedsFullRecovery=true;
      ws=null;wsSocket=null;wsRecoveryEpoch++;clearWsSubscriptionState();
      if(pingTimer){clearInterval(pingTimer);pingTimer=0}
      if(wsWatchdogTimer){clearInterval(wsWatchdogTimer);wsWatchdogTimer=0}
