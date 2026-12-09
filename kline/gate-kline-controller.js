@@ -750,6 +750,39 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
  }
  let displayedEmaKey=null;
  function render(rows,token=selection,tf=timeframe,emaValues=null,deferEma=false,preserveViewport=true){if(stopped||token!==selection||tf!==timeframe)return;void deferEma;if(loadedKey===keyOf(contract,tf)&&candles.length)rows=retainActiveRows(contract,tf,rows);const w=frame?.contentWindow;if(!w)return;const live=tf==="2H"?aggregate2HLive(twoHourHourly):[],displayRows=live.length?merge(rows.filter(row=>row.t!==live[0].t),live):rows,emaRows=emaCandlesForRender(rows,displayRows,live.length>0),hasEma=!!emaValues&&typeof emaValues==="object"&&!Array.isArray(emaValues),seriesKey=keyOf(contract,tf),sameEmaSeries=displayedEmaKey===seriesKey,allowLatestOpenChange=!!emaRows.length&&!isClosedCandle(emaRows[emaRows.length-1],tf),preserveExisting=!hasEma&&sameEmaSeries&&!!w.canReuseVegasEmaCandles?.(emaRows,allowLatestOpenChange);w.setCandles?.(displayRows,{preserveViewport});if(hasEma){w.setVegasEmaCandles?.(emaRows,emaValues,false);displayedEmaKey=seriesKey}else{if(!sameEmaSeries){w.setVegasEmaCandles?.([],{},false);displayedEmaKey=seriesKey}w.setVegasEmaCandles?.(emaRows,null,preserveExisting)}w.setHistoryStatus?.(symbol,displayRows.length,complete,complete?"ready":"loading","",tf)}
+ function hasLatestTailContinuity(rows,tf){
+  if(!rows?.length)return false;
+  const step=MS[tf]/1000,expected=expectedLatestCandleTimestamp(tf),cutoff=expected-4*step;
+  const tail=rows.filter(row=>row.t>=cutoff&&row.t<=expected);
+  return tail.length>0&&tail.every(row=>isValidCandle(row,tf))&&findCandleGaps(tail,tf).length===0&&tail[tail.length-1].t>=expected;
+ }
+ async function repairLatestTail(c,tf,source){
+  const key=keyOf(c,tf),step=MS[tf]/1000,expected=expectedLatestCandleTimestamp(tf);
+  let rows=normalize(source,tf);
+  if(!rows.length)throw new Error("Latest Gate recovery has no local candles");
+  const last=rows[rows.length-1].t;
+  if(last<expected){
+   const added=await range(c,tf,last+step,expected+step-1);
+   if(!canWork())return rows;
+   const merged=merge(rows,added);
+   if(merged.length===rows.length||merged[merged.length-1].t<expected)throw new Error("Gate latest candle gap could not be filled");
+   await write(key,added,false,"latest-tail-repaired");
+   rows=normalize((await read(key)).candles||[],tf);
+  }
+  const cutoff=expected-4*step,tail=rows.filter(row=>row.t>=cutoff&&row.t<=expected),gap=findCandleGaps(tail,tf)[0];
+  if(gap){
+   if(gap.misaligned||gap.missingCount<1)throw new Error("Gate latest candle timestamps are misaligned");
+   const added=await range(c,tf,gap.from,gap.to);
+   if(!canWork())return rows;
+   const merged=merge(rows,added);
+   if(merged.length===rows.length)throw new Error("Gate latest candle continuity could not be restored");
+   await write(key,added,false,"latest-tail-repaired");
+   rows=normalize((await read(key)).candles||[],tf);
+  }
+  if(!hasLatestTailContinuity(rows,tf))throw new Error("Gate latest candle continuity verification failed");
+  if(isActive(c,tf)){candles=retainActiveRows(c,tf,rows);loadedKey=key;complete=false}
+  return rows;
+ }
  async function repairGaps(c,tf,source){
   let rows=source,guard=0;const key=keyOf(c,tf);
   while(canWork()&&guard++<10000){
@@ -1105,12 +1138,12 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     // The runtime delegates full-history pagination, not latest-tail integrity.
     // Every REST refresh must still close gaps between this device's cached tail and Gate's latest candle.
     try{
-     const repaired=await repairGaps(c,tf,merged);
+     const repaired=await repairLatestTail(c,tf,merged);
      if(!canWork())return true;
-     if(!hasLatestCoverage(repaired,tf)||findCandleGaps(repaired,tf).length)throw new Error("Latest Gate candle continuity verification failed");
+     if(!hasLatestCoverage(repaired,tf)||!hasLatestTailContinuity(repaired,tf))throw new Error("Latest Gate candle continuity verification failed");
      await write(key,[],cached.historyBoundaryReached===true,"latest-verified");
      const persisted=await read(key),persistedRows=normalize(persisted.candles,tf);
-     if(!hasLatestCoverage(persistedRows,tf)||findCandleGaps(persistedRows,tf).length||!areCandleSeriesEqual(persistedRows,repaired,tf)){
+     if(!hasLatestCoverage(persistedRows,tf)||!hasLatestTailContinuity(persistedRows,tf)||!areCandleSeriesEqual(persistedRows,repaired,tf)){
       throw new Error("Persisted latest K-line verification failed");
      }
      const emaResult=await updateEmaCache(key,persistedRows);if(emaResult.status==="failed")throw new Error("Latest REST K-line EMA cache verification failed");const db=await getDB(),verifiedEma=emaResult.updated&&db?await verifyLatestEma(key,persistedRows,db):null;if(emaResult.updated&&!verifiedEma)throw new Error("Latest REST K-line EMA cache verification failed");latestCheckedAt.set(key,Date.now());failed.delete(key);retryAttempts.delete(key);retryDueAt.delete(key);try{await clearRepairTask(key,"latest")}catch(error){onState({status:"repair-task-cleanup-failed",key,error:String(error?.message||error)})}
