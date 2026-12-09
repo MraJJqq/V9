@@ -373,7 +373,7 @@ async function updateLatestEma(key,rows,db){
  });
 }
 export function createGateKlineController({frame,instruments=[],onState=()=>{},isHidden=()=>document.hidden,requestTimeoutMs=GATE_REQUEST_TIMEOUT_MS,enableHistoryBackfill=true}={}){
- let dbp=null,dbRetryAt=0,lastPongAt=0,lastCandleAt=0,subscriptionSentAt=0,subscriptionAckTimer=0,wsWatchdogTimer=0,cacheRetryTimer=0;
+ let dbp=null,dbRetryAt=0,lastPongAt=0,wsWatchdogTimer=0,cacheRetryTimer=0;
  const memoryCache=new Map(),memoryCacheIncomplete=new Set(),bySymbol=new Map(instruments.map(x=>[x.symbol,x]));
  async function getDB(){
   if(dbp)return dbp;
@@ -475,7 +475,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   }
   scheduleEmaRepair();
  }
- let symbol="",contract="",timeframe="4H",candles=[],twoHourHourly=[],complete=false,ws=null,retryTimer=0,pingTimer=0,stopped=false,selection=0,wsSubscription=null,writeTimer=0,loadedKey="",wsRecoveryPending=false,wsRecoveryRetryTimer=0,wsRecoveryAttempts=0,wsReconnectAttempts=0;
+ let symbol="",contract="",timeframe="4H",candles=[],twoHourHourly=[],complete=false,ws=null,retryTimer=0,pingTimer=0,stopped=false,selection=0,writeTimer=0,loadedKey="",wsReconnectAttempts=0;
  const pendingWrites=new Map(),requestControllers=new Set(),latestJobs=new Map(),latestCheckedAt=new Map(),backfillJobs=new Set(),emaRepairTasks=new Map();
  let emaRepairTimer=0,emaRepairTimerDue=0,emaRepairRestorePromise=null,emaRepairTasksLoaded=false;
  let queueRunning=false,queueRestartRequested=false,paused=false,historyRetryTimer=0,historyRoundTimer=0;
@@ -817,7 +817,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   if(wsReady||!canWork())return;
   const plan=buildRealtimeSubscriptionPlan();
   if(subscriptionStates.size!==plan.length||[...subscriptionStates.values()].some(item=>item.status!=="subscribed"))return;
-  wsReady=true;wsReconnectAttempts=0;lastCandleAt=Date.now();
+  wsReady=true;wsReconnectAttempts=0;
   onState({status:"websocket-all-series-subscribed",total:plan.length,derivedTwoHourSeries:instruments.length});
   if(!wsCatchupRunning){
    wsCatchupRunning=true;forceLatestSweep=true;
@@ -844,7 +844,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    const socket=new WebSocket(WS_URL);ws=socket;
    socket.onopen=()=>{
     if(ws!==socket||!canWork())return;
-    lastPongAt=Date.now();lastCandleAt=Date.now();
+    lastPongAt=Date.now();
     pingTimer=setInterval(()=>{if(ws===socket&&socket.readyState===WebSocket.OPEN)socket.send(JSON.stringify({time:Math.floor(Date.now()/1000),channel:"futures.ping"}))},20000);
     wsWatchdogTimer=setInterval(()=>{
      if(ws!==socket||socket.readyState!==WebSocket.OPEN)return;
@@ -905,15 +905,14 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     const normalized=normalize(dailyRows,tf);
     if(!normalized.length)return;
     const receivedAt=sourceTimestamp(),incoming=normalized.map(row=>({...row,_wsReceivedAt:receivedAt}));
-    lastCandleAt=Date.now();lastSeriesUpdateAt.set(keyOf(rawContract,tf),Date.now());
+    lastSeriesUpdateAt.set(keyOf(rawContract,tf),Date.now());
     scheduleWrite(keyOf(rawContract,tf),incoming,false,"websocket-update");
    };
    socket.onclose=()=>{
     if(ws!==socket)return;
     ws=null;clearSubscriptionTracking();
     if(pingTimer)clearInterval(pingTimer);if(wsWatchdogTimer)clearInterval(wsWatchdogTimer);
-    pingTimer=wsWatchdogTimer=0;wsRecoveryPending=true;
-    if(wsRecoveryRetryTimer){clearTimeout(wsRecoveryRetryTimer);wsRecoveryRetryTimer=0}
+    pingTimer=wsWatchdogTimer=0;
     if(canWork())scheduleWsReconnect("socket-close");
    };
    socket.onerror=()=>{try{socket.close()}catch(_){}};
@@ -1254,7 +1253,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   allSeriesRefreshPromise=job;
   return job;
  }
- function suspend(){paused=true;refreshAllRequested=false;if(emaRepairTimer){clearTimeout(emaRepairTimer);emaRepairTimer=0;emaRepairTimerDue=0}if(ws)wsRecoveryPending=true;if(wsRecoveryRetryTimer){clearTimeout(wsRecoveryRetryTimer);wsRecoveryRetryTimer=0}if(historyRoundTimer){clearTimeout(historyRoundTimer);historyRoundTimer=0}if(historyRetryTimer){clearTimeout(historyRetryTimer);historyRetryTimer=0}if(cacheRetryTimer){clearTimeout(cacheRetryTimer);cacheRetryTimer=0}for(const controller of requestControllers)controller.abort("page-hidden");closeWS();void flushPendingWrites()}
+ function suspend(){paused=true;refreshAllRequested=false;if(emaRepairTimer){clearTimeout(emaRepairTimer);emaRepairTimer=0;emaRepairTimerDue=0}if(historyRoundTimer){clearTimeout(historyRoundTimer);historyRoundTimer=0}if(historyRetryTimer){clearTimeout(historyRetryTimer);historyRetryTimer=0}if(cacheRetryTimer){clearTimeout(cacheRetryTimer);cacheRetryTimer=0}for(const controller of requestControllers)controller.abort("page-hidden");closeWS();void flushPendingWrites()}
  function resume(){
   if(stopped||isHidden())return false;
   paused=false;forceLatestSweep=true;
@@ -1267,7 +1266,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   }
   return startHistoryQueue(true);
  }
- function destroy(){if(stopped)return;stopped=true;paused=true;if(emaRepairTimer){clearTimeout(emaRepairTimer);emaRepairTimer=0;emaRepairTimerDue=0}if(wsRecoveryRetryTimer){clearTimeout(wsRecoveryRetryTimer);wsRecoveryRetryTimer=0}if(historyRoundTimer){clearTimeout(historyRoundTimer);historyRoundTimer=0}if(historyRetryTimer){clearTimeout(historyRetryTimer);historyRetryTimer=0}if(cacheRetryTimer){clearTimeout(cacheRetryTimer);cacheRetryTimer=0}selection++;for(const controller of requestControllers)controller.abort("controller-destroyed");closeWS();void flushPendingWrites()}
+ function destroy(){if(stopped)return;stopped=true;paused=true;if(emaRepairTimer){clearTimeout(emaRepairTimer);emaRepairTimer=0;emaRepairTimerDue=0}if(historyRoundTimer){clearTimeout(historyRoundTimer);historyRoundTimer=0}if(historyRetryTimer){clearTimeout(historyRetryTimer);historyRetryTimer=0}if(cacheRetryTimer){clearTimeout(cacheRetryTimer);cacheRetryTimer=0}selection++;for(const controller of requestControllers)controller.abort("controller-destroyed");closeWS();void flushPendingWrites()}
 
  async function exportDiagnostics(){
   const db=await getDB();
