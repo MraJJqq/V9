@@ -12,13 +12,9 @@ export function createKlineMaintenanceCoordinator({controller,backfill,isHidden=
   async function executeCycle(reason,resuming=false,epoch=lifecycleEpoch) {
     if(resuming) await controller.resume();
     if(!canRun()||epoch!==lifecycleEpoch)return {skipped:true,reason:"not-active"};
-    // A single device-local inventory seeds both engines. Writes and
-    // post-merge verification continue to read fresh persisted data.
-    const inventoryResult=typeof controller.createLocalInventory==="function"
-      ?await settle(()=>controller.createLocalInventory()):{status:"fulfilled",value:null};
-    if(!canRun()||epoch!==lifecycleEpoch)return {skipped:true,reason:"not-active",inventory:inventoryResult};
-    const inventory=inventoryResult.status==="fulfilled"?inventoryResult.value:null;
-    const update=await settle(()=>controller.refreshAll(inventory));
+    // Realtime K-line updates are owned by the all-series WebSocket manager.
+    // Avoid scanning every local cache series to seed a disabled REST patrol.
+    const update=await settle(()=>controller.refreshAll());
     if(!canRun()||epoch!==lifecycleEpoch)return {skipped:true,reason:"not-active",update,inventory:inventoryResult};
     let backfillResult;
     const backfillDue=resuming||reason==="integrity-mismatch"||!lastBackfillRunAt||Date.now()-lastBackfillRunAt>=BACKFILL_AUDIT_INTERVAL;
