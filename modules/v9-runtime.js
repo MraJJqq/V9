@@ -133,7 +133,7 @@ function requestTransition(patch){
 function switchTimeframe(next){
  if(!["1H","2H","4H","8H","D"].includes(next))return;
  if(next===desiredTarget().timeframe)return;
- // Persist only after the target timeframe's K-line series has loaded successfully.
+ try{localStorage.setItem(STORAGE,next)}catch(_){}
  requestTransition({timeframe:next});
 }
 function scheduleSymbolRotation(){
