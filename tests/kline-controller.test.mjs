@@ -595,11 +595,12 @@ test("all inventory subscriptions route candles for non-selected symbols", async
       await new Promise(resolve => setTimeout(resolve, 20));
     }
     assert.ok(states.some(state => state.status === "latest-patrol-finished"), "startup REST catch-up must finish before realtime assertions");
-    const timestamp = Math.floor(Date.now() / (4 * hour)) * (4 * hour);
+    const nowSeconds = Math.floor(Date.now() / 1000);
+    const timestamp = Math.floor(nowSeconds / (4 * hour)) * (4 * hour);
     socket.message({ channel: "futures.candlesticks", event: "update", result: [{
       n: "4h_SIM_MULTI_B_USDT", t: timestamp, o: 100, h: 105, l: 98, c: 104, v: 2
     }] });
-    const twoStart = Math.floor(Date.now() / (2 * hour)) * (2 * hour) - 2 * hour;
+    const twoStart = Math.floor(nowSeconds / (2 * hour)) * (2 * hour) - 2 * hour;
     socket.message({ channel: "futures.candlesticks", event: "update", result: [{
       n: "1h_SIM_MULTI_B_USDT", t: twoStart, o: 100, h: 103, l: 99, c: 102, v: 2
     }] });
