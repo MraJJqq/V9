@@ -905,6 +905,36 @@ test("EMA row signature detects persisted value corruption and rebuilds only aft
     const repaired = await readStore("emaRows", id);
     assert.equal(repaired.e12, original.e12, "a changed EMA value must be rebuilt from the K-line source");
     assert.equal(repaired.valueSignature, original.valueSignature, "the repaired row must have a matching signature");
+
+    const proofMetaDB = await openTestDB();
+    await new Promise((resolve, reject) => {
+      const tx = proofMetaDB.transaction(["seriesMeta"], "readwrite");
+      tx.objectStore("seriesMeta").delete(key);
+      tx.oncomplete = resolve;
+      tx.onerror = tx.onabort = () => reject(tx.error || new Error("EMA history metadata removal failed"));
+    });
+    proofMetaDB.close();
+    let restoredEma = null;
+    const second = createGateKlineController({
+      frame: { contentWindow: {
+        setCandles() {},
+        setVegasEmaCandles(_rows, values) { if (values && typeof values === "object") restoredEma = values; },
+        setHistoryStatus() {},
+        migrateLegacyViewportKey() {},
+        canReuseVegasEmaCandles() { return false; }
+      } },
+      instruments: [], isHidden: () => false, enableHistoryBackfill: false
+    });
+    try {
+      await second.select("SIM_EMA_ROW_SIGNATURE", contract, "1H");
+      assert.ok(restoredEma, "verified EMA cache must restore without relying on current K-line history metadata");
+      for (const period of [12, 36, 43, 144, 169, 576, 676]) {
+        assert.equal(restoredEma[String(period)].length, rows.length,
+          "self-contained verified cache restores EMA" + period + " after history metadata is unavailable");
+      }
+    } finally {
+      second.destroy();
+    }
   } finally {
     controller.destroy();
     globalThis.fetch = oldFetch;
