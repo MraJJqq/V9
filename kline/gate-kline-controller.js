@@ -419,6 +419,7 @@ async function updateLatestEma(key,rows,db,snapshot=null){
   tx.onerror=()=>{if(!needsFull)fail(tx.error)};
  });
 }
+// V9 delegates full-history work to v9-backfill-system; the in-controller queue is legacy opt-in only.
 export function createGateKlineController({frame,instruments=[],onState=()=>{},isHidden=()=>document.hidden,requestTimeoutMs=GATE_REQUEST_TIMEOUT_MS,enableHistoryBackfill=false}={}){
  let dbp=null,dbRetryAt=0,lastPongAt=0,wsWatchdogTimer=0,cacheRetryTimer=0;
  const memoryCache=new Map(),memoryCacheIncomplete=new Set(),bySymbol=new Map(instruments.map(x=>[x.symbol,x]));
