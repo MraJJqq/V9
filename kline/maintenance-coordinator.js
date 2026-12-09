@@ -13,7 +13,7 @@ export function createKlineMaintenanceCoordinator({controller,backfill,isHidden=
     const value=result.value;
     if(!value||typeof value!=="object")return 0;
     const failures=Number.isFinite(Number(value.failed))?Math.max(0,Number(value.failed)):0;
-    return failures+(value.engineFailed?1:0)+(value.interrupted&&!value.skipped&&failures===0?1:0);
+    return failures+(value.engineFailed&&failures===0?1:0)+(value.interrupted&&!value.skipped&&failures===0&&!value.engineFailed?1:0);
   };
 
   async function executeCycle(reason,resuming=false,epoch=lifecycleEpoch) {
