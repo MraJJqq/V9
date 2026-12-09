@@ -1,7 +1,7 @@
 export function createKlineMaintenanceCoordinator({controller,backfill,isHidden=()=>false}={}) {
   if (!controller || !backfill) throw new TypeError("K-line maintenance requires both engines");
   const BACKFILL_AUDIT_INTERVAL=24*60*60*1000;
-  let destroyed=false,suspended=false,cyclePromise=null,resumePromise=null,pendingRun=false,pendingReason="scheduled",lifecycleEpoch=0,lastBackfillRunAt=0;
+  let destroyed=false,suspended=false,cyclePromise=null,resumePromise=null,pendingRun=false,pendingReason="scheduled",lifecycleEpoch=0,lastBackfillRunAt=0,auditTimer=null;
 
   const canRun=()=>!destroyed&&!suspended&&!isHidden();
   const settle=work=>Promise.resolve().then(work).then(
@@ -9,19 +9,28 @@ export function createKlineMaintenanceCoordinator({controller,backfill,isHidden=
     reason=>({status:"rejected",reason})
   );
 
+  function clearAuditTimer(){if(auditTimer!==null){clearTimeout(auditTimer);auditTimer=null;}}
+  function scheduleAudit(){
+    clearAuditTimer();
+    if(!canRun())return;
+    const dueAt=lastBackfillRunAt?lastBackfillRunAt+BACKFILL_AUDIT_INTERVAL:Date.now();
+    auditTimer=setTimeout(()=>{auditTimer=null;if(canRun())void run("daily-audit");},Math.max(1000,dueAt-Date.now()));
+  }
+
   async function executeCycle(reason,resuming=false,epoch=lifecycleEpoch) {
     if(resuming) await controller.resume();
     if(!canRun()||epoch!==lifecycleEpoch)return {skipped:true,reason:"not-active"};
     // Realtime updates and connection recovery belong to the WebSocket controller.
     // This coordinator has one K-line integrity entry: the independent backfill engine.
-    const backfillDue=resuming||reason==="integrity-mismatch"||!lastBackfillRunAt||Date.now()-lastBackfillRunAt>=BACKFILL_AUDIT_INTERVAL;
+    const backfillDue=reason==="integrity-mismatch"||reason==="daily-audit"||!lastBackfillRunAt||Date.now()-lastBackfillRunAt>=BACKFILL_AUDIT_INTERVAL;
     let backfillResult;
     if(backfillDue){
       lastBackfillRunAt=Date.now();
-      backfillResult=await settle(()=>resuming?backfill.resume():backfill.requestFullScan(reason));
+      backfillResult=await settle(()=>resuming?backfill.resume(true):backfill.requestFullScan(reason));
     }else{
-      backfillResult={status:"fulfilled",value:{skipped:true,reason:"24-hour-audit-not-due"}};
+      backfillResult=resuming?await settle(()=>backfill.resume(false)):{status:"fulfilled",value:{skipped:true,reason:"24-hour-audit-not-due"}};
     }
+    scheduleAudit();
     return {
       skipped:false,
       backfill:backfillResult,
@@ -56,6 +65,7 @@ export function createKlineMaintenanceCoordinator({controller,backfill,isHidden=
   function suspend(){
     if(destroyed||suspended)return;
     suspended=true;
+    clearAuditTimer();
     lifecycleEpoch++;
     pendingRun=false;
     pendingReason="scheduled";
@@ -66,6 +76,7 @@ export function createKlineMaintenanceCoordinator({controller,backfill,isHidden=
   function resume(){
     if(destroyed||isHidden())return Promise.resolve(false);
     if(resumePromise)return resumePromise;
+    clearAuditTimer();
     suspended=false;
     const current=(async()=>{
       // Wait for any pre-suspend backfill cycle to settle before starting the single
@@ -96,6 +107,7 @@ export function createKlineMaintenanceCoordinator({controller,backfill,isHidden=
     if(destroyed)return;
     destroyed=true;
     suspended=true;
+    clearAuditTimer();
     pendingRun=false;
     controller.destroy();
     backfill.destroy();
