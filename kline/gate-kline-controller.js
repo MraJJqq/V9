@@ -944,7 +944,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     };
     socket.onclose=()=>{
      if(ws!==socket)return;
-     ws=null;wsSocket=null;clearWsSubscriptionState();
+     ws=null;wsSocket=null;wsRecoveryEpoch++;clearWsSubscriptionState();
      if(pingTimer){clearInterval(pingTimer);pingTimer=0}
      if(wsWatchdogTimer){clearInterval(wsWatchdogTimer);wsWatchdogTimer=0}
      if(canWork())scheduleWsReconnect("socket-close");
