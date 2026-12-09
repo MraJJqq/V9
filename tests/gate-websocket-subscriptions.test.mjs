@@ -5,6 +5,7 @@ test("subscribes every Gate instrument to native 1H, 4H, 8H and daily feeds",()=
  const instruments=Array.from({length:22},(_,index)=>({symbol:"S"+index,gateContract:"S"+index+"_USDT"}));
  const plan=buildGateSubscriptionPlan(instruments);
  assert.equal(plan.length,88);
+ assert.equal(plan[0].contract,"S0_USDT");
  assert.equal(new Set(plan.map(item=>item.key)).size,88);
  assert.deepEqual([...new Set(plan.map(item=>item.timeframe))],["1H","4H","8H","D"]);
  assert.equal(plan.some(item=>item.timeframe==="2H"),false);

@@ -7,7 +7,8 @@ export function websocketReconnectDelay(attempt){return Math.min(RECONNECT_MAX_M
 export function buildGateSubscriptionPlan(instruments=[]){
  const seen=new Set(),plan=[];
  for(const instrument of instruments){
-  const contract=String(instrument?.gateContract||instrument?.contract||"").replace(/USDT$/,"_USDT");
+  const rawContract=String(instrument?.gateContract||instrument?.contract||"");
+  const contract=rawContract.endsWith("_USDT")?rawContract:rawContract.replace(/USDT$/,"_USDT");
   if(!contract)continue;
   for(const [interval,timeframe] of NATIVE_INTERVALS){
    const key=interval+"|"+contract;
