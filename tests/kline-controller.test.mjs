@@ -1187,78 +1187,20 @@ test("2H source mismatch prevents diagnostic series verification", () => {
   assert.equal(isTwoHourSourceCheckVerified(null), false);
 });
 
-test("full 110-series patrol isolates one failed series and completes the remaining queue", async () => {
-  const instruments = Array.from({ length: 22 }, (_, index) => ({
-    symbol: "SIM_PATROL_" + index, gateContract: "SIM_PATROL_" + index + "_USDT"
-  }));
-  const active = instruments[21];
-  const now = Date.now();
-  const oldFetch = globalThis.fetch;
-  let failedOnce = false;
-  const states = [];
-  let pauseFirstRound = true, duplicateSelectPromise = null, controller;
-  controller = createGateKlineController({
-    instruments, isHidden: () => false,
-    onState: state => {
-      states.push(state);
-      if (state.status === "gap-patrol-started" && pauseFirstRound) {
-        pauseFirstRound = false;
-        controller.suspend();
-      } else if (state.status === "gap-patrol-started" && !duplicateSelectPromise) {
-        duplicateSelectPromise = controller.select(active.symbol, active.gateContract, "4H");
-      }
-    }
-  });
-  const expectedFor = tf => expectedLatestCandleTimestamp(tf, now);
-  globalThis.fetch = async input => {
-    const url = new URL(String(input));
-    const contract = url.searchParams.get("contract");
-    const interval = url.searchParams.get("interval");
-    if (contract === instruments[0].gateContract && interval === "4h" && !url.searchParams.has("from") && !failedOnce) {
-      failedOnce = true;
-      return { ok: false, status: 400, json: async () => ({ message: "simulated isolated failure" }) };
-    }
-    if (url.searchParams.has("from")) return response([]);
-    const tf = interval === "1d" ? "D" : interval === "8h" ? "8H" : interval === "4h" ? "4H" : null;
-    if (tf) {
-      const step = tf === "D" ? 86400 : tf === "8H" ? 28800 : 14400;
-      const last = expectedFor(tf);
-      return response([candle(last - 2 * step), candle(last - step), candle(last)]);
-    }
-    // Gate's 1h endpoint serves both 1H and 2H series; 2H aggregation needs complete hourly pairs.
-    const last1H = expectedFor("1H");
-    const last2H = expectedFor("2H");
-    const start = Math.min(last1H, last2H) - 4 * hour;
-    const end = Math.max(last1H, last2H) + hour;
-    const hourlyRows = [];
-    for (let timestamp = start; timestamp <= end; timestamp += hour) hourlyRows.push(candle(timestamp));
-    return response(hourlyRows);
-  };
-  try {
-    const selecting = controller.select(active.symbol, active.gateContract, "4H");
-    const deadline = Date.now() + 60000;
-    while (Date.now() < deadline && !states.some(state => state.status === "gap-patrol-completed" && state.interrupted)) {
-      await new Promise(resolve => setTimeout(resolve, 25));
-    }
-    assert.ok(states.some(state => state.status === "gap-patrol-completed" && state.interrupted), "the first patrol must stop when suspended");
-    controller.resume();
-    while (Date.now() < deadline && !states.some(state => state.status === "gap-patrol-completed" && !state.interrupted)) {
-      await new Promise(resolve => setTimeout(resolve, 25));
-    }
-    const result = states.find(state => state.status === "gap-patrol-completed" && !state.interrupted);
-    await wait(selecting, 10000);
-    await wait(duplicateSelectPromise, 10000);
-    assert.ok(result, "the patrol must finish after resume");
-    assert.equal(result.total, 110);
-    assert.equal(result.concurrency, 2);
-    assert.equal(result.completed, 109, JSON.stringify({result,failedStates:states.filter(state=>/fail|error/i.test(state.status||""))}));
-    assert.equal(result.failed, 1, JSON.stringify(result));
-    assert.equal(states.filter(state => state.status === "gap-patrol-started").length, 2, "duplicate selection must not start a second concurrent patrol");
-    assert.equal(controller.state.historyQueue.total, 110);
-  } finally {
-    controller.destroy();
-    globalThis.fetch = oldFetch;
-  }
+test("all-series WebSocket plan covers 22 instruments and disables the five-minute REST patrol",async()=>{
+ const instruments=Array.from({length:22},(_,index)=>({symbol:"SIM_REALTIME_"+index,gateContract:"SIM_REALTIME_"+index+"_USDT"}));
+ const controller=createGateKlineController({instruments,isHidden:()=>false,enableHistoryBackfill:false});
+ try{
+  const plan=buildWebSocketSubscriptionPlan(instruments);
+  assert.equal(plan.length,66);
+  assert.equal(new Set(plan.map(item=>item.key)).size,66);
+  const result=await controller.refreshAll();
+  assert.equal(result.reason,"websocket-primary");
+  assert.equal(result.skipped,true);
+  assert.equal(result.total,110);
+  assert.equal(result.nativeSubscriptions,66);
+  assert.equal(controller.state.historyQueue.total,110);
+ }finally{controller.destroy()}
 });
 
 test("runtime REST refresh repairs latest-tail gaps and verifies EMA for all five timeframes", async () => {
