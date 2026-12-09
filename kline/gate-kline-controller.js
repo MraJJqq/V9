@@ -737,7 +737,6 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
        render(candles,selection,"2H",twoEma||null);
       }
      }
-    }
     const dailyClosed=aggregateDaily(hourlyRows.slice(-48)),dailyKey=keyOf(sourceContract,"D");
     if(dailyClosed.length){
      const dailySnapshot=await read(dailyKey),dailyByTime=new Map((dailySnapshot.candles||[]).map(row=>[row.t,row]));
