@@ -801,7 +801,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   retryTimer=setTimeout(()=>{retryTimer=0;subscribe()},delay);
  }
  function sendNextWsSubscription(){
-  if(!ws||ws.readyState!==WebSocket.OPEN||!canWork())return;
+  if(!ws||ws.readyState!==WebSocket.OPEN||!canWork()||pendingWsAcks.size)return;
   const plan=currentWsPlan(),next=plan.find(item=>!wsSubscriptions.has(item.key));
   if(!next){
    if(wsSendTimer){clearInterval(wsSendTimer);wsSendTimer=0}
@@ -830,6 +830,9 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    try{ws?.close()}catch(_){}return;
   }
   entry.acknowledged=true;entry.acknowledgedAt=Date.now();
+  // Gate ACKs do not carry a dependable request identifier. Serialize sends
+  // so FIFO acknowledgement matching can never cross concurrent subscriptions.
+  sendNextWsSubscription();
   const acknowledged=[...wsSubscriptions.values()].filter(item=>item.acknowledged).length,total=currentWsPlan().length;
   onState({status:"websocket-subscribe-acknowledged",contract:entry.contract,timeframe:entry.timeframe,key,acknowledged,total});
   if(wsNeedsFullRecovery&&wsSubscriptions.size===total&&pendingWsAcks.size===0){wsNeedsFullRecovery=false;void runWsReconnectRecovery()}
