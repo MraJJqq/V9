@@ -393,7 +393,7 @@ async function updateLatestEma(key,rows,db,snapshot=null){
 }
 export function createGateKlineController({frame,instruments=[],onState=()=>{},isHidden=()=>document.hidden,requestTimeoutMs=GATE_REQUEST_TIMEOUT_MS,enableHistoryBackfill=true}={}){
  let dbp=null,dbRetryAt=0,lastPongAt=0,lastCandleAt=0,subscriptionSentAt=0,subscriptionAckTimer=0,wsWatchdogTimer=0,cacheRetryTimer=0;
- const memoryCache=new Map(),memoryCacheIncomplete=new Set(),bySymbol=new Map(instruments.map(x=>[x.symbol,x]));
+ const memoryCache=new Map(),memoryCacheIncomplete=new Set(),cacheMaintenancePending=new Set(),bySymbol=new Map(instruments.map(x=>[x.symbol,x]));
  async function getDB(){
   if(dbp)return dbp;
   if(Date.now()<dbRetryAt)return null;
@@ -525,7 +525,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     const integrity=inspectCandleCacheIntegrity(rawRows,legacyRows,baseMeta,tf,key,!enableHistoryBackfill);
     const persistedRows=integrity.rows,volatile=memoryCache.get(key);
     const savedMeta={...baseMeta,id:key,schemaVersion:3,cacheMode:"indexeddb"};
-    result={...savedMeta,meta:savedMeta,rawRows:rawRows.slice(),candles:merge(persistedRows,normalize(volatile?.candles||[],tf)),historyBoundaryReached:savedMeta.historyBoundaryReached===true,latestGapStatus:savedMeta.latestGapStatus||"pending",latestVerified:savedMeta.latestGapStatus==="clear"&&savedMeta.requestStatus==="latest-verified",cacheMode:"indexeddb",integrityMismatch:integrity.mismatch,integrityIssues:integrity.issues,cacheMaintenancePending:!!legacy||integrity.mismatch||rawRows.some(row=>!isValidCandle(row,tf))};
+    result={...savedMeta,meta:savedMeta,rawRows:rawRows.slice(),candles:merge(persistedRows,normalize(volatile?.candles||[],tf)),historyBoundaryReached:savedMeta.historyBoundaryReached===true,latestGapStatus:savedMeta.latestGapStatus||"pending",latestVerified:savedMeta.latestGapStatus==="clear"&&savedMeta.requestStatus==="latest-verified",cacheMode:"indexeddb",integrityMismatch:integrity.mismatch,integrityIssues:integrity.issues,cacheMaintenancePending:!!legacy||integrity.mismatch||rawRows.some(row=>!isValidCandle(row,tf))||(!meta&&rawRows.length>0)};
    };
    legacyReq.onsuccess=()=>{legacy=legacyReq.result||null;finish()};
    rowsReq.onsuccess=()=>{rawRows=rowsReq.result||[];finish()};
@@ -534,6 +534,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    tx.oncomplete=()=>{
     if(result?.integrityMismatch)onState({status:"cache-integrity-mismatch",key,issues:result.integrityIssues,repairRequired:true,source:"indexeddb-read"});
     resolve(result||{candles:[],historyBoundaryReached:false,latestGapStatus:"pending",cacheMode:"indexeddb"});
+    if(result?.cacheMaintenancePending)scheduleCacheMaintenance(key);
    };
    tx.onerror=tx.onabort=()=>reject(tx.error||new Error("IndexedDB cache read failed"));
   }).catch(error=>{
@@ -542,6 +543,54 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    onState({status:"cache-read-failed",key,mode:"memory-fallback",error:String(error?.message||error)});
    return fallback||{candles:[],historyBoundaryReached:false,latestGapStatus:"pending",cacheMode:"memory",lastError:String(error?.message||error)};
   });
+ }
+ function scheduleCacheMaintenance(key){
+  if(cacheMaintenancePending.has(key))return;
+  cacheMaintenancePending.add(key);
+  setTimeout(()=>{void withKlineSeriesLock(key,async()=>{
+   const db=await getDB();if(!db)return false;
+   await new Promise((resolve,reject)=>{
+    let tx;try{tx=db.transaction([LEGACY_STORE,STORE,META_STORE],"readwrite")}catch(error){reject(error);return}
+    const legacyStore=tx.objectStore(LEGACY_STORE),rowsStore=tx.objectStore(STORE),metaStore=tx.objectStore(META_STORE);
+    const legacyReq=legacyStore.get(key),rowsReq=rowsStore.index("series").getAll(key),metaReq=metaStore.get(key);
+    let legacy=null,rawRows=[],meta=null,ready=0,finished=false;
+    const fail=error=>{if(finished)return;finished=true;try{tx.abort()}catch(_){}reject(error||tx.error||new Error("Background cache maintenance failed"))};
+    const finish=()=>{
+     if(++ready!==3||finished)return;
+     const tf=key.slice(key.lastIndexOf(":")+1),legacyRows=Array.isArray(legacy?.candles)?legacy.candles:[],{candles:discardedLegacyArray,...legacyMeta}=legacy||{},baseMeta={...legacyMeta,...(meta||{})};
+     const integrity=inspectCandleCacheIntegrity(rawRows,legacyRows,baseMeta,tf,key,!enableHistoryBackfill);
+     let pending=0,applied=false;
+     const save=()=>{
+      if(pending||applied||finished)return;
+      applied=true;
+      const savedMeta={...baseMeta,id:key,schemaVersion:3,cacheMode:"indexeddb",updatedAt:Date.now()};
+      if(integrity.mismatch){
+       Object.assign(savedMeta,{historyComplete:false,historyBoundaryReached:false,historyBoundaryStatus:"cache-integrity-mismatch",historyBoundaryProof:null,latestGapStatus:"pending",requestStatus:"cache-integrity-mismatch",cacheIntegrityStatus:"mismatch",structureVerified:false,cacheIntegrityIssues:integrity.issues,cacheIntegrityCheckedAt:Date.now()});
+       memoryCache.delete(key);memoryCacheIncomplete.add(key);
+      }else if(integrity.rows.length){
+       Object.assign(savedMeta,{cacheIntegrityStatus:"verified",structureVerified:true,cacheIntegrityIssues:[],cacheIntegrityCheckedAt:Date.now()});
+      }else Object.assign(savedMeta,{cacheIntegrityStatus:"empty",structureVerified:false,cacheIntegrityIssues:[],cacheIntegrityCheckedAt:Date.now()});
+      metaStore.put(savedMeta);
+      if(legacy)legacyStore.delete(key);
+     };
+     for(const row of rawRows)if(!isValidCandle(row,tf))rowsStore.delete(row.id);
+     for(const row of normalize(legacyRows,tf)){
+      pending++;
+      const req=rowsStore.get(key+"|"+row.t);
+      req.onsuccess=()=>{if(!req.result)rowsStore.put({id:key+"|"+row.t,series:key,...row});pending--;save()};
+      req.onerror=()=>fail(req.error);
+     }
+     save();
+    };
+    legacyReq.onsuccess=()=>{legacy=legacyReq.result||null;finish()};
+    rowsReq.onsuccess=()=>{rawRows=rowsReq.result||[];finish()};
+    metaReq.onsuccess=()=>{meta=metaReq.result||null;finish()};
+    legacyReq.onerror=rowsReq.onerror=metaReq.onerror=()=>fail(tx.error);
+    tx.oncomplete=()=>resolve(true);
+    tx.onerror=tx.onabort=()=>fail(tx.error||new Error("Background cache maintenance transaction failed"));
+   });
+   return true;
+  }).catch(error=>onState({status:"cache-maintenance-failed",key,error:String(error?.message||error)})).finally(()=>cacheMaintenancePending.delete(key))},0);
  }
  async function checkStorage(){if(Date.now()-storageCheckAt<300000||!navigator.storage?.estimate)return;storageCheckAt=Date.now();try{const e=await navigator.storage.estimate(),usage=Number(e.usage)||0,quota=Number(e.quota)||0,ratio=quota?usage/quota:0;if(ratio>=.8)onState({status:"cache-storage-pressure",usageBytes:usage,quotaBytes:quota,usageRatio:ratio,level:ratio>=.9?"critical":"warning"})}catch(_){}}
  async function persistRepairTask(key,error,attempt,kind="history"){
