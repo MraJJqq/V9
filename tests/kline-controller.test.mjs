@@ -871,9 +871,9 @@ test("EMA row signature detects persisted value corruption and rebuilds only aft
       probeWindows: [{ from: probeFrom, to: oldest - 1 }, { from: Math.max(0, probeFrom - probeSpan), to: probeFrom - 1 }],
       emptyWindows: 2
     };
-    const db = await openTestDB();
+    const proofDB = await openTestDB();
     await new Promise((resolve, reject) => {
-      const tx = db.transaction(["seriesMeta"], "readwrite");
+      const tx = proofDB.transaction(["seriesMeta"], "readwrite");
       tx.objectStore("seriesMeta").put({
         id: key, cacheMode: "indexeddb", historyBoundaryReached: true,
         historyBoundaryStatus: proof.method, historyBoundaryProof: proof, historyComplete: true,
@@ -883,7 +883,7 @@ test("EMA row signature detects persisted value corruption and rebuilds only aft
       tx.oncomplete = resolve;
       tx.onerror = tx.onabort = () => reject(tx.error || new Error("EMA proof fixture write failed"));
     });
-    db.close();
+    proofDB.close();
     const handoff = await controller.reconcileBackfillUpdate(contract, "1H");
     assert.equal(handoff.emaVerified, true, "verified history proof permits EMA cache creation");
     const id = key + "|" + rows[350].t;
