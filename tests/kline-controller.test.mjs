@@ -552,6 +552,42 @@ test("retry backoff grows exponentially and caps at five minutes", () => {
   assert.deepEqual([0, 1, 2, 3, 4, 5, 6].map(historyRetryDelay), [30000, 60000, 120000, 240000, 300000, 300000, 300000]);
 });
 
+test("all inventory subscriptions route candles for non-selected symbols", async () => {
+  const oldFetch = globalThis.fetch;
+  const instruments = [
+    { symbol: "SIM_MULTI_A", gateContract: "SIM_MULTI_A_USDT" },
+    { symbol: "SIM_MULTI_B", gateContract: "SIM_MULTI_B_USDT" }
+  ];
+  const states = [];
+  globalThis.fetch = async () => response([]);
+  const controller = createGateKlineController({ instruments, isHidden: () => false, enableHistoryBackfill: false, onState: state => states.push(state) });
+  try {
+    await controller.select("SIM_MULTI_A", "SIM_MULTI_A_USDT", "1H");
+    const socket = TestWebSocket.instances.at(-1);
+    socket.open();
+    for (let index = 0; index < 8; index++) {
+      const deadline = Date.now() + 3000;
+      while (socket.sent.filter(item => item.event === "subscribe").length <= index && Date.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, 10));
+      }
+      const request = socket.sent.filter(item => item.event === "subscribe")[index];
+      assert.ok(request, "each of the 8 native subscriptions must be sent");
+      socket.message({ id: request.id, channel: "futures.candlesticks", event: "subscribe", result: { status: "success" } });
+    }
+    assert.ok(states.some(state => state.status === "websocket-all-series-subscribed" && state.total === 8));
+    const timestamp = Math.floor(Date.now() / (4 * hour)) * (4 * hour);
+    socket.message({ channel: "futures.candlesticks", event: "update", result: [{
+      n: "4h_SIM_MULTI_B_USDT", t: timestamp, o: 100, h: 105, l: 98, c: 104, v: 2
+    }] });
+    await new Promise(resolve => setTimeout(resolve, 1000));
+    const row = await readStore("candleRows", "gate-usdt:SIM_MULTI_B_USDT:4H|" + timestamp);
+    assert.equal(row?.c, 104, "background symbol data must persist without changing the selected symbol");
+  } finally {
+    controller.destroy();
+    globalThis.fetch = oldFetch;
+  }
+});
+
 test("WebSocket reconnect backoff grows exponentially and caps at thirty seconds", () => {
   assert.deepEqual([0, 1, 2, 3, 4, 5, 6].map(websocketReconnectDelay), [1000, 2000, 4000, 8000, 16000, 30000, 30000]);
 });
