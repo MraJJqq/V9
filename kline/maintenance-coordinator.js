@@ -15,7 +15,7 @@ export function createKlineMaintenanceCoordinator({controller,backfill,isHidden=
     // Realtime K-line updates are owned by the all-series WebSocket manager.
     // Avoid scanning every local cache series to seed a disabled REST patrol.
     const update=await settle(()=>controller.refreshAll());
-    if(!canRun()||epoch!==lifecycleEpoch)return {skipped:true,reason:"not-active",update,inventory:inventoryResult};
+    if(!canRun()||epoch!==lifecycleEpoch)return {skipped:true,reason:"not-active",update};
     let backfillResult;
     const backfillDue=resuming||reason==="integrity-mismatch"||!lastBackfillRunAt||Date.now()-lastBackfillRunAt>=BACKFILL_AUDIT_INTERVAL;
     if(backfillDue){
@@ -26,7 +26,6 @@ export function createKlineMaintenanceCoordinator({controller,backfill,isHidden=
     }
     return {
       skipped:false,
-      inventory:inventoryResult,
       update,
       backfill:backfillResult,
       failed:[update,backfillResult].filter(item=>item.status==="rejected").length
