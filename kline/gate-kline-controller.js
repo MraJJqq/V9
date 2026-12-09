@@ -319,6 +319,14 @@ async function readEmaSeries(key,rows,db,verifyCalculation=false){
   tx.onabort=tx.onerror=()=>{if(!finished){finished=true;resolve(null)}};
  });
 }
+async function loadOrRebuildEmaSeries(key,rows,snapshot,db){
+ const tf=key.slice(key.lastIndexOf(":")+1);
+ let values=await readEmaSeries(key,rows,db);
+ if(values||!db||!isEmaRestoreSourceReady(snapshot,rows,tf))return values;
+ const rebuilt=await ensureEmaSeries(key,rows,db);
+ if(!rebuilt) return null;
+ return readEmaSeries(key,rows,db,true);
+}
 async function verifyLatestEma(key,rows,db){
  if(!Array.isArray(rows)||!rows.length||!db)return null;
  // Validate every persisted EMA row and its source metadata using per-row value signatures.
@@ -1040,7 +1048,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    }
    complete=cachedRows.length?isHistorySnapshotVerified(cached,cachedRows,tf):(sameSelectedSeries?previousComplete:false);
    onState({symbol,contract,timeframe,count:cachedRows.length,historyComplete:complete,status:"cache-loaded"});
-   const cachedEma=cachedRows.length?await readEmaSeries(key,cachedRows,await getDB()):null;
+   const cachedEma=cachedRows.length?await loadOrRebuildEmaSeries(key,cachedRows,cached,await getDB()):null;
    if(!current(token)||!canWork())return false;
    if(cachedRows.length)render(candles,token,tf,cachedEma||null,false,false);
    if(tf==="2H"){
@@ -1059,7 +1067,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     if(!current(token)||!canWork())return false;
     const latestRows=merge(latestSnapshot.candles);
     if(latestRows.length){
-     const latestEma=await readEmaSeries(key,latestRows,await getDB());
+     const latestEma=await loadOrRebuildEmaSeries(key,latestRows,latestSnapshot,await getDB());
      if(!current(token)||!canWork())return false;
      if(!latestEma)frame?.contentWindow?.setVegasEmaCandles?.([],{});
      candles=latestRows;loadedKey=key;complete=isHistorySnapshotVerified(latestSnapshot,latestRows,tf);
