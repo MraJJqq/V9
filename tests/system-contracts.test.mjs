@@ -434,7 +434,7 @@ test("five-minute REST latest patrol is paused while independent full-history ba
   const runtime = await source("modules/v9-runtime.js");
   const backfill = await source("kline/backfill/v9-backfill-system.js");
   const html = await source("index.html");
-  assert.match(html, /modules\/v9-runtime\.js\?v=v9-20261208-01/);
+  assert.match(html, /modules\/v9-runtime\.js\?v=v9-20261209-02/);
   assert.match(runtime, /300000/);
   const timer = runtime.slice(runtime.indexOf("function startForegroundTimers()"), runtime.indexOf("function stopForegroundTimers()"));
   assert.doesNotMatch(timer, /runKlineMaintenance\(\)/);
