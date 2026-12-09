@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import "fake-indexeddb/auto";
 
-const { aggregate2H, aggregate2HLive, buildPatrolPlan, createGateKlineController, emaCandlesForRender, expectedLatestCandleTimestamp, findCandleGaps, findMissingRangeTimestamps, isValidCandle, GATE_REQUEST_TIMEOUT_MS, WS_CANDLE_STALE_MS, hasLatestCoverage, historyRetryDelay, twoHourRangeWindows, mergePendingWriteRows, mergeCandleRows, candleSourceWins, isHistoryCacheConsistent, areCandleSeriesEqual, isHistorySnapshotVerified, isTwoHourSourceCheckVerified, isWebSocketCandleStale, websocketReconnectDelay, inspectCandleCacheIntegrity, buildWebSocketSubscriptionPlan, parseGateCandleIdentity } = await import("../kline/gate-kline-controller.js");
+const { aggregate2H, aggregate2HLive, aggregateDailyFrom8H, buildPatrolPlan, createGateKlineController, emaCandlesForRender, expectedLatestCandleTimestamp, findCandleGaps, findMissingRangeTimestamps, isValidCandle, GATE_REQUEST_TIMEOUT_MS, WS_CANDLE_STALE_MS, hasLatestCoverage, historyRetryDelay, twoHourRangeWindows, mergePendingWriteRows, mergeCandleRows, candleSourceWins, isHistoryCacheConsistent, areCandleSeriesEqual, isHistorySnapshotVerified, isTwoHourSourceCheckVerified, isWebSocketCandleStale, websocketReconnectDelay, inspectCandleCacheIntegrity, buildWebSocketSubscriptionPlan, parseGateCandleIdentity } = await import("../kline/gate-kline-controller.js");
 const { sameEmaCandleSeries } = await import("../kline/v9-vegas-ema.js");
 const hour = 3600;
 const candle = (t, close = 100) => ({ t, o: close, h: close + 2, l: close - 2, c: close + 1, v: 1 });
@@ -18,10 +18,19 @@ Object.defineProperty(globalThis, "WebSocket", { configurable: true, writable: t
 test("all-series WebSocket plan subscribes each instrument to the four native Gate periods",()=>{
  const instruments=Array.from({length:22},(_,index)=>({symbol:"S"+index,gateContract:"C"+index+"_USDT"}));
  const plan=buildWebSocketSubscriptionPlan(instruments);
- assert.equal(plan.length,88);
+ assert.equal(plan.length,66);
  assert.equal(new Set(plan.map(item=>item.key)).size,88);
- assert.deepEqual([...new Set(plan.map(item=>item.timeframe))],["1H","4H","8H","D"]);
- assert.ok(plan.every(item=>item.interval===({ "1H":"1h","4H":"4h","8H":"8h","D":"1d" })[item.timeframe]));
+ assert.deepEqual([...new Set(plan.map(item=>item.timeframe))],["1H","4H","8H"]);
+ assert.ok(plan.every(item=>item.interval===({ "1H":"1h","4H":"4h","8H":"8h" })[item.timeframe]));
+});
+test("UTC+8 daily realtime bars are aggregated from the three 8H windows",()=>{
+ const start=utc("2026-12-08T16:00:00Z");
+ const rows=[
+  {...candle(start,100),h:105,l:98,v:1,_wsReceivedAt:1000},
+  {...candle(start+8*hour,105),h:112,l:103,v:2,_wsReceivedAt:2000},
+  {...candle(start+16*hour,110),h:120,l:90,v:3,_wsReceivedAt:3000}
+ ];
+ assert.deepEqual(aggregateDailyFrom8H(rows),[{t:start,o:100,h:120,l:90,c:111,v:6,_wsReceivedAt:3000}]);
 });
 test("Gate candle identity routes by the message contract and native interval",()=>{
  assert.deepEqual(parseGateCandleIdentity({result:[{n:"4h_BTC_USDT"}]}),{contract:"BTC_USDT",timeframe:"4H",interval:"4h"});
