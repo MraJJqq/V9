@@ -844,7 +844,8 @@ test("EMA cache builds from continuous local history before exchange-boundary pr
     let emaMeta = await readStore("seriesMeta", "ema|" + key);
     assert.equal(emaMeta?.valid, true, "continuous local history must create a valid EMA cache before boundary proof");
     assert.equal((await readSeries("emaRows", key)).length, initial.length);
-    assert.equal(emaMeta.historyBoundaryReached, false, "EMA cache validity must remain separate from exchange-history completion");
+    const historyMeta = await readStore("seriesMeta", key);
+    assert.equal(historyMeta.historyBoundaryReached, false, "EMA cache validity must remain separate from exchange-history completion");
     const newlyBackfilled = candle(current - 701 * hour);
     rows = [newlyBackfilled, ...initial, candle(current)];
     await wait(controller.refresh());
@@ -1148,7 +1149,8 @@ test("EMA cache is generated from sufficient continuous local history without bo
     await controller.select("SIM_EMA_REUSE", contract, "1H");
     const meta = await readStore("seriesMeta", "ema|" + key);
     assert.equal(meta?.valid, true, "sufficient continuous IndexedDB history must authorize a provisional EMA cache");
-    assert.equal(meta.historyBoundaryReached, false, "EMA cache creation must not claim exchange-history completion");
+    const historyMeta = await readStore("seriesMeta", key);
+    assert.equal(historyMeta.historyBoundaryReached, false, "EMA cache creation must not claim exchange-history completion");
     assert.equal((await readSeries("emaRows", key)).length, rows.length,
       "all locally available EMA records must be persisted and independently readable");
     assert.ok(await readStore("emaRows", key + "|" + expectedLatestCandleTimestamp("1H")));
