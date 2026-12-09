@@ -783,7 +783,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
  const REALTIME_TIMEFRAMES=Object.freeze(["1H","4H","8H","D"]);
  const WS_INTERVAL_TO_TIMEFRAME=Object.freeze({"1h":"1H","4h":"4H","8h":"8H","1d":"D"});
  const subscriptionStates=new Map(),pendingSubscriptionAcks=new Map(),lastSeriesUpdateAt=new Map(),recoveringSubscriptions=new Set();
- let wsMessageId=0,wsSendQueueTimer=0,wsSendQueue=[],wsSendQueuePump=null,wsReady=false,wsCatchupRunning=false;
+ let wsMessageId=0,wsSendQueueTimer=0,wsSendQueue=[],wsSendQueuePump=null,wsReady=false,wsCatchupRunning=false,forceRealtimeCatchup=false;
  const subscriptionKey=sub=>sub.contract+"|"+sub.timeframe;
  function buildRealtimeSubscriptionPlan(){
   const plan=instruments.flatMap(item=>REALTIME_TIMEFRAMES.map(tf=>({contract:item.gateContract||String(item.contract||"").replace(/USDT$/,"_USDT"),symbol:item.symbol,timeframe:tf}))).filter(item=>item.contract);
@@ -843,8 +843,8 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   wsReady=true;wsReconnectAttempts=0;
   onState({status:"websocket-all-series-subscribed",total:plan.length,derivedTwoHourSeries:instruments.length});
   if(!wsCatchupRunning){
-   wsCatchupRunning=true;forceLatestSweep=true;
-   void refreshAll().then(result=>{forceLatestSweep=Number(result?.failed)>0}).finally(()=>{wsCatchupRunning=false});
+   wsCatchupRunning=true;forceRealtimeCatchup=true;
+   void refreshAll().then(result=>{forceRealtimeCatchup=Number(result?.failed)>0}).finally(()=>{wsCatchupRunning=false});
   }
  }
  function setSubscription(){if(canWork())subscribe()}
@@ -1248,7 +1248,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   if(stopped||!canWork())return {total:0,updated:0,failed:0,skipped:true};
   const expectedRealtimeCount=buildRealtimeSubscriptionPlan().length;
   if(ws&&!wsReady&&ws.readyState!==WebSocket.CLOSED)return {total:expectedRealtimeCount,updated:0,failed:0,skipped:true,reason:"websocket-subscriptions-pending"};
-  if(wsReady&&ws&&ws.readyState===WebSocket.OPEN&&!forceLatestSweep)return {total:expectedRealtimeCount,updated:0,failed:0,skipped:true,reason:"websocket-live"};
+  if(wsReady&&ws&&ws.readyState===WebSocket.OPEN&&!forceRealtimeCatchup)return {total:expectedRealtimeCount,updated:0,failed:0,skipped:true,reason:"websocket-live"};
   if(allSeriesRefreshPromise){refreshAllRequested=true;return allSeriesRefreshPromise;}
   const basePlan=buildPatrolPlan(instruments,symbol,timeframe),offset=basePlan.length?latestPatrolOffset%basePlan.length:0;
   const plan=basePlan.slice(offset).concat(basePlan.slice(0,offset));
