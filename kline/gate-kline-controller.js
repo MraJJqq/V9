@@ -516,7 +516,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   scheduleEmaRepair();
  }
  let symbol="",contract="",timeframe="4H",candles=[],twoHourHourly=[],complete=false,ws=null,retryTimer=0,pingTimer=0,stopped=false,selection=0,writeTimer=0,loadedKey="",wsReconnectAttempts=0,wsSendTimer=0;
- const pendingWrites=new Map(),requestControllers=new Set(),latestJobs=new Map(),latestCheckedAt=new Map(),emaRepairTasks=new Map();
+ const pendingWrites=new Map(),requestControllers=new Set(),latestJobs=new Map(),latestCheckedAt=new Map(),dailyRestRefreshAt=new Map(),emaRepairTasks=new Map();
  const wsPlan=buildWebSocketSubscriptionPlan(instruments),wsSubscriptions=new Map(),pendingWsAcks=new Map();
  let wsRequestSequence=0,latestRetryRunning=false;
  function currentWsPlan(){if(wsPlan.length)return wsPlan;if(!contract)return [];const tf=timeframe==="2H"?"1H":timeframe;return [{symbol,contract,timeframe:tf,interval:INTERVALS[tf],key:keyOf(contract,tf)}]}
@@ -676,8 +676,8 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     if(seriesTimeframe==="8H"&&seriesContract&&canWork()){
      // Gate WebSocket daily candles have no timezone selector. Refresh the
      // UTC+8 native 1D REST series instead of deriving it from 8H OHLCV.
-     // updateLatest throttles each daily series to at most one REST refresh/minute.
-     void updateLatest(seriesContract,"D",selection);
+     const dailyKey=keyOf(seriesContract,"D"),now=Date.now(),last=dailyRestRefreshAt.get(dailyKey)||0;
+     if(now-last>=60000){dailyRestRefreshAt.set(dailyKey,now);void updateLatest(seriesContract,"D",selection)}
     }
     if(seriesTimeframe==="1H"&&seriesContract&&canWork()){
      const hourly=merge(snapshot.candles).slice(-12),twoKey=keyOf(seriesContract,"2H"),twoSnapshot=await read(twoKey),closed=aggregate2H(hourly);
