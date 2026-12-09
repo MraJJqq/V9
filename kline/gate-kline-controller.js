@@ -1038,7 +1038,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    subscribe();
    // Fetch/render the active series independently before background full-history pagination.
    // Every symbol/timeframe selection must bypass the 60s latest-request throttle.
-   await updateLatest(c,tf,token,true);
+   await updateLatest(c,tf,token,true,cached);
    if(!current(token)||!canWork())return false;
    // A same-series in-flight request may have been started under an older selection token.
    // Re-read and render its verified result under the current token if that request could not render.
@@ -1049,7 +1049,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     if(latestRows.length){
      const latestEma=await readEmaSeries(key,latestRows,await getDB());
      if(!current(token)||!canWork())return false;
-     frame?.contentWindow?.setVegasEmaCandles?.([],{});
+     if(!latestEma)frame?.contentWindow?.setVegasEmaCandles?.([],{});
      candles=latestRows;loadedKey=key;complete=isHistorySnapshotVerified(latestSnapshot,latestRows,tf);
      render(candles,token,tf,latestEma||null);
     }
