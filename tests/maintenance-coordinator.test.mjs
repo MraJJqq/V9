@@ -27,6 +27,7 @@ test("maintenance coordinator deduplicates backfill cycles and schedules an inte
   const first = coordinator.run();
   assert.equal(coordinator.run(), first, "scheduled calls during an active cycle share the same promise");
   assert.equal(coordinator.run("integrity-mismatch"), first, "integrity mismatch marks one follow-up cycle");
+  await new Promise(resolve => setImmediate(resolve));
   assert.equal(backfills, 1);
   backfillGate.resolve("backfilled");
   await first;
