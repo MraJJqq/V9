@@ -820,6 +820,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   }
   return snapshot;
  }
+ function current(token=selection){return !stopped&&token===selection}
  function sendSubscription(event,sub){
   if(!ws||ws.readyState!==WebSocket.OPEN||!sub)return false;
   ws.send(JSON.stringify({time:Math.floor(Date.now()/1000),channel:"futures.candlesticks",event,payload:[sub.interval,sub.contract]}));
