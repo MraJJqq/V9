@@ -526,6 +526,28 @@ test("2H aggregation emits only complete closed 1H pairs across UTC boundary", (
   assert.equal(rows.some(row => row.t === utc("2026-11-22T00:00:00Z")), false, "an incomplete active hourly pair must not produce a 2H candle");
 });
 
+test("background symbol WebSocket updates are routed and synthesize that symbol's 2H series",async()=>{
+ const contractA="SIM_MULTI_A_USDT",contractB="SIM_MULTI_B_USDT";
+ const start=utc("2026-12-08T20:00:00Z"),oldFetch=globalThis.fetch;
+ globalThis.fetch=async()=>response([candle(start-2*hour),candle(start-hour),candle(start)]);
+ const controller=createGateKlineController({instruments:[
+  {symbol:"SIM_MULTI_A",gateContract:contractA},
+  {symbol:"SIM_MULTI_B",gateContract:contractB}
+ ],isHidden:()=>false,enableHistoryBackfill:false});
+ try{
+  await controller.select("SIM_MULTI_A",contractA,"1H");
+  const socket=TestWebSocket.instances.at(-1);assert.ok(socket);
+  socket.open();
+  await new Promise(resolve=>setTimeout(resolve,800));
+  socket.message({channel:"futures.candlesticks",event:"update",result:[{n:"1h_"+contractB,t:start,o:100,h:105,l:98,c:104,v:2}]});
+  socket.message({channel:"futures.candlesticks",event:"update",result:[{n:"1h_"+contractB,t:start+hour,o:104,h:108,l:102,c:107,v:3}]});
+  await new Promise(resolve=>setTimeout(resolve,1800));
+  const one=await readStore("candleRows","gate-usdt:"+contractB+":1H|"+(start+hour));
+  const two=await readStore("candleRows","gate-usdt:"+contractB+":2H|"+start);
+  assert.equal(one?.c,107,"non-selected symbol 1H update is persisted by its message identity");
+  assert.equal(two?.c,107,"non-selected symbol 2H is synthesized from its 1H pair");
+ }finally{controller.destroy();globalThis.fetch=oldFetch}
+});
 test("2H controller subscribes to Gate 1H websocket, renders live candles, and persists only closed 2H bars", async () => {
   const contract = "SIM_WS_2H_USDT", key = "gate-usdt:" + contract + ":2H";
   const start = utc("2026-11-21T22:00:00Z");
