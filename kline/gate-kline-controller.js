@@ -40,9 +40,19 @@ export function buildWebSocketSubscriptionPlan(instruments=[]){
  for(const item of instruments){
   const contract=String(item.gateContract||item.contract||"").trim();
   if(!contract)throw new TypeError("Every V9 instrument requires a Gate contract");
-  for(const timeframe of ["1H","4H","8H","D"])plan.push(Object.freeze({symbol:item.symbol,contract,timeframe,interval:INTERVALS[timeframe],key:keyOf(contract,timeframe)}));
+  for(const timeframe of ["1H","4H","8H"])plan.push(Object.freeze({symbol:item.symbol,contract,timeframe,interval:INTERVALS[timeframe],key:keyOf(contract,timeframe)}));
  }
  return plan;
+}
+export function aggregateDailyFrom8H(rows=[]){
+ const groups=new Map(),offset=16*3600,day=86400;
+ for(const row of normalize(rows,"8H")){
+  const timestamp=Math.floor((row.t-offset)/day)*day+offset;
+  let group=groups.get(timestamp);
+  if(!group){group={t:timestamp,o:row.o,h:row.h,l:row.l,c:row.c,v:row.v,last:row.t};groups.set(timestamp,group)}
+  else{group.h=Math.max(group.h,row.h);group.l=Math.min(group.l,row.l);group.c=row.c;group.v+=row.v;group.last=row.t}
+ }
+ return [...groups.values()].sort((a,b)=>a.t-b.t).map(({last,...row})=>row);
 }
 export function parseGateCandleIdentity(message){
  const first=Array.isArray(message?.result)?message.result[0]:null;
@@ -657,6 +667,20 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
      render(candles,selection,timeframe,emaValues||null,emaResult.deferred);
     }
     const keyParts=key.split(":"),seriesTimeframe=keyParts.pop(),seriesContract=keyParts.slice(1).join(":");
+    if(seriesTimeframe==="8H"&&seriesContract&&canWork()){
+     const dailyRows=aggregateDailyFrom8H(merge(snapshot.candles).slice(-3)),dailyKey=keyOf(seriesContract,"D"),dailySnapshot=await read(dailyKey);
+     const dailyByTime=new Map((dailySnapshot.candles||[]).map(row=>[row.t,row]));
+     const dailyChanged=dailyRows.filter(row=>{const old=dailyByTime.get(row.t);return !old||old.o!==row.o||old.h!==row.h||old.l!==row.l||old.c!==row.c||old.v!==row.v});
+     if(dailyChanged.length)await write(dailyKey,dailyChanged,dailySnapshot.historyBoundaryReached===true,"websocket-8h-daily-aggregation");
+     const persistedDaily=await read(dailyKey),dailyResult=await updateEmaCache(dailyKey,persistedDaily.candles);
+     if(dailyResult.status==="failed")throw new Error("Daily EMA persistence failed after local 8H aggregation");
+     const dailyDB=await getDB(),dailyEma=dailyResult.updated&&dailyDB?await readEmaSeries(dailyKey,persistedDaily.candles,dailyDB):null;
+     if(dailyResult.updated&&!dailyEma)throw new Error("Daily EMA read-back verification failed");
+     if(isActive(seriesContract,"D")){
+      candles=retainActiveRows(seriesContract,"D",persistedDaily.candles);loadedKey=dailyKey;complete=isHistorySnapshotVerified(persistedDaily,candles,"D");
+      render(candles,selection,"D",dailyEma||null,dailyResult.deferred);
+     }
+    }
     if(seriesTimeframe==="1H"&&seriesContract&&canWork()){
      const hourly=merge(snapshot.candles).slice(-12),twoKey=keyOf(seriesContract,"2H"),twoSnapshot=await read(twoKey),closed=aggregate2H(hourly);
      const byTime=new Map((twoSnapshot.candles||[]).map(row=>[row.t,row]));
