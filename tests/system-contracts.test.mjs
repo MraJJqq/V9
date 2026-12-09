@@ -271,6 +271,8 @@ test("all-series WebSocket manager confirms subscriptions and recovers stale ser
   const controller = await source("kline/gate-kline-controller.js");
   assert.match(controller, /pendingWsAcks=new Map\(\)/);
   assert.match(controller, /function acknowledgeWsSubscription\(message\)/);
+  assert.match(controller, /!canWork\\(\\)\\|\\|pendingWsAcks\\.size\\)return/);
+  assert.match(controller, /pendingWsAcks\\.delete\\(key\\);[\\s\\S]*?sendNextWsSubscription\\(\\)/);
   assert.match(controller, /websocket-subscribe-timeout/);
   assert.match(controller, /function scheduleWsReconnect\(reason="socket-close"\)/);
   assert.match(controller, /async function runWsReconnectRecovery\(\)/);
