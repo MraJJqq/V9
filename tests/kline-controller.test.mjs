@@ -30,7 +30,7 @@ test("UTC+8 daily realtime bars are aggregated from the three 8H windows",()=>{
   {...candle(start+8*hour,105),h:112,l:103,v:2,_wsReceivedAt:2000},
   {...candle(start+16*hour,110),h:120,l:90,v:3,_wsReceivedAt:3000}
  ];
- assert.deepEqual(aggregateDailyFrom8H(rows),[{t:start,o:100,h:120,l:90,c:111,v:6,_wsReceivedAt:3000}]);
+ assert.deepEqual(aggregateDailyFrom8H(rows,Date.parse("2026-12-09T10:00:00Z")),[{t:start,o:100,h:120,l:90,c:111,v:6,_wsReceivedAt:3000}]);
 });
 test("Gate candle identity routes by the message contract and native interval",()=>{
  assert.deepEqual(parseGateCandleIdentity({result:[{n:"4h_BTC_USDT"}]}),{contract:"BTC_USDT",timeframe:"4H",interval:"4h"});
