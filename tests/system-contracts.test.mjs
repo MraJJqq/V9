@@ -278,7 +278,7 @@ test("WebSocket reconnect restores the complete per-series subscription set", as
   assert.match(controller, /clearSubscriptionTracking\(\)/);
   assert.match(controller, /websocket-series-stale/);
   assert.match(controller, /updateLatest\(pending\.sub\.contract,pending\.sub\.timeframe,null,true\)/);
-  assert.match(controller, /forceLatestSweep=true/);
+  assert.match(controller, /forceRealtimeCatchup=true/);
   assert.match(controller, /reason:"websocket-live"/);
 });
 
