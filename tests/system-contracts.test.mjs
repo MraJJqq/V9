@@ -468,6 +468,7 @@ test("realtime K-line updates use one all-series WebSocket plan without a five-m
   const backfill = await source("kline/backfill/v9-backfill-system.js");
   const runtime = await source("modules/v9-runtime.js");
   const maintenance = await source("kline/maintenance-coordinator.js");
+  assert.match(controller, /requestTimeoutMs=GATE_REQUEST_TIMEOUT_MS,enableHistoryBackfill=false/);
   assert.match(controller, /wsPlan=buildWebSocketSubscriptionPlan\(instruments\)/);
   assert.match(controller, /for\(const timeframe of \["1H","4H","8H"\]\)/);
   assert.match(controller, /setInterval\(sendNextWsSubscription,120\)/);
