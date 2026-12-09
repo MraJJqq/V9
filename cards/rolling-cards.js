@@ -86,8 +86,8 @@ function render(calm){
     var i=order[slot];
     var f=pos+slot*step;f-=TAU*Math.round(f/TAU);
     var a=f<0?-f:f,e=els[i];
-    if(a>=A){if(!hid[i]){hid[i]=1;op[i]=0;e.style.opacity=0;e.classList.remove("is-visible");e.style.pointerEvents="none"}continue}   // 背面：透明且不再更新
-    if(hid[i]){hid[i]=0;e.classList.add("is-visible");e.style.pointerEvents="auto";loadLogo(i);if(dirty[i])flush(i)}                           // 入场时文字已就绪
+    if(a>=A){if(!hid[i]){hid[i]=1;op[i]=0;e.style.opacity=0;e.style.pointerEvents="none"}continue}   // 背面：透明且不再更新
+    if(hid[i]){hid[i]=0;e.style.pointerEvents="auto";loadLogo(i);if(dirty[i])flush(i)}                           // 入场时文字已就绪
     else if(calm&&dirty[i])flush(i);
     var c=Math.cos(f);
     var transform="translate3d("+(x0+Math.sin(f)*Rx).toFixed(1)+"px,"+(y0-(1-c)*Ry).toFixed(1)+"px,0) scale("+(bs*(.62+.38*c)).toFixed(3)+")";
