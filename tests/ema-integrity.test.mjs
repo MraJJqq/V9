@@ -176,7 +176,7 @@ test("EMA cache rows are signed and routine reads avoid redundant full-history r
   assert.match(read[0], /cacheProofValid=meta\?\.version===EMA_VERSION&&isValidHistoryBoundaryProof/);
   assert.match(read[0], /legacyProofValid=meta\?\.version===5&&isEmaHistoryReady/);
   assert.match(read[0], /if\(verifyCalculation\)\{[\s\S]*calculateEmaRows/);
-  const rebuild = source.match(/async function ensureEmaSeries\(key,rows,db,snapshot=null\\)\{[\s\S]*?\n\}/);
+  const rebuild = source.match(/async function ensureEmaSeries\(key,rows,db,snapshot=null\)\{[\s\S]*?\n\}/);
   assert.ok(rebuild);
   assert.match(rebuild[0], /readEmaSeries\(key,rows,db,true\)/,
     "full rebuild/reuse path must retain independent formula verification");
