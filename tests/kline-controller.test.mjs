@@ -607,11 +607,17 @@ test("all inventory subscriptions route candles for non-selected symbols", async
     socket.message({ channel: "futures.candlesticks", event: "update", result: [{
       n: "1h_SIM_MULTI_B_USDT", t: twoStart + hour, o: 102, h: 106, l: 101, c: 105, v: 3
     }] });
+    const utcDayStart = Math.floor(nowSeconds / 86400) * 86400;
+    socket.message({ channel: "futures.candlesticks", event: "update", result: [{
+      n: "1d_SIM_MULTI_B_USDT", t: utcDayStart, o: 100, h: 106, l: 99, c: 105, v: 7
+    }] });
     await new Promise(resolve => setTimeout(resolve, 1800));
     const row = await readStore("candleRows", "gate-usdt:SIM_MULTI_B_USDT:4H|" + timestamp);
     const twoHour = await readStore("candleRows", "gate-usdt:SIM_MULTI_B_USDT:2H|" + twoStart);
+    const daily = await readStore("candleRows", "gate-usdt:SIM_MULTI_B_USDT:D|" + (utcDayStart - 8 * hour));
     assert.equal(row?.c, 104, "background symbol data must persist without changing the selected symbol");
     assert.equal(twoHour?.c, 105, "the same background 1H stream must derive the matching 2H series");
+    assert.equal(daily?.c, 105, "UTC daily WebSocket timestamps must align with the existing UTC+8 daily cache");
   } finally {
     controller.destroy();
     globalThis.fetch = oldFetch;
