@@ -176,7 +176,7 @@ function end(e){
   if(drag){
     drag=false;window.parent.postMessage({type:"VEGAS_CARD_INTERACTION",active:false},location.origin);pos+=(cx-lx)/Rx;
     var v=fling(performance.now());vel=v>FLING_MAX?FLING_MAX:v<-FLING_MAX?-FLING_MAX:v;
-    setDir();if(paused&&(vel>.3||vel<-.3))paused=false;
+    setDir();
   }else if(e.type==="pointerup"){
     var hit=document.elementFromPoint(e.clientX,e.clientY),card=hit&&hit.closest?hit.closest(".c"):null;
     if(tapSymbol&&card&&card.dataset.symbol===tapSymbol)window.parent.postMessage({type:"VEGAS_CARD_SELECT",symbol:tapSymbol},location.origin);
@@ -194,7 +194,7 @@ ring.addEventListener("wheel",function(e){
   var d=Math.abs(e.deltaX)>Math.abs(e.deltaY)?e.deltaX:e.deltaY;
   if(e.deltaMode===1)d*=16;else if(e.deltaMode===2)d*=Wd;
   vel-=d*.003;vel=vel>FLING_MAX?FLING_MAX:vel<-FLING_MAX?-FLING_MAX:vel;
-  setDir();paused=false;wake();
+  setDir();wake();
 },{passive:false});
 
 /* 系统事件（变量先声明，修复 intersectionObserver 被重置为 null 的 bug） */
