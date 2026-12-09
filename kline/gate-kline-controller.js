@@ -577,7 +577,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   if(historyRetryTimer||stopped||!failed.size)return;
   const now=Date.now(),due=[...retryDueAt.values()].filter(Number.isFinite);
   const delay=due.length?Math.max(1000,Math.min(...due)-now):historyRetryDelay(Math.max(0,...retryAttempts.values()));
-  historyRetryTimer=setTimeout(()=>{historyRetryTimer=0;startHistoryQueue(true)},delay);
+  historyRetryTimer=setTimeout(()=>{historyRetryTimer=0;if(enableHistoryBackfill)startHistoryQueue(true);else if(contract&&timeframe&&failed.has(keyOf(contract,timeframe)))void updateLatest(contract,timeframe,selection,true)},delay);
  }
  async function writeUnlocked(key,rows,done,status="ok",error=null){
   const tf=key.slice(key.lastIndexOf(":")+1),volatile=memoryCache.get(key);rows=merge(normalize(volatile?.candles||[],tf),normalize(rows,tf));if(memoryCacheIncomplete.has(key))done=false;
@@ -788,7 +788,6 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   let rows=merge(isActive(c,tf)&&loadedKey===key?candles:[],cached.candles),done=cached.historyBoundaryReached===true;
   const latestDue=!hasLatestCoverage(rows,tf)||Date.now()-(latestCheckedAt.get(key)||0)>=60000;
   const fresh=latestDue?await latest(c,rows.length?3:PAGE,tf):[];
-  if(latestDue&&fresh.length)latestCheckedAt.set(key,Date.now());
   if(!canWork())return;
   rows=merge(rows,fresh);
   if(!rows.length)throw new Error("Gate returned no historical candles for "+c+" "+tf);
@@ -798,7 +797,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   if(!canWork()){await write(key,[],false,"paused");return}
   if(!hasLatestCoverage(rows,tf))throw new Error("Latest Gate candle coverage is stale or incomplete");
   if(rows.length!==before)done=false;
-  await write(key,[],done,done||fresh.length?"latest-verified":"history-backfill");if(dbRetryAt>Date.now())return;
+  await write(key,[],done,done||fresh.length?"latest-verified":"history-backfill");if(dbRetryAt>Date.now())return;if(fresh.length)latestCheckedAt.set(key,Date.now());
   if(isActive(c,tf)){candles=retainActiveRows(c,tf,rows);loadedKey=keyOf(c,tf);complete=done}
   if(done){const emaResult=await updateEmaCache(key,rows,true),emaValues=emaResult.updated?await readEmaSeries(key,rows,await getDB()):null;if(emaResult.status==="failed")throw new Error("EMA full rebuild failed");try{await verifyPersistedHistory(key,tf,rows)}catch(error){await write(key,[],false,"history-verification-failed",String(error?.message||error));throw error}if(isActive(c,tf))render(candles,selection,tf,emaValues||undefined);completed.add(key);failed.delete(key);return}
   if(!done&&rows.length){
@@ -914,7 +913,6 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    const latestPersisted=await read(key),base=merge(isActive(c,tf)&&loadedKey===key?candles:cached.candles,latestPersisted.candles);
    let merged=merge(base,freshRows);
    await write(key,merged,cached.historyBoundaryReached===true,enableHistoryBackfill?"latest-data-updated":"latest-data-updated-independent");
-   latestCheckedAt.set(key,Date.now());
    
    if(!enableHistoryBackfill){
     // The runtime delegates full-history pagination, not latest-tail integrity.
@@ -928,7 +926,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
      if(!hasLatestCoverage(persistedRows,tf)||findCandleGaps(persistedRows,tf).length||!areCandleSeriesEqual(persistedRows,repaired,tf)){
       throw new Error("Persisted latest K-line verification failed");
      }
-     const emaResult=await updateEmaCache(key,persistedRows);if(emaResult.status==="failed")throw new Error("Latest REST K-line EMA cache verification failed");const db=await getDB(),verifiedEma=emaResult.updated&&db?await verifyLatestEma(key,persistedRows,db):null;if(emaResult.updated&&!verifiedEma)throw new Error("Latest REST K-line EMA cache verification failed");
+     const emaResult=await updateEmaCache(key,persistedRows);if(emaResult.status==="failed")throw new Error("Latest REST K-line EMA cache verification failed");const db=await getDB(),verifiedEma=emaResult.updated&&db?await verifyLatestEma(key,persistedRows,db):null;if(emaResult.updated&&!verifiedEma)throw new Error("Latest REST K-line EMA cache verification failed");latestCheckedAt.set(key,Date.now());failed.delete(key);retryAttempts.delete(key);retryDueAt.delete(key);try{await clearRepairTask(key,"latest")}catch(error){onState({status:"repair-task-cleanup-failed",key,error:String(error?.message||error)})}
      if(isActive(c,tf)&&current(token)){
       candles=retainActiveRows(c,tf,persistedRows);loadedKey=key;complete=isHistorySnapshotVerified(persisted,persistedRows,tf);
       render(candles,token,tf,verifiedEma||null);
@@ -936,8 +934,11 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
      const emaReady=!!verifiedEma;
       onState({symbol,contract:c,timeframe:tf,count:persistedRows.length,historyComplete:complete,status:"latest-gap-repaired",emaVerified:emaReady,emaDeferred:emaResult.deferred||!emaReady});
     }catch(error){
-     const message=String(error?.message||error);
+     const message=String(error?.message||error),attempt=(retryAttempts.get(key)||0)+1;
+     retryAttempts.set(key,attempt);retryDueAt.set(key,Date.now()+historyRetryDelay(attempt));failed.set(key,message);
      await write(key,[],cached.historyBoundaryReached===true,"history-gap-pending",message);
+     try{await persistRepairTask(key,message,attempt,"latest")}catch(persistError){onState({status:"repair-task-persist-failed",key,error:String(persistError?.message||persistError)})}
+     scheduleHistoryRetry();
      if(isActive(c,tf)&&current(token))onState({symbol,contract:c,timeframe:tf,status:"latest-refresh-failed",error:message});
      return false;
     }
@@ -961,7 +962,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
      onState({symbol,contract:c,timeframe:tf,count:repaired.length,status:"latest-gap-repaired",cacheMode:"memory",durable:false,emaVerified:false,repairPending:true});
      return true;
     }
-    const emaDB=await getDB(),verifiedEma=emaResult.updated&&emaDB?await verifyLatestEma(key,repaired,emaDB):null;if(emaResult.updated&&!verifiedEma)throw new Error("Latest REST K-line EMA cache verification failed");if(isActive(c,tf)&&current(token)){candles=retainActiveRows(c,tf,repaired);loadedKey=key;const snapshot=await read(key);complete=isHistorySnapshotVerified(snapshot,candles,tf);render(candles,token,tf,verifiedEma||null,emaResult.deferred);}
+    const emaDB=await getDB(),verifiedEma=emaResult.updated&&emaDB?await verifyLatestEma(key,repaired,emaDB):null;if(emaResult.updated&&!verifiedEma)throw new Error("Latest REST K-line EMA cache verification failed");latestCheckedAt.set(key,Date.now());if(isActive(c,tf)&&current(token)){candles=retainActiveRows(c,tf,repaired);loadedKey=key;const snapshot=await read(key);complete=isHistorySnapshotVerified(snapshot,candles,tf);render(candles,token,tf,verifiedEma||null,emaResult.deferred);}
     let clearedLatestTask=false;
     try{clearedLatestTask=await clearRepairTask(key,"latest")}catch(error){onState({status:"repair-task-cleanup-failed",key,error:String(error?.message||error)})}
     if(clearedLatestTask){failed.delete(key);retryAttempts.delete(key);retryDueAt.delete(key)}
@@ -1042,7 +1043,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    if(!current(token)||!canWork())return false;
    // A same-series in-flight request may have been started under an older selection token.
    // Re-read and render its verified result under the current token if that request could not render.
-   if(loadedKey!==key){
+   {
     const latestSnapshot=await read(key);
     if(!current(token)||!canWork())return false;
     const latestRows=merge(latestSnapshot.candles);
