@@ -549,6 +549,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   cacheMaintenancePending.add(key);
   setTimeout(()=>{void withKlineSeriesLock(key,async()=>{
    const db=await getDB();if(!db)return false;
+   let maintenanceIntegrityMismatch=false;
    await new Promise((resolve,reject)=>{
     let tx;try{tx=db.transaction([LEGACY_STORE,STORE,META_STORE],"readwrite")}catch(error){reject(error);return}
     const legacyStore=tx.objectStore(LEGACY_STORE),rowsStore=tx.objectStore(STORE),metaStore=tx.objectStore(META_STORE);
@@ -559,6 +560,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
      if(++ready!==3||finished)return;
      const tf=key.slice(key.lastIndexOf(":")+1),legacyRows=Array.isArray(legacy?.candles)?legacy.candles:[],{candles:discardedLegacyArray,...legacyMeta}=legacy||{},baseMeta={...legacyMeta,...(meta||{})};
      const integrity=inspectCandleCacheIntegrity(rawRows,legacyRows,baseMeta,tf,key,!enableHistoryBackfill);
+     maintenanceIntegrityMismatch=integrity.mismatch;
      let pending=0,applied=false;
      const save=()=>{
       if(pending||applied||finished)return;
@@ -589,6 +591,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     tx.oncomplete=()=>resolve(true);
     tx.onerror=tx.onabort=()=>fail(tx.error||new Error("Background cache maintenance transaction failed"));
    });
+   onState({status:"cache-maintenance-completed",key,integrityMismatch:maintenanceIntegrityMismatch});
    return true;
   }).catch(error=>onState({status:"cache-maintenance-failed",key,error:String(error?.message||error)})).finally(()=>cacheMaintenancePending.delete(key))},0);
  }
