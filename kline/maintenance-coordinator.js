@@ -68,8 +68,8 @@ export function createKlineMaintenanceCoordinator({controller,backfill,isHidden=
     if(resumePromise)return resumePromise;
     suspended=false;
     const current=(async()=>{
-      // Wait for any pre-suspend cycle to settle before starting the single
-      // resume cycle. This prevents refreshAll and backfill from overlapping.
+      // Wait for any pre-suspend backfill cycle to settle before starting the single
+      // resume cycle. This prevents overlapping full-history maintenance runs.
       while(cyclePromise){
         const active=cyclePromise;
         try{await active}catch(_){}
