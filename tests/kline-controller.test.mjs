@@ -15,11 +15,11 @@ class TestWebSocket { static OPEN = 1; static instances = []; constructor(url) {
 Object.defineProperty(globalThis, "WebSocket", { configurable: true, writable: true, value: TestWebSocket });
 
 
-test("all-series WebSocket plan subscribes each instrument to the four native Gate periods",()=>{
+test("all-series WebSocket plan subscribes each instrument to the three native Gate periods",()=>{
  const instruments=Array.from({length:22},(_,index)=>({symbol:"S"+index,gateContract:"C"+index+"_USDT"}));
  const plan=buildWebSocketSubscriptionPlan(instruments);
  assert.equal(plan.length,66);
- assert.equal(new Set(plan.map(item=>item.key)).size,88);
+ assert.equal(new Set(plan.map(item=>item.key)).size,66);
  assert.deepEqual([...new Set(plan.map(item=>item.timeframe))],["1H","4H","8H"]);
  assert.ok(plan.every(item=>item.interval===({ "1H":"1h","4H":"4h","8H":"8h" })[item.timeframe]));
 });
@@ -528,8 +528,9 @@ test("2H aggregation emits only complete closed 1H pairs across UTC boundary", (
 
 test("background symbol WebSocket updates are routed and synthesize that symbol's 2H series",async()=>{
  const contractA="SIM_MULTI_A_USDT",contractB="SIM_MULTI_B_USDT";
- const start=utc("2026-12-08T20:00:00Z"),oldFetch=globalThis.fetch;
- globalThis.fetch=async()=>response([candle(start-2*hour),candle(start-hour),candle(start)]);
+ const start=utc("2026-12-08T20:00:00Z"),oldFetch=globalThis.fetch,oldNow=Date.now;
+ Date.now=()=>Date.parse("2026-12-08T22:30:00Z");
+ globalThis.fetch=async()=>response([candle(start-2*hour),candle(start-hour),candle(start),candle(start+hour)]);
  const controller=createGateKlineController({instruments:[
   {symbol:"SIM_MULTI_A",gateContract:contractA},
   {symbol:"SIM_MULTI_B",gateContract:contractB}
@@ -546,7 +547,7 @@ test("background symbol WebSocket updates are routed and synthesize that symbol'
   const two=await readStore("candleRows","gate-usdt:"+contractB+":2H|"+start);
   assert.equal(one?.c,107,"non-selected symbol 1H update is persisted by its message identity");
   assert.equal(two?.c,107,"non-selected symbol 2H is synthesized from its 1H pair");
- }finally{controller.destroy();globalThis.fetch=oldFetch}
+ }finally{controller.destroy();globalThis.fetch=oldFetch;Date.now=oldNow}
 });
 test("2H controller subscribes to Gate 1H websocket, renders live candles, and persists only closed 2H bars", async () => {
   const contract = "SIM_WS_2H_USDT", key = "gate-usdt:" + contract + ":2H";
