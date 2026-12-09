@@ -475,7 +475,10 @@ test("all-series subscriptions replace the recurring latest REST patrol", async 
   assert.match(controller,/latest-patrol-finished/);
   assert.match(controller,/latestPatrolOffset/);
   assert.match(controller,/async function ingestRealtime\(nextContract,tf,rawRows\)/);
-  assert.match(manager,/\[\["1h","1H"\],\["4h","4H"\],\["8h","8H"\],\["1d","D"\]\]/);
+  assert.match(manager,/\[\["1h","1H"\],\["4h","4H"\],\["8h","8H"\]\]/);
+  assert.match(controller,/aggregateDaily\(hourlyRows\.slice\(-48\)\)/);
+  assert.match(controller,/aggregateDailyLive\(dailyHourly\)/);
+  assert.match(controller,/daily-live-seed/);
   assert.match(manager,/buildGateSubscriptionPlan/);
   assert.match(manager,/payload:\[sub\.interval,sub\.contract\]/);
   assert.doesNotMatch(runtime,/createLatestPatrolScheduler/);
