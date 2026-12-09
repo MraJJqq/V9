@@ -479,6 +479,8 @@ test("realtime K-line updates use one all-series WebSocket plan without a five-m
   assert.match(controller, /setInterval\(sendNextWsSubscription,120\)/);
   assert.match(controller, /if\(seriesTimeframe==="1H"/);
   assert.match(controller, /if\(seriesTimeframe==="8H"[\s\S]*?updateLatest\(seriesContract,"D",selection\)/);
+  assert.match(controller, /dailyRestRefreshAt=new Map\(\)/);
+  assert.match(controller, /if\(now-last>=60000\)\{dailyRestRefreshAt\.set\(dailyKey,now\);void updateLatest\(seriesContract,"D",selection\)\}/);
   assert.doesNotMatch(controller, /aggregateDailyFrom8H|websocket-8h-daily-aggregation/);
   assert.doesNotMatch(controller, /latestPatrolOffset|latest-patrol-started|createLocalInventory/);
   assert.match(controller, /async function queueEmaRepair\(key,error\)/);
