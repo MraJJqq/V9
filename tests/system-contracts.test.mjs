@@ -275,7 +275,7 @@ test("all-series WebSocket manager confirms subscriptions and recovers stale ser
   assert.match(controller, /function scheduleWsReconnect\(reason="socket-close"\)/);
   assert.match(controller, /async function runWsReconnectRecovery\(\)/);
   assert.match(controller, /if\(wsEverConnected\)wsNeedsFullRecovery=true/);
-  assert.match(controller, /function suspend\(\)\{paused=true;wsRecoveryEpoch\+\+;if\(wsEverConnected\)wsNeedsFullRecovery=true/);
+  assert.match(controller, /function suspend\(\)\{paused=true;wsRecoveryEpoch\+\+;if\(wsEverConnected\)wsNeedsFullRecovery=true/);\n  assert.match(controller, /websocket:\{[\s\S]*plannedSubscriptions:currentWsPlan\(\)\.length[\s\S]*acknowledgedSubscriptions/);
   assert.match(controller, /if\(wsNeedsFullRecovery&&wsSubscriptions\.size===total&&pendingWsAcks\.size===0\)/);
   assert.match(controller, /updateLatest\(entry\.contract,entry\.timeframe,null,true\)/);
   assert.match(controller, /concurrency:2/);
@@ -439,7 +439,7 @@ test("five-minute REST latest patrol is paused while independent full-history ba
   const runtime = await source("modules/v9-runtime.js");
   const backfill = await source("kline/backfill/v9-backfill-system.js");
   const html = await source("index.html");
-  assert.match(html, /modules\/v9-runtime\.js\?v=v9-20261209-04/);
+  assert.match(html, /modules\/v9-runtime\.js\?v=v9-20261209-05/);
   assert.match(runtime, /300000/);
   const timer = runtime.slice(runtime.indexOf("function startForegroundTimers()"), runtime.indexOf("function stopForegroundTimers()"));
   assert.doesNotMatch(timer, /runKlineMaintenance\(\)/);
