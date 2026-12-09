@@ -1086,7 +1086,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     void (async()=>{
      try{
       const db=await getDB(),cachedEma=await loadOrRebuildEmaSeries(key,cachedRows,cached,db);
-      if(!current(token)||!canWork()||!cachedEma)return;
+      if(!current(token)||!canWork()||!cachedEma||loadedKey!==key||!areCandleSeriesEqual(candles,cachedRows,tf))return;
       render(candles,token,tf,cachedEma,false,false);
      }catch(error){onState({symbol,contract:c,timeframe:tf,status:"ema-load-deferred",error:String(error?.message||error)})}
     })();
