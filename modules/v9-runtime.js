@@ -96,27 +96,23 @@ function beginTransition(target){
  if(rotationTimer!==null){clearTimeout(rotationTimer);rotationTimer=null;}
  const symbolChanged=next.symbolIndex!==logoIndex,timeframeChanged=next.timeframe!==timeframe;
  app.classList.add("is-symbol-transitioning");
- transitionTimer=setTimeout(async()=>{
+ if(symbolChanged)sendLogoSymbol(next.symbolIndex);
+ transitionTimer=setTimeout(()=>{
   transitionTimer=null;
   if(destroyed||isRuntimeHidden()){transitionActive=false;activeTarget=null;return;}
-  const item=sessionQueue[next.symbolIndex];
-  let selected=true;
-  if((symbolChanged||timeframeChanged)&&item){
-   selected=await controller.select(item.symbol,GATE_CONTRACTS[item.symbol],next.timeframe);
+  logoIndex=next.symbolIndex;
+  if(timeframeChanged){
+   timeframe=next.timeframe;
+   try{localStorage.setItem(STORAGE,timeframe)}catch(_){}
+   if(!queuedTarget||queuedTarget.timeframe===timeframe)sendTimeframeState(timeframe);
+   sendLogoTimeframe(timeframe);
   }
-  if(destroyed||isRuntimeHidden()){transitionActive=false;activeTarget=null;return;}
-  // Commit the visible symbol/timeframe only after its own K-line series is ready.
-  // On a cache miss plus Gate failure, retain the previous chart and its matching labels.
-  if(selected){
-   logoIndex=next.symbolIndex;
-   if(timeframeChanged){
-    timeframe=next.timeframe;
-    try{localStorage.setItem(STORAGE,timeframe)}catch(_){}
-    if(!queuedTarget||queuedTarget.timeframe===timeframe)sendTimeframeState(timeframe);
-    sendLogoTimeframe(timeframe);
+  if(symbolChanged||timeframeChanged){
+   const item=sessionQueue[logoIndex];
+   if(item){
+    if(symbolChanged)drawingTools.setSymbol(item.symbol);
+    void controller.select(item.symbol,GATE_CONTRACTS[item.symbol],timeframe);
    }
-   if(symbolChanged&&item)drawingTools.setSymbol(item.symbol);
-   if(symbolChanged)sendLogoSymbol(next.symbolIndex);
   }
   app.classList.remove("is-symbol-transitioning");
   transitionTimer=setTimeout(()=>{
