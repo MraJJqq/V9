@@ -579,9 +579,18 @@ test("all inventory subscriptions route candles for non-selected symbols", async
     socket.message({ channel: "futures.candlesticks", event: "update", result: [{
       n: "4h_SIM_MULTI_B_USDT", t: timestamp, o: 100, h: 105, l: 98, c: 104, v: 2
     }] });
-    await new Promise(resolve => setTimeout(resolve, 1000));
+    const twoStart = Math.floor(Date.now() / (2 * hour)) * (2 * hour) - 2 * hour;
+    socket.message({ channel: "futures.candlesticks", event: "update", result: [{
+      n: "1h_SIM_MULTI_B_USDT", t: twoStart, o: 100, h: 103, l: 99, c: 102, v: 2
+    }] });
+    socket.message({ channel: "futures.candlesticks", event: "update", result: [{
+      n: "1h_SIM_MULTI_B_USDT", t: twoStart + hour, o: 102, h: 106, l: 101, c: 105, v: 3
+    }] });
+    await new Promise(resolve => setTimeout(resolve, 1200));
     const row = await readStore("candleRows", "gate-usdt:SIM_MULTI_B_USDT:4H|" + timestamp);
+    const twoHour = await readStore("candleRows", "gate-usdt:SIM_MULTI_B_USDT:2H|" + twoStart);
     assert.equal(row?.c, 104, "background symbol data must persist without changing the selected symbol");
+    assert.equal(twoHour?.c, 105, "the same background 1H stream must derive the matching 2H series");
   } finally {
     controller.destroy();
     globalThis.fetch = oldFetch;
