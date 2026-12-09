@@ -559,7 +559,22 @@ test("all inventory subscriptions route candles for non-selected symbols", async
     { symbol: "SIM_MULTI_B", gateContract: "SIM_MULTI_B_USDT" }
   ];
   const states = [];
-  globalThis.fetch = async () => response([]);
+  globalThis.fetch = async input => {
+    const url = new URL(String(input));
+    const interval = url.searchParams.get("interval");
+    if (interval === "1h") {
+      const last1H = expectedLatestCandleTimestamp("1H");
+      const last2H = expectedLatestCandleTimestamp("2H");
+      const start = Math.min(last1H, last2H) - 8 * hour;
+      const rows = [];
+      for (let timestamp = start; timestamp <= last1H; timestamp += hour) rows.push(candle(timestamp));
+      return response(rows);
+    }
+    const tf = interval === "1d" ? "D" : interval === "8h" ? "8H" : "4H";
+    const step = tf === "D" ? 86400 : tf === "8H" ? 8 * hour : 4 * hour;
+    const last = expectedLatestCandleTimestamp(tf);
+    return response([candle(last - 2 * step), candle(last - step), candle(last)]);
+  };
   const controller = createGateKlineController({ instruments, isHidden: () => false, enableHistoryBackfill: false, onState: state => states.push(state) });
   try {
     await controller.select("SIM_MULTI_A", "SIM_MULTI_A_USDT", "1H");
@@ -575,6 +590,11 @@ test("all inventory subscriptions route candles for non-selected symbols", async
       socket.message({ id: request.id, channel: "futures.candlesticks", event: "subscribe", result: { status: "success" } });
     }
     assert.ok(states.some(state => state.status === "websocket-all-series-subscribed" && state.total === 8));
+    const catchupDeadline = Date.now() + 15000;
+    while (!states.some(state => state.status === "latest-patrol-finished") && Date.now() < catchupDeadline) {
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    assert.ok(states.some(state => state.status === "latest-patrol-finished"), "startup REST catch-up must finish before realtime assertions");
     const timestamp = Math.floor(Date.now() / (4 * hour)) * (4 * hour);
     socket.message({ channel: "futures.candlesticks", event: "update", result: [{
       n: "4h_SIM_MULTI_B_USDT", t: timestamp, o: 100, h: 105, l: 98, c: 104, v: 2
@@ -586,7 +606,7 @@ test("all inventory subscriptions route candles for non-selected symbols", async
     socket.message({ channel: "futures.candlesticks", event: "update", result: [{
       n: "1h_SIM_MULTI_B_USDT", t: twoStart + hour, o: 102, h: 106, l: 101, c: 105, v: 3
     }] });
-    await new Promise(resolve => setTimeout(resolve, 1200));
+    await new Promise(resolve => setTimeout(resolve, 1800));
     const row = await readStore("candleRows", "gate-usdt:SIM_MULTI_B_USDT:4H|" + timestamp);
     const twoHour = await readStore("candleRows", "gate-usdt:SIM_MULTI_B_USDT:2H|" + twoStart);
     assert.equal(row?.c, 104, "background symbol data must persist without changing the selected symbol");
