@@ -36,11 +36,11 @@ export function twoHourRangeWindows(from,to,pageSize=PAGE){
 }
 // UTC+8 midnight is 16:00 UTC; align daily candle timestamps to that epoch offset.
 export function buildWebSocketSubscriptionPlan(instruments=[]){
- const plan=[];
+ const plan=[],seen=new Set();
  for(const item of instruments){
   const contract=String(item.gateContract||item.contract||"").trim();
   if(!contract)throw new TypeError("Every V9 instrument requires a Gate contract");
-  for(const timeframe of ["1H","4H","8H"])plan.push(Object.freeze({symbol:item.symbol,contract,timeframe,interval:INTERVALS[timeframe],key:keyOf(contract,timeframe)}));
+  for(const timeframe of ["1H","4H","8H"]){const key=keyOf(contract,timeframe);if(seen.has(key))throw new TypeError("Duplicate Gate WebSocket series: "+key);seen.add(key);plan.push(Object.freeze({symbol:item.symbol,contract,timeframe,interval:INTERVALS[timeframe],key}))}
  }
  return plan;
 }
@@ -867,7 +867,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    try{ws?.close()}catch(_){}return;
   }
   entry.acknowledged=true;entry.acknowledgedAt=Date.now();
-  onState({status:"websocket-subscribe-acknowledged",contract:entry.contract,timeframe:entry.timeframe,key,acknowledged:currentWsPlan().length-pendingWsAcks.size,total:wsPlan.length});
+  onState({status:"websocket-subscribe-acknowledged",contract:entry.contract,timeframe:entry.timeframe,key,acknowledged:[...wsSubscriptions.values()].filter(item=>item.acknowledged).length,total:currentWsPlan().length});
  }
  function closeWS(){
   if(retryTimer){clearTimeout(retryTimer);retryTimer=0}
