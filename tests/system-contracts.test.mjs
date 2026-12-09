@@ -327,7 +327,12 @@ test("EMA renders from available local history while backfill continues", async 
   assert.match(view, /persistViewport\(\)/);
   assert.doesNotMatch(controller, /getContracts|assertContract|contractsPromise/);
   const activeSelect = controller.slice(controller.indexOf("async function select("), controller.indexOf("async function refresh("));
-  assert.ok(activeSelect.indexOf("await updateLatest(c,tf,token,true,cached)") < activeSelect.indexOf("startHistoryQueue(forceLatest)"), "active latest data must load before background full-history queue");
+  assert.ok(activeSelect.indexOf("render(candles,token,tf,null,false,false)") < activeSelect.indexOf("await updateLatest(c,tf,token,true,cached)"), "cached K-line must render before the latest REST refresh");
+  assert.doesNotMatch(activeSelect, /await restoreEmaRepairTasks\(\)/, "EMA repair recovery must not block cached K-line display");
+  assert.ok(activeSelect.indexOf("const cached=await read(key)") < activeSelect.indexOf("render(candles,token,tf,null,false,false)"), "cache read must precede first paint");
+  const cacheRead = controller.slice(controller.indexOf("async function read(key)"), controller.indexOf("async function checkStorage()"));
+  assert.match(cacheRead, /transaction\(\[LEGACY_STORE,STORE,META_STORE\],"readonly"\)/, "cache read must use a readonly IndexedDB transaction");
+  assert.doesNotMatch(cacheRead, /\.put\(|\.delete\(/, "cache read must not migrate or clean records inline");
   assert.match(controller, /history-backfill-paused/);
   assert.match(controller, /markDBUnavailable/);
 });
