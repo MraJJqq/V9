@@ -115,6 +115,7 @@ function stop(){if(raf){cancelAnimationFrame(raf);raf=0}}
 function tick(ts){
   raf=0;
   if(!vis||document.hidden)return;
+  if(ts-last<14){raf=requestAnimationFrame(tick);return;} // 恢复原始版本约60FPS上限
   var dt=(ts-last)/1000;dt=dt>.05?.05:dt<0?0:dt;last=ts;
   var target=paused?0:dir*SPEED;
   if(pid!==-1&&drag){
