@@ -72,8 +72,9 @@ test("cards expose only batch quote updates and direct card ordering", async () 
   assert.doesNotMatch(cards, /VEGAS_SET_CARD_ORDER/);
   assert.match(cards, /VEGAS_CARD_INTERACTION/);
   assert.match(cards, /VEGAS_CARD_SELECT/);
-  assert.match(cards, /lastTransform=new Array\(N\)\.fill\(null\)/);
-  assert.match(cards, /if\(transform!==lastTransform\[i\]\)\{e\.style\.transform=transform;lastTransform\[i\]=transform\}/);
+  assert.match(cards, /lastX=new Float64Array\(N\),lastY=new Float64Array\(N\),lastScale=new Float64Array\(N\)/);
+  assert.match(cards, /if\(tx!==lastX\[i\]\|\|ty!==lastY\[i\]\|\|sc!==lastScale\[i\]\)\{/);
+  assert.match(cards, /lastX\[i\]=tx;lastY\[i\]=ty;lastScale\[i\]=sc/);
 });
 
 test("background is an independent system and preserves current visual baseline", async () => {
@@ -294,7 +295,7 @@ test("EMA renders from available local history while backfill continues", async 
   assert.doesNotMatch(controller, /cloudDataBase|syncCloudSnapshot|cloudLoaded|cloudDataReady|market-data/);
   assert.match(controller, /async function readEmaSeries\(key,rows,db,verifyCalculation=false\)/);
   assert.match(controller, /function isEmaSourceReady\(snapshot,rows,tf,now=Date\.now\(\)\)/);
-  assert.match(controller, /getEmaReadiness\(historyMeta,rows,tf\)==="unavailable"\)\{resolve\(null\);return\}/);
+  assert.match(controller, /isEmaRestoreSourceReady\(historyMeta,rows,tf\)\)\{resolve\(null\);return\}/);
   assert.match(controller, /getEmaReadiness\(snapshot,sourceRows,tf\)==="unavailable"\)\{/);
   assert.match(controller, /timezone=utc8/);
   assert.match(controller, /if\(timeframe==="D"\)return;sendSubscription\("subscribe",next\)/);
@@ -305,7 +306,8 @@ test("EMA renders from available local history while backfill continues", async 
   assert.match(controller, /w\.setVegasEmaCandles\?\.\(emaRows,hasEma\?emaValues:null,preserveExisting\)/);
   assert.doesNotMatch(controller, /else if\(deferEma\)w\.setVegasEmaCandles\?\.\(\[\],\{\}\)/);
   assert.match(controller, /preserveExisting=!hasEma&&!!w\.canReuseVegasEmaCandles\?\.\(emaRows,allowLatestOpenChange\)/);
-  assert.match(controller, /if\(cachedRows\.length\)\{\s*if\(!sameSelectedSeries\)frame\?\.contentWindow\?\.setVegasEmaCandles\?\.\(\[\],\{\}\);\s*render\(candles,token,tf,null,false,false\)/);
+  assert.match(controller, /if\(cachedRows\.length\)render\(candles,token,tf,cachedEma\|\|null,false,false\)/);
+  assert.match(controller, /if\(!latestEma\)frame\?\.contentWindow\?\.setVegasEmaCandles\?\.\(\[\],\{\}\)/);
   assert.match(controller, /if\(loadedKey!==key\)\{[\s\S]*?const latestSnapshot=await read\(key\)/);
   assert.match(backfill, /if\(!boundary\)\{[\s\S]*?stageAndMerge\([\s\S]*?verifySeries\(task\)[\s\S]*?boundaryCandidatePending/);
   assert.match(controller, /function isClosedCandle\(/);
@@ -322,7 +324,7 @@ test("EMA renders from available local history while backfill continues", async 
   assert.match(view, /persistViewport\(\)/);
   assert.doesNotMatch(controller, /getContracts|assertContract|contractsPromise/);
   const activeSelect = controller.slice(controller.indexOf("async function select("), controller.indexOf("async function refresh("));
-  assert.ok(activeSelect.indexOf("await updateLatest(c,tf,token,forceLatest)") < activeSelect.indexOf("startHistoryQueue(forceLatest)"), "active latest data must load before background full-history queue");
+  assert.ok(activeSelect.indexOf("await updateLatest(c,tf,token,true,cached)") < activeSelect.indexOf("startHistoryQueue(forceLatest)"), "active latest data must load before background full-history queue");
   assert.match(controller, /history-backfill-paused/);
   assert.match(controller, /markDBUnavailable/);
 });
