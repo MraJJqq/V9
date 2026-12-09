@@ -44,15 +44,14 @@ export function buildWebSocketSubscriptionPlan(instruments=[]){
  }
  return plan;
 }
-export function aggregateDailyFrom8H(rows=[]){
- const groups=new Map(),offset=16*3600,day=86400;
- for(const row of normalize(rows,"8H")){
-  const timestamp=Math.floor((row.t-offset)/day)*day+offset;
-  let group=groups.get(timestamp);
-  if(!group){group={t:timestamp,o:row.o,h:row.h,l:row.l,c:row.c,v:row.v,last:row.t,_wsReceivedAt:Number(row._wsReceivedAt)||0};groups.set(timestamp,group)}
-  else{group.h=Math.max(group.h,row.h);group.l=Math.min(group.l,row.l);group.c=row.c;group.v+=row.v;group.last=row.t;group._wsReceivedAt=Math.max(group._wsReceivedAt,Number(row._wsReceivedAt)||0)}
- }
- return [...groups.values()].sort((a,b)=>a.t-b.t).map(({last,...row})=>row._wsReceivedAt?row:{t:row.t,o:row.o,h:row.h,l:row.l,c:row.c,v:row.v});
+export function aggregateDailyFrom8H(rows=[],now=Date.now()){
+ const offset=16*3600,day=86400,step=8*3600,nowSeconds=Math.floor(now/1000);
+ const dayStart=Math.floor((nowSeconds-offset)/day)*day+offset,currentWindow=Math.floor(nowSeconds/step)*step;
+ const expectedCount=Math.floor((currentWindow-dayStart)/step)+1;
+ const items=normalize(rows,"8H").filter(row=>row.t>=dayStart&&row.t<=currentWindow).sort((a,b)=>a.t-b.t);
+ if(items.length!==expectedCount||items.some((row,index)=>row.t!==dayStart+index*step))return [];
+ const first=items[0],last=items.at(-1),wsReceivedAt=Math.max(...items.map(row=>Number(row._wsReceivedAt)||0));
+ return [{t:dayStart,o:first.o,h:Math.max(...items.map(row=>row.h)),l:Math.min(...items.map(row=>row.l)),c:last.c,v:items.reduce((sum,row)=>sum+row.v,0),...(wsReceivedAt?{_wsReceivedAt:wsReceivedAt}:{})}];
 }
 export function parseGateCandleIdentity(message){
  const first=Array.isArray(message?.result)?message.result[0]:null;
@@ -668,7 +667,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     }
     const keyParts=key.split(":"),seriesTimeframe=keyParts.pop(),seriesContract=keyParts.slice(1).join(":");
     if(seriesTimeframe==="8H"&&seriesContract&&canWork()){
-     const dailyRows=aggregateDailyFrom8H(merge(snapshot.candles).slice(-3)),dailyKey=keyOf(seriesContract,"D"),dailySnapshot=await read(dailyKey);
+     const dailyRows=aggregateDailyFrom8H(merge(snapshot.candles).slice(-3),Date.now()),dailyKey=keyOf(seriesContract,"D"),dailySnapshot=await read(dailyKey);
      const dailyByTime=new Map((dailySnapshot.candles||[]).map(row=>[row.t,row]));
      const dailyChanged=dailyRows.filter(row=>{const old=dailyByTime.get(row.t);return !old||old.o!==row.o||old.h!==row.h||old.l!==row.l||old.c!==row.c||old.v!==row.v});
      if(dailyChanged.length)await write(dailyKey,dailyChanged,dailySnapshot.historyBoundaryReached===true,"websocket-8h-daily-aggregation");
