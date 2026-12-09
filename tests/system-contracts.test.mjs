@@ -275,7 +275,8 @@ test("all-series WebSocket manager confirms subscriptions and recovers stale ser
   assert.match(controller, /function scheduleWsReconnect\(reason="socket-close"\)/);
   assert.match(controller, /async function runWsReconnectRecovery\(\)/);
   assert.match(controller, /if\(wsEverConnected\)wsNeedsFullRecovery=true/);
-  assert.match(controller, /function suspend\(\)\{paused=true;wsRecoveryEpoch\+\+;if\(wsEverConnected\)wsNeedsFullRecovery=true/);\n  assert.match(controller, /websocket:\{[\s\S]*plannedSubscriptions:currentWsPlan\(\)\.length[\s\S]*acknowledgedSubscriptions/);
+  assert.match(controller, /function suspend\(\)\{paused=true;wsRecoveryEpoch\+\+;if\(wsEverConnected\)wsNeedsFullRecovery=true/);
+  assert.match(controller, /websocket:\{[\s\S]*plannedSubscriptions:currentWsPlan\(\)\.length[\s\S]*acknowledgedSubscriptions/);
   assert.match(controller, /if\(wsNeedsFullRecovery&&wsSubscriptions\.size===total&&pendingWsAcks\.size===0\)/);
   assert.match(controller, /updateLatest\(entry\.contract,entry\.timeframe,null,true\)/);
   assert.match(controller, /concurrency:2/);
