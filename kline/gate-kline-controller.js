@@ -525,7 +525,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     const integrity=inspectCandleCacheIntegrity(rawRows,legacyRows,baseMeta,tf,key,!enableHistoryBackfill);
     const persistedRows=integrity.rows,volatile=memoryCache.get(key);
     const savedMeta={...baseMeta,id:key,schemaVersion:3,cacheMode:"indexeddb"};
-    result={...savedMeta,meta:savedMeta,rawRows:rawRows.slice(),candles:merge(persistedRows,normalize(volatile?.candles||[],tf)),historyBoundaryReached:savedMeta.historyBoundaryReached===true,latestGapStatus:savedMeta.latestGapStatus||"pending",latestVerified:savedMeta.latestGapStatus==="clear"&&savedMeta.requestStatus==="latest-verified",cacheMode:"indexeddb",integrityMismatch:integrity.mismatch,integrityIssues:integrity.issues,cacheMaintenancePending:!!legacy||integrity.mismatch||rawRows.some(row=>!isValidCandle(row,tf))||(!meta&&rawRows.length>0)};
+    result={...savedMeta,meta:savedMeta,rawRows:rawRows.slice(),candles:merge(persistedRows,normalize(volatile?.candles||[],tf)),historyBoundaryReached:savedMeta.historyBoundaryReached===true,latestGapStatus:savedMeta.latestGapStatus||"pending",latestVerified:savedMeta.latestGapStatus==="clear"&&savedMeta.requestStatus==="latest-verified",cacheMode:"indexeddb",integrityMismatch:integrity.mismatch,integrityIssues:integrity.issues,cacheMaintenancePending:!!legacy||integrity.mismatch||rawRows.some(row=>!isValidCandle(row,tf))||(!meta&&rawRows.length>0)||meta?.cacheIntegrityStatus!=="verified"||meta?.structureVerified!==true||!Array.isArray(meta?.cacheIntegrityIssues)||meta.cacheIntegrityIssues.length>0};
    };
    legacyReq.onsuccess=()=>{legacy=legacyReq.result||null;finish()};
    rowsReq.onsuccess=()=>{rawRows=rowsReq.result||[];finish()};
