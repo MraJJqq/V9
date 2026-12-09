@@ -122,14 +122,14 @@ test("renderer preserves the current EMA overlay when an update has no verified 
   assert.ok(render, "controller renderer must exist");
   assert.doesNotMatch(render[0], /setVegasEmaCandles\?\.\(\[\],\{\}\)/,
     "routine renders must not clear an existing EMA overlay");
-  assert.match(source, /if\(cachedRows\.length\)render\(candles,token,tf,cachedEma\|\|null,false,false\)/,
+  assert.match(source, /if\(cachedRows\.length\)render\(candles,token,tf,null,false,false\)/,
     "a symbol/timeframe switch renders only the target series cache and its matching EMA");
   assert.match(render[0], /displayedEmaKey===seriesKey/,
     "last-known-good EMA may only be reused for the same symbol/timeframe identity");
   assert.match(render[0], /if\(!sameEmaSeries\)\{w\.setVegasEmaCandles\?\.\(\[\],\{\},false\)/,
     "a different series must not inherit the previous series EMA overlay");
   assert.doesNotMatch(source, /if\(!latestEma\)frame\?\.contentWindow\?\.setVegasEmaCandles/);
-  assert.match(source, /if\(cachedRows\.length\)render\(candles,token,tf,cachedEma\|\|null,false,false\)/,
+  assert.match(source, /render\(candles,token,tf,cachedEma,false,false\)/,
     "the target series is rendered with its own cached EMA");
   assert.doesNotMatch(render[0], /!complete\|\|!emaValues/);
 });
