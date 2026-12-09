@@ -1397,6 +1397,15 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    generatedAt:new Date().toISOString(),readOnly:true,database:DB_NAME,databaseVersion:DB_VERSION,
    expectedSeries:plan.length,verifiedSeries:complete,unverifiedSeries:plan.length-complete,
    symbols:instruments.map(item=>item.symbol),timeframes:TIMEFRAMES,
+   websocket:{
+    connected:!!ws&&ws.readyState===WebSocket.OPEN,
+    plannedSubscriptions:currentWsPlan().length,
+    acknowledgedSubscriptions:[...wsSubscriptions.values()].filter(item=>item.acknowledged).length,
+    pendingAcknowledgements:pendingWsAcks.size,
+    needsFullRecovery:wsNeedsFullRecovery,
+    reconnectAttempts:wsReconnectAttempts,
+    subscriptions:currentWsPlan().map(item=>{const state=wsSubscriptions.get(item.key);return {symbol:item.symbol,contract:item.contract,timeframe:item.timeframe,status:state?.acknowledged?"acknowledged":pendingWsAcks.has(item.key)?"pending":"not-subscribed"}})
+   },
    series
   };
  }
