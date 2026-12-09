@@ -18,6 +18,7 @@ const TIMEFRAMES=Object.freeze(["1H","2H","4H","8H","D"]);
 const MS=Object.freeze({"1H":3600000,"2H":7200000,"4H":14400000,"8H":28800000,"D":86400000});
 export const GATE_REQUEST_TIMEOUT_MS=15000;
 export const WS_CANDLE_STALE_MS=300000;
+export const WS_CANDLE_STALE_RECOVERY_ENABLED=false;
 export const WS_SUBSCRIBE_ACK_TIMEOUT_MS=15000;
 export function isWebSocketCandleStale(lastCandleAt,now=Date.now()){return !Number.isFinite(lastCandleAt)||now-lastCandleAt>=WS_CANDLE_STALE_MS;}
 const PAGE=2000,API="https://api.gateio.ws/api/v4/futures/usdt",WS_URL="wss://fx-ws.gateio.ws/v4/ws/usdt";
@@ -525,7 +526,8 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
  }
  let symbol="",contract="",timeframe="4H",candles=[],twoHourHourly=[],complete=false,ws=null,retryTimer=0,pingTimer=0,stopped=false,selection=0,writeTimer=0,loadedKey="",wsReconnectAttempts=0,wsSendTimer=0;
  const pendingWrites=new Map(),requestControllers=new Set(),latestJobs=new Map(),latestCheckedAt=new Map(),emaRepairTasks=new Map();
- const wsPlan=buildWebSocketSubscriptionPlan(instruments),wsSubscriptions=new Map(),pendingWsAcks=new Map(),wsAckOrder=[];
+ const wsPlan=buildWebSocketSubscriptionPlan(instruments),wsSubscriptions=new Map(),pendingWsAcks=new Map();
+ let wsRequestSequence=0,latestRetryRunning=false;
  function currentWsPlan(){if(wsPlan.length)return wsPlan;if(!contract)return [];const tf=timeframe==="2H"?"1H":timeframe;return [{symbol,contract,timeframe:tf,interval:INTERVALS[tf],key:keyOf(contract,tf)}]}
  let emaRepairTimer=0,emaRepairTimerDue=0,emaRepairRestorePromise=null,emaRepairTasksLoaded=false;
  let paused=false,historyRetryTimer=0;
@@ -623,10 +625,24 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   return repairTasksLoading;
  }
  function scheduleLatestRetry(){
-  if(historyRetryTimer||stopped||!failed.size)return;
-  const now=Date.now(),due=[...retryDueAt.values()].filter(Number.isFinite);
+  if(historyRetryTimer||latestRetryRunning||stopped||!failed.size)return;
+  const now=Date.now(),due=[...retryDueAt.entries()].filter(([key,at])=>failed.has(key)&&Number.isFinite(at)).map(([,at])=>at);
   const delay=due.length?Math.max(1000,Math.min(...due)-now):historyRetryDelay(Math.max(0,...retryAttempts.values()));
-  historyRetryTimer=setTimeout(()=>{historyRetryTimer=0;if(contract&&timeframe&&failed.has(keyOf(contract,timeframe))&&canWork())void updateLatest(contract,timeframe,selection,true)},delay);
+  historyRetryTimer=setTimeout(()=>{
+   historyRetryTimer=0;
+   if(!canWork())return;
+   const dueTasks=buildPatrolPlan(instruments,"","4H").filter(task=>failed.has(task.key)&&(retryDueAt.get(task.key)||0)<=Date.now());
+   if(!dueTasks.length){scheduleLatestRetry();return;}
+   latestRetryRunning=true;
+   let cursor=0;
+   const worker=async()=>{
+    while(canWork()&&cursor<dueTasks.length){
+     const task=dueTasks[cursor++];
+     try{await updateLatest(task.contract,task.timeframe,null,true)}catch(error){onState({status:"latest-repair-retry-failed",key:task.key,error:String(error?.message||error)})}
+    }
+   };
+   void Promise.all([worker(),worker()]).finally(()=>{latestRetryRunning=false;scheduleLatestRetry()});
+  },delay);
  }
  async function writeUnlocked(key,rows,done,status="ok",error=null){
   const tf=key.slice(key.lastIndexOf(":")+1),volatile=memoryCache.get(key);rows=merge(normalize(volatile?.candles||[],tf),normalize(rows,tf));if(memoryCacheIncomplete.has(key))done=false;
@@ -783,15 +799,15 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   return rows;
  }
  function current(token=selection){return !stopped&&token===selection}
- function sendSubscription(event,sub){
-  if(!ws||ws.readyState!==WebSocket.OPEN||!sub)return false;
-  ws.send(JSON.stringify({time:Math.floor(Date.now()/1000),channel:"futures.candlesticks",event,payload:[sub.interval,sub.contract]}));
+ function sendSubscription(event,sub,requestId){
+  if(!ws||ws.readyState!==WebSocket.OPEN||!sub||!Number.isSafeInteger(requestId))return false;
+  ws.send(JSON.stringify({id:requestId,time:Math.floor(Date.now()/1000),channel:"futures.candlesticks",event,payload:[sub.interval,sub.contract]}));
   return true;
  }
  function clearWsSubscriptionState(){
   if(wsSendTimer){clearInterval(wsSendTimer);wsSendTimer=0}
   for(const entry of pendingWsAcks.values())clearTimeout(entry.timer);
-  pendingWsAcks.clear();wsAckOrder.length=0;wsSubscriptions.clear();
+  pendingWsAcks.clear();wsSubscriptions.clear();
  }
  function scheduleWsReconnect(reason="socket-close"){
   if(!canWork())return;
@@ -809,29 +825,30 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    return;
   }
   try{
-   if(!sendSubscription("subscribe",next))return;
-   const entry={...next,sentAt:Date.now(),acknowledged:false,timer:0,lastUpdateAt:Date.now(),lastRecoveryAt:0};
+   const requestId=++wsRequestSequence;
+   if(!sendSubscription("subscribe",next,requestId))return;
+   const entry={...next,requestId,sentAt:Date.now(),acknowledged:false,timer:0,lastUpdateAt:Date.now(),lastRecoveryAt:0};
    entry.timer=setTimeout(()=>{
     const current=wsSubscriptions.get(next.key);
     if(current!==entry||entry.acknowledged||ws!==wsSocket)return;
     onState({status:"websocket-subscribe-timeout",contract:next.contract,timeframe:next.timeframe,key:next.key});
     try{ws.close()}catch(_){}
    },WS_SUBSCRIBE_ACK_TIMEOUT_MS);
-   wsSubscriptions.set(next.key,entry);pendingWsAcks.set(next.key,entry);wsAckOrder.push(next.key);
+   wsSubscriptions.set(next.key,entry);pendingWsAcks.set(requestId,entry);
    onState({status:"websocket-subscribe-sent",contract:next.contract,timeframe:next.timeframe,key:next.key,total:wsPlan.length});
   }catch(error){onState({status:"websocket-subscribe-send-failed",contract:next.contract,timeframe:next.timeframe,error:String(error?.message||error)});try{ws.close()}catch(_){}}
  }
  function acknowledgeWsSubscription(message){
-  const key=wsAckOrder.shift(),entry=key?pendingWsAcks.get(key):null;
-  if(!entry)return;
-  clearTimeout(entry.timer);pendingWsAcks.delete(key);
+  const requestId=Number(message?.id),entry=Number.isSafeInteger(requestId)?pendingWsAcks.get(requestId):null;
+  if(!entry||wsSubscriptions.get(entry.key)!==entry)return;
+  clearTimeout(entry.timer);pendingWsAcks.delete(requestId);
+  const key=entry.key;
   if(message.error||(message.result?.status&&message.result.status!=="success")){
    onState({status:"websocket-subscribe-failed",contract:entry.contract,timeframe:entry.timeframe,key,error:message.error||message.result});
    try{ws?.close()}catch(_){}return;
   }
   entry.acknowledged=true;entry.acknowledgedAt=Date.now();
-  // Gate ACKs do not carry a dependable request identifier. Serialize sends
-  // so FIFO acknowledgement matching can never cross concurrent subscriptions.
+  // Match each Gate acknowledgement to the exact request id sent with its subscription.
   sendNextWsSubscription();
   const acknowledged=[...wsSubscriptions.values()].filter(item=>item.acknowledged).length,total=currentWsPlan().length;
   onState({status:"websocket-subscribe-acknowledged",contract:entry.contract,timeframe:entry.timeframe,key,acknowledged,total});
@@ -857,7 +874,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     const entry=plan[cursor++];
     try{const ok=await updateLatest(entry.contract,entry.timeframe,null,true);if(ok)completed++;else failed++}
     catch(error){failed++;onState({status:"websocket-reconnect-recovery-series-failed",contract:entry.contract,timeframe:entry.timeframe,key:entry.key,error:String(error?.message||error)})}
-    const state=wsSubscriptions.get(entry.key);if(state)state.lastUpdateAt=Date.now();
+    const state=wsSubscriptions.get(entry.key);if(state)state.lastRecoveryAt=Date.now();
    }
   };
   await Promise.all([worker(),worker()]);
@@ -881,7 +898,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
       if(now-lastPongAt>65000){onState({status:"websocket-pong-timeout",staleMs:now-lastPongAt});try{socket.close()}catch(_){}return}
       for(const entry of wsSubscriptions.values()){
        if(!entry.acknowledged)continue;
-       if(isWebSocketCandleStale(entry.lastUpdateAt,now)&&now-entry.lastRecoveryAt>=WS_CANDLE_STALE_MS){
+       if(WS_CANDLE_STALE_RECOVERY_ENABLED&&isWebSocketCandleStale(entry.lastUpdateAt,now)&&now-entry.lastRecoveryAt>=WS_CANDLE_STALE_MS){
         entry.lastRecoveryAt=now;
         onState({status:"websocket-series-stale",contract:entry.contract,timeframe:entry.timeframe,key:entry.key,staleMs:now-entry.lastUpdateAt});
         void updateLatest(entry.contract,entry.timeframe,null,true).then(ok=>{
@@ -1011,7 +1028,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   const item=bySymbol.get(nextSymbol),c=nextContract||item?.gateContract||item?.contract;
   if(!c)throw new Error("A Gate USDT perpetual contract is required");
   const key=keyOf(c,tf),sameSelectedSeries=loadedKey===key,previousComplete=complete;
-  selection++;const token=selection;twoHourHourly=[];symbol=nextSymbol;contract=c;timeframe=tf;complete=sameSelectedSeries?previousComplete:false;if(!wsPlan.length){for(const entry of pendingWsAcks.values())clearTimeout(entry.timer);pendingWsAcks.clear();wsAckOrder.length=0;wsSubscriptions.clear()}subscribe();
+  selection++;const token=selection;twoHourHourly=[];symbol=nextSymbol;contract=c;timeframe=tf;complete=sameSelectedSeries?previousComplete:false;if(!wsPlan.length){for(const entry of pendingWsAcks.values())clearTimeout(entry.timer);pendingWsAcks.clear();wsSubscriptions.clear()}subscribe();
   frame?.contentWindow?.migrateLegacyViewportKey?.(key);
   try{
    await restoreEmaRepairTasks();
