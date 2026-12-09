@@ -267,15 +267,19 @@ test("host, cards, timeframe and Logo retain their message integration contracts
   assert.match(logo, /VEGAS_LOGO_SET_TIMEFRAME/);
 });
 
-test("WebSocket reconnect performs one REST recovery after subscription acknowledgement", async () => {
+test("WebSocket reconnect restores the complete per-series subscription set", async () => {
   const controller = await source("kline/gate-kline-controller.js");
-  assert.match(controller, /wsRecoveryPending=false/);
-  assert.match(controller, /socket\.onclose=\(\)=>\{if\(ws===socket\)\{wsRecoveryPending=true/);
-  assert.match(controller, /if\(wsRecoveryPending&&!recoveryStarted\)/);
-  assert.match(controller, /updateLatest\(recoveryContract,recoveryTimeframe,recoverySelection,true\)/);
-  assert.match(controller, /websocket-reconnect-rest-recovery-completed/);
-  assert.match(controller, /websocket-reconnect-rest-recovery-failed/);
-  assert.match(controller, /void updateLatest\(c,tf,token,true\);wsRecoveryPending=true;closeWS\(\)/);
+  assert.match(controller, /REALTIME_TIMEFRAMES=Object\.freeze\(\["1H","4H","8H","D"\]\)/);
+  assert.match(controller, /pendingSubscriptionAcks=new Map\(\)/);
+  assert.match(controller, /subscriptionStates=new Map\(\)/);
+  assert.match(controller, /finishRealtimeSubscriptionSetup\(\)/);
+  assert.match(controller, /websocket-all-series-subscribed/);
+  assert.match(controller, /socket\.onclose=\(\)=>\{/);
+  assert.match(controller, /clearSubscriptionTracking\(\)/);
+  assert.match(controller, /websocket-series-stale/);
+  assert.match(controller, /updateLatest\(pending\.sub\.contract,pending\.sub\.timeframe,null,true\)/);
+  assert.match(controller, /forceRealtimeCatchup=true/);
+  assert.match(controller, /reason:"websocket-live"/);
 });
 
 test("Gate quotes retain bounded foreground refresh and failure handling", async () => {
@@ -298,9 +302,9 @@ test("EMA renders from available local history while backfill continues", async 
   assert.match(controller, /isEmaRestoreSourceReady\(historyMeta,rows,tf\)\)\{resolve\(null\);return\}/);
   assert.match(controller, /getEmaReadiness\(snapshot,sourceRows,tf\)==="unavailable"\)\{/);
   assert.match(controller, /timezone=utc8/);
-  assert.match(controller, /if\(timeframe==="D"\)return;sendSubscription\("subscribe",next\)/);
-  assert.match(controller, /expectedInterval=INTERVALS\[timeframe\]/);
-  assert.match(controller, /normalize\(message\.result,"1H"\)/);
+  assert.match(controller, /REALTIME_TIMEFRAMES=Object\.freeze\(\["1H","4H","8H","D"\]\)/);
+  assert.match(controller, /const tf=WS_INTERVAL_TO_TIMEFRAME\[rawInterval\]/);
+  assert.match(controller, /const normalized=normalize\(dailyRows,tf\)/);
   assert.match(controller, /aggregate2HLive\(twoHourHourly\)/);
   assert.match(controller, /mergePendingWriteRows\(pendingWrites\.get\(key\)/);
   assert.match(controller, /w\.setVegasEmaCandles\?\.\(emaRows,hasEma\?emaValues:null,preserveExisting\)/);

@@ -226,7 +226,7 @@ test("switching symbols resets the WebSocket candle freshness baseline", async (
     await controller.select("SIM_FRESH_B", "SIM_FRESH_B_USDT", "1H");
     socket.message({ channel: "futures.candlesticks", event: "subscribe", result: { status: "success" } });
     socket.message({ channel: "futures.pong", event: "pong" });
-    assert.ok(watchdogs.length >= 2, "WebSocket heartbeat and freshness watchdog must be installed");
+    assert.ok(watchdogs.length >= 1, "WebSocket heartbeat watchdog must be installed");
     watchdogs.at(-1)();
     assert.equal(states.some(state => state.status === "websocket-candle-stale"), false, "the new subscription must not inherit the previous symbol's stale timer");
   } finally {
@@ -266,6 +266,7 @@ test("a stale REST response cannot overwrite a WebSocket candle already persiste
     const socket = TestWebSocket.instances.at(-1);
     assert.ok(socket, "WebSocket must be active while REST is pending");
     socket.open();
+    socket.message({ channel: "futures.candlesticks", event: "subscribe", result: { status: "success" } });
     socket.message({ channel: "futures.candlesticks", event: "update", result: [{
       n: "1h_" + contract, t: current, o: 150, h: 153, l: 148, c: 152, v: 5
     }] });
@@ -520,6 +521,7 @@ test("2H controller subscribes to Gate 1H websocket, renders live candles, and p
     assert.ok(socket, "controller creates a websocket for 2H");
     socket.open();
     assert.ok(socket.sent.some(item => item.event === "subscribe" && item.payload[0] === "1h" && item.payload[1] === contract), "2H subscribes to Gate 1H updates");
+    socket.message({ channel: "futures.candlesticks", event: "subscribe", result: { status: "success" } });
     Date.now = () => Date.parse("2026-11-21T22:30:01Z");
     socket.message({ channel: "futures.candlesticks", event: "update", result: [{ n: "1h_" + contract, t: start, o: 100, h: 105, l: 98, c: 104, v: 2 }] });
     await new Promise(resolve => setTimeout(resolve, 900));
@@ -548,6 +550,78 @@ test("2H controller subscribes to Gate 1H websocket, renders live candles, and p
 
 test("retry backoff grows exponentially and caps at five minutes", () => {
   assert.deepEqual([0, 1, 2, 3, 4, 5, 6].map(historyRetryDelay), [30000, 60000, 120000, 240000, 300000, 300000, 300000]);
+});
+
+test("all inventory subscriptions route candles for non-selected symbols", async () => {
+  const oldFetch = globalThis.fetch;
+  const instruments = [
+    { symbol: "SIM_MULTI_A", gateContract: "SIM_MULTI_A_USDT" },
+    { symbol: "SIM_MULTI_B", gateContract: "SIM_MULTI_B_USDT" }
+  ];
+  const states = [];
+  globalThis.fetch = async input => {
+    const url = new URL(String(input));
+    const interval = url.searchParams.get("interval");
+    if (interval === "1h") {
+      const last1H = expectedLatestCandleTimestamp("1H");
+      const last2H = expectedLatestCandleTimestamp("2H");
+      const start = Math.min(last1H, last2H) - 8 * hour;
+      const rows = [];
+      for (let timestamp = start; timestamp <= last1H; timestamp += hour) rows.push(candle(timestamp));
+      return response(rows);
+    }
+    const tf = interval === "1d" ? "D" : interval === "8h" ? "8H" : "4H";
+    const step = tf === "D" ? 86400 : tf === "8H" ? 8 * hour : 4 * hour;
+    const last = expectedLatestCandleTimestamp(tf);
+    return response([candle(last - 2 * step), candle(last - step), candle(last)]);
+  };
+  const controller = createGateKlineController({ instruments, isHidden: () => false, enableHistoryBackfill: false, onState: state => states.push(state) });
+  try {
+    await controller.select("SIM_MULTI_A", "SIM_MULTI_A_USDT", "1H");
+    const socket = TestWebSocket.instances.at(-1);
+    socket.open();
+    for (let index = 0; index < 8; index++) {
+      const deadline = Date.now() + 3000;
+      while (socket.sent.filter(item => item.event === "subscribe").length <= index && Date.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, 10));
+      }
+      const request = socket.sent.filter(item => item.event === "subscribe")[index];
+      assert.ok(request, "each of the 8 native subscriptions must be sent");
+      socket.message({ id: request.id, channel: "futures.candlesticks", event: "subscribe", result: { status: "success" } });
+    }
+    assert.ok(states.some(state => state.status === "websocket-all-series-subscribed" && state.total === 8));
+    const catchupDeadline = Date.now() + 15000;
+    while (!states.some(state => state.status === "latest-patrol-finished") && Date.now() < catchupDeadline) {
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    assert.ok(states.some(state => state.status === "latest-patrol-finished"), "startup REST catch-up must finish before realtime assertions");
+    const nowSeconds = Math.floor(Date.now() / 1000);
+    const timestamp = Math.floor(nowSeconds / (4 * hour)) * (4 * hour);
+    socket.message({ channel: "futures.candlesticks", event: "update", result: [{
+      n: "4h_SIM_MULTI_B_USDT", t: timestamp, o: 100, h: 105, l: 98, c: 104, v: 2
+    }] });
+    const twoStart = Math.floor(nowSeconds / (2 * hour)) * (2 * hour) - 2 * hour;
+    socket.message({ channel: "futures.candlesticks", event: "update", result: [{
+      n: "1h_SIM_MULTI_B_USDT", t: twoStart, o: 100, h: 103, l: 99, c: 102, v: 2
+    }] });
+    socket.message({ channel: "futures.candlesticks", event: "update", result: [{
+      n: "1h_SIM_MULTI_B_USDT", t: twoStart + hour, o: 102, h: 106, l: 101, c: 105, v: 3
+    }] });
+    const utcDayStart = Math.floor(nowSeconds / 86400) * 86400;
+    socket.message({ channel: "futures.candlesticks", event: "update", result: [{
+      n: "1d_SIM_MULTI_B_USDT", t: utcDayStart, o: 100, h: 106, l: 99, c: 105, v: 7
+    }] });
+    await new Promise(resolve => setTimeout(resolve, 1800));
+    const row = await readStore("candleRows", "gate-usdt:SIM_MULTI_B_USDT:4H|" + timestamp);
+    const twoHour = await readStore("candleRows", "gate-usdt:SIM_MULTI_B_USDT:2H|" + twoStart);
+    const daily = await readStore("candleRows", "gate-usdt:SIM_MULTI_B_USDT:D|" + (utcDayStart - 8 * hour));
+    assert.equal(row?.c, 104, "background symbol data must persist without changing the selected symbol");
+    assert.equal(twoHour?.c, 105, "the same background 1H stream must derive the matching 2H series");
+    assert.equal(daily?.c, 105, "UTC daily WebSocket timestamps must align with the existing UTC+8 daily cache");
+  } finally {
+    controller.destroy();
+    globalThis.fetch = oldFetch;
+  }
 });
 
 test("WebSocket reconnect backoff grows exponentially and caps at thirty seconds", () => {
