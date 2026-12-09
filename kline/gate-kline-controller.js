@@ -628,7 +628,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
      if(twoResult.updated&&!twoEma)throw new Error("2H EMA read-back verification failed");
      if(isActive(hourlyContract,"2H")){
       twoHourHourly=hourlyRows.slice(-12);
-      candles=retainActiveRows(hourlyContract,"2H",merge(persistedTwo.candles,aggregate2HLive(twoHourHourly)));loadedKey=twoKey;complete=isHistorySnapshotVerified(persistedTwo,persistedTwo.candles,"2H");
+      candles=retainActiveRows(hourlyContract,"2H",persistedTwo.candles);loadedKey=twoKey;complete=isHistorySnapshotVerified(persistedTwo,persistedTwo.candles,"2H");
       render(candles,selection,"2H",twoEma||null,twoResult.deferred);
      }
     }
@@ -760,7 +760,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
  const REALTIME_TIMEFRAMES=Object.freeze(["1H","4H","8H","D"]);
  const WS_INTERVAL_TO_TIMEFRAME=Object.freeze({"1h":"1H","4h":"4H","8h":"8H","1d":"D"});
  const subscriptionStates=new Map(),pendingSubscriptionAcks=new Map(),lastSeriesUpdateAt=new Map();
- let wsMessageId=0,wsSendQueueTimer=0,wsSendQueue=[],wsReady=false,wsCatchupRunning=false;
+ let wsMessageId=0,wsSendQueueTimer=0,wsSendQueue=[],wsSendQueuePump=null,wsReady=false,wsCatchupRunning=false;
  const subscriptionKey=sub=>sub.contract+"|"+sub.timeframe;
  function buildRealtimeSubscriptionPlan(){
   return instruments.flatMap(item=>REALTIME_TIMEFRAMES.map(tf=>({contract:item.gateContract||String(item.contract||"").replace(/USDT$/,"_USDT"),symbol:item.symbol,timeframe:tf}))).filter(item=>item.contract);
@@ -773,7 +773,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
  }
  function clearSubscriptionTracking(){
   for(const entry of pendingSubscriptionAcks.values())clearTimeout(entry.timer);
-  pendingSubscriptionAcks.clear();subscriptionStates.clear();wsSendQueue=[];wsReady=false;
+  pendingSubscriptionAcks.clear();subscriptionStates.clear();wsSendQueue=[];wsSendQueuePump=null;wsReady=false;
   if(wsSendQueueTimer){clearTimeout(wsSendQueueTimer);wsSendQueueTimer=0}
  }
  function scheduleWsReconnect(reason="socket-close"){
@@ -807,8 +807,8 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    },WS_SUBSCRIBE_ACK_TIMEOUT_MS);
    pendingSubscriptionAcks.set(id,{sub,key,timer});
    subscriptionStates.set(key,{...sub,status:"awaiting-ack",messageId:id});
-   wsSendQueueTimer=setTimeout(sendNext,120);
   };
+  wsSendQueuePump=sendNext;
   sendNext();
  }
  function finishRealtimeSubscriptionSetup(){
@@ -819,7 +819,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   onState({status:"websocket-all-series-subscribed",total:plan.length,derivedTwoHourSeries:instruments.length});
   if(!wsCatchupRunning){
    wsCatchupRunning=true;forceLatestSweep=true;
-   void refreshAll().finally(()=>{wsCatchupRunning=false;forceLatestSweep=false});
+   void refreshAll().then(result=>{forceLatestSweep=Number(result?.failed)>0}).finally(()=>{wsCatchupRunning=false});
   }
  }
  function setSubscription(){if(canWork())subscribe()}
@@ -855,17 +855,19 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     let message;try{message=JSON.parse(e.data)}catch(_){return}
     if(message.channel==="futures.pong"||message.event==="pong"){lastPongAt=Date.now();return}
     if(message.channel==="futures.candlesticks"&&message.event==="subscribe"){
-     const pending=pendingSubscriptionAcks.get(message.id);
+     const ackId=pendingSubscriptionAcks.has(message.id)?message.id:(pendingSubscriptionAcks.size===1?pendingSubscriptionAcks.keys().next().value:null);
+     const pending=ackId===null?null:pendingSubscriptionAcks.get(ackId);
      if(!pending)return;
-     clearTimeout(pending.timer);pendingSubscriptionAcks.delete(message.id);
+     clearTimeout(pending.timer);pendingSubscriptionAcks.delete(ackId);
      if(message.error||message.result?.status==="error"){
       subscriptionStates.set(pending.key,{...pending.sub,status:"failed"});
       onState({status:"websocket-subscribe-failed",contract:pending.sub.contract,timeframe:pending.sub.timeframe,error:message.error||message.result});
       try{socket.close()}catch(_){}return;
      }
      subscriptionStates.set(pending.key,{...pending.sub,status:"subscribed"});
-     onState({status:"websocket-subscribe-acknowledged",contract:pending.sub.contract,timeframe:pending.sub.timeframe,acknowledged:subscriptionStates.size,total:buildRealtimeSubscriptionPlan().length});
-     finishRealtimeSubscriptionSetup();return;
+     onState({status:"websocket-subscribe-acknowledged",contract:pending.sub.contract,timeframe:pending.sub.timeframe,acknowledged:[...subscriptionStates.values()].filter(item=>item.status==="subscribed").length,total:buildRealtimeSubscriptionPlan().length});
+     if(wsSendQueue.length)wsSendQueuePump?.();else finishRealtimeSubscriptionSetup();
+     return;
     }
     if(message.event==="error"){
      onState({status:"websocket-subscribe-failed",error:message.error||message.result||message});
@@ -879,7 +881,8 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     if(!tf||!rawContract)return;
     const subKey=subscriptionKey({contract:rawContract,timeframe:tf});
     if(subscriptionStates.get(subKey)?.status!=="subscribed")return;
-    const normalized=normalize(message.result,tf);
+    const dailyRows=tf==="D"?message.result.map(row=>{const timestamp=Number(row?.t);return Number.isSafeInteger(timestamp)&&timestamp%86400===0?{...row,t:timestamp-8*3600}:row}):message.result;
+    const normalized=normalize(dailyRows,tf);
     if(!normalized.length)return;
     const receivedAt=sourceTimestamp(),incoming=normalized.map(row=>({...row,_wsReceivedAt:receivedAt}));
     lastCandleAt=Date.now();lastSeriesUpdateAt.set(keyOf(rawContract,tf),Date.now());
