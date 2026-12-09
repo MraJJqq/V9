@@ -103,8 +103,11 @@ test("EMA calculation readiness requires a valid exchange-boundary proof", async
     "provisional history must never authorize a new EMA calculation");
   assert.match(source, /getEmaReadiness\(snapshot,rows,tf\)!=="verified"/,
     "full rebuilds must independently enforce verified history eligibility");
-  assert.match(source, /isValidHistoryBoundaryProof\(meta\.historyBoundaryProof/);
-  assert.match(source, /meta\?\.version===5&&isEmaHistoryReady\(historyMeta,rows,tf\)/);
+  const read = source.match(/async function readEmaSeries\(key,rows,db,verifyCalculation=false\)\{[\\s\\S]*?\\n\}/);
+  assert.ok(read, "cached EMA reader must exist");
+  assert.match(read[0], /isEmaCacheReadSourceReady\(rows,tf\)/);
+  assert.doesNotMatch(read[0], /isValidHistoryBoundaryProof|isEmaHistoryReady|historyMeta/,
+    "displaying an internally verified EMA cache must not depend on exchange-boundary metadata");
 });
 
 test("backfill defers EMA while the exchange-history boundary is unconfirmed", async () => {
