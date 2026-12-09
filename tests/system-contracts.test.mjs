@@ -440,7 +440,7 @@ test("five-minute REST latest patrol is paused while independent full-history ba
   const runtime = await source("modules/v9-runtime.js");
   const backfill = await source("kline/backfill/v9-backfill-system.js");
   const html = await source("index.html");
-  assert.match(html, /modules\/v9-runtime\.js\?v=v9-20261209-05/);
+  assert.match(html, /modules\/v9-runtime\.js\?v=v9-20261209-06/);
   assert.match(runtime, /300000/);
   const timer = runtime.slice(runtime.indexOf("function startForegroundTimers()"), runtime.indexOf("function stopForegroundTimers()"));
   assert.doesNotMatch(timer, /runKlineMaintenance\(\)/);
@@ -481,7 +481,7 @@ test("realtime K-line updates use one all-series WebSocket plan without a five-m
   assert.match(controller, /emaRepair\|/);
   assert.match(controller, /EMA persistence failed independent read-back verification/);
   assert.doesNotMatch(maintenance, /createLocalInventory|refreshAll\(inventory\)/);
-  assert.match(maintenance, /controller\.refreshAll\(\)/);
+  assert.doesNotMatch(maintenance, /controller\.refreshAll\(/);\n  assert.match(maintenance, /backfill\.requestFullScan\(reason\)/);
   assert.match(backfill, /HISTORY_SOURCE_AUDIT_INTERVAL=24\*60\*60\*1000/);
   assert.match(runtime, /maintenance\.run\(\)/);
   assert.match(controller, /const TIMEFRAMES=Object\.freeze\(\["1H","2H","4H","8H","D"\]\)/);
