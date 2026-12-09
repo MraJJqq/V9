@@ -468,7 +468,8 @@ test("realtime K-line updates use one all-series WebSocket plan without a five-m
   const backfill = await source("kline/backfill/v9-backfill-system.js");
   const runtime = await source("modules/v9-runtime.js");
   const maintenance = await source("kline/maintenance-coordinator.js");
-  assert.match(controller, /requestTimeoutMs=GATE_REQUEST_TIMEOUT_MS,enableHistoryBackfill=false/);
+  assert.match(controller, /requestTimeoutMs=GATE_REQUEST_TIMEOUT_MS/);
+  assert.doesNotMatch(controller, /enableHistoryBackfill|startHistoryQueue|runHistoryQueue|runBackfillPeriod|repairGaps\\(/);
   assert.match(controller, /wsPlan=buildWebSocketSubscriptionPlan\(instruments\)/);
   assert.match(controller, /for\(const timeframe of \["1H","4H","8H"\]\)/);
   assert.match(controller, /setInterval\(sendNextWsSubscription,120\)/);
@@ -486,10 +487,9 @@ test("realtime K-line updates use one all-series WebSocket plan without a five-m
   assert.match(maintenance, /scheduleAudit\(\)/);
   assert.match(maintenance, /setTimeout\(\(\)=>\{auditTimer=null;if\(canRun\(\)\)void run\("daily-audit"\)/);
   assert.match(maintenance, /backfill\.resume\(false\)/);
-  const latestRecovery = controller.slice(controller.indexOf("async function updateLatest("), controller.indexOf("async function reconcileBackfillUpdate("));
-  const delegatedRealtimeRecovery = latestRecovery.slice(latestRecovery.indexOf("if(!enableHistoryBackfill){"), latestRecovery.indexOf("const repaired=await repairGaps(c,tf,merged)"));
-  assert.match(delegatedRealtimeRecovery, /repairLatestTail\(c,tf,merged\)/);
-  assert.doesNotMatch(delegatedRealtimeRecovery, /repairGaps\(/);
+  const latestRecovery = controller.slice(controller.indexOf("async function updateLatest(c,tf"), controller.indexOf("async function reconcileBackfillUpdate("));
+  assert.match(latestRecovery, /repairLatestTail\\(c,tf,merged\\)/);
+  assert.doesNotMatch(latestRecovery, /repairGaps\\(/);
 
   assert.match(backfill, /HISTORY_SOURCE_AUDIT_INTERVAL=24\*60\*60\*1000/);
   assert.match(runtime, /maintenance\.run\(\)/);
