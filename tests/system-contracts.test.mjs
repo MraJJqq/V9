@@ -8,7 +8,11 @@ const { INSTRUMENTS, GATE_CONTRACTS } = await import("../modules/shared/universe
 const root = new URL("../", import.meta.url);
 const source = path => readFile(new URL(path, root), "utf8");
 
-test("rolling cards start paused by default", async () => {\n  const cards = await source("cards/rolling-cards.js");\n  assert.match(cards, /var paused=true;/);\n});\n
+test("rolling cards start paused by default", async () => {
+  const cards = await source("cards/rolling-cards.js");
+  assert.match(cards, /var paused=true;/);
+});
+
 test("every backfill patrol scans local history and preserves the persisted 24-hour Gate source audit", async () => {
   const backfill = await source("kline/backfill/v9-backfill-system.js");
   assert.match(backfill, /let forceFullHistoryAudit=forceSourceAudit;/);
