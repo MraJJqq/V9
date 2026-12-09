@@ -2,6 +2,31 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { EMA_PERIODS, calculateVegasEma, seedEmaValue, advanceEmaValue } from "../kline/ema-engine.js";
+import { closedEmaSourceSignature, isEmaCacheMetadataCompatible, expectedLatestCandleTimestamp } from "../kline/gate-kline-controller.js";
+
+
+test("EMA cache remains reusable while only the in-progress candle changes", () => {
+  const step = 3600, latestClosed = expectedLatestCandleTimestamp("1H"), latestOpen = latestClosed + step;
+  const rows = Array.from({ length: 20 }, (_, i) => {
+    const t = latestOpen - (19 - i) * step, c = 100 + i;
+    return { t, o: c, h: c + 1, l: c - 1, c, v: 10 };
+  });
+  const meta = {
+    candleCount: rows.length, oldestTimestamp: rows[0].t, newestTimestamp: rows.at(-1).t,
+    newestClose: rows.at(-1).c, newestCandleSnapshot: { ...rows.at(-1) },
+    closedSourceSignature: closedEmaSourceSignature(rows, "1H")
+  };
+  const changedOpen = rows.map(row => ({ ...row }));
+  changedOpen.at(-1).c += 3;
+  changedOpen.at(-1).h += 3;
+  changedOpen.at(-1).v += 5;
+  assert.equal(isEmaCacheMetadataCompatible(meta, changedOpen, "1H"), true,
+    "open-candle price/volume changes must not invalidate closed-candle EMA cache");
+  const changedClosed = changedOpen.map(row => ({ ...row }));
+  changedClosed.at(-2).c += 1;
+  assert.equal(isEmaCacheMetadataCompatible(meta, changedClosed, "1H"), false,
+    "a closed-candle close correction must invalidate EMA cache");
+});
 
 test("all seven EMA periods use SMA seed and the standard recursive EMA formula", () => {
   const rows = Array.from({ length: 700 }, (_, i) => ({ t: (i + 1) * 3600, c: 100 + i * 0.25 + (i % 7) }));
