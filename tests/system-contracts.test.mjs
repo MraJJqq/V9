@@ -303,9 +303,10 @@ test("EMA renders from available local history while backfill continues", async 
   assert.match(controller, /sameEmaSourceRows\(candles,latestRows,tf\)/);
   assert.match(controller, /const currentRows=normalize\(candles,tf\),currentEma=await readEmaSeries\(key,currentRows,db\)/);
   assert.match(controller, /timezone=utc8/);
-  assert.match(controller, /if\(timeframe==="D"\)return;sendSubscription\("subscribe",next\)/);
-  assert.match(controller, /expectedInterval=INTERVALS\[timeframe\]/);
-  assert.match(controller, /normalize\(message\.result,"1H"\)/);
+  assert.doesNotMatch(controller, /sendSubscription|expectedInterval=INTERVALS\[timeframe\]/);
+  assert.match(controller, /async function ingestRealtime\(nextContract,tf,rawRows\)/);
+  assert.match(controller, /aggregateDaily\(hourlyRows\.slice\(-48\)\)/);
+  assert.match(controller, /aggregateDailyLive\(dailyHourly\)/);
   assert.match(controller, /aggregate2HLive\(twoHourHourly\)/);
   assert.match(controller, /mergePendingWriteRows\(pendingWrites\.get\(key\)/);
   assert.match(controller, /displayedEmaKey===seriesKey/);
