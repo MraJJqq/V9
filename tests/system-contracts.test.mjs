@@ -272,7 +272,10 @@ test("all-series WebSocket manager confirms subscriptions and recovers stale ser
   assert.match(controller, /pendingWsAcks=new Map\(\)/);
   assert.match(controller, /function acknowledgeWsSubscription\(message\)/);
   assert.match(controller, /!canWork\(\)\|\|pendingWsAcks\.size\)return/);
-  assert.match(controller, /pendingWsAcks\.delete\(key\);[\s\S]*?sendNextWsSubscription\(\)/);
+  assert.match(controller, /pendingWsAcks\.set\(requestId,entry\)/);
+  assert.match(controller, /Number\.isSafeInteger\(requestId\)\?pendingWsAcks\.get\(requestId\)/);
+  assert.match(controller, /pendingWsAcks\.delete\(requestId\);[\s\S]*?sendNextWsSubscription\(\)/);
+  assert.match(controller, /WS_CANDLE_STALE_RECOVERY_ENABLED=false/);
   assert.match(controller, /websocket-subscribe-timeout/);
   assert.match(controller, /function scheduleWsReconnect\(reason="socket-close"\)/);
   assert.match(controller, /async function runWsReconnectRecovery\(\)/);
