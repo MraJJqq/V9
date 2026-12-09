@@ -1405,11 +1405,7 @@ test("all-series WebSocket plan covers 22 instruments and disables the five-minu
   const plan=buildWebSocketSubscriptionPlan(instruments);
   assert.equal(plan.length,66);
   assert.equal(new Set(plan.map(item=>item.key)).size,66);
-  const result=await controller.refreshAll();
-  assert.equal(result.reason,"websocket-primary");
-  assert.equal(result.skipped,true);
-  assert.equal(result.total,110);
-  assert.equal(result.nativeSubscriptions,66);
+  assert.equal("refreshAll" in controller,false,"the controller must not expose a second all-series REST refresh path");
   assert.equal(controller.state.historyQueue.total,110);
  }finally{controller.destroy()}
 });
