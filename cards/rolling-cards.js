@@ -123,7 +123,7 @@ function tick(ts){
   raf=0;
   if(!vis||document.hidden)return;
   /* 巡航限帧：慢速移动 30fps 肉眼无差别，帧时间更稳 */
-  if(pid===-1&&!drag&&vel<.5&&vel>-.5&&ts-last<CRUISE_MS){raf=requestAnimationFrame(tick);return}
+  if(pid===-1&&!drag&&!paused&&Math.abs(vel-dir*SPEED)<.003&&ts-last<CRUISE_MS){raf=requestAnimationFrame(tick);return}
   var dt=(ts-last)/1000;dt=dt>.05?.05:dt<0?0:dt;last=ts;
   var target=paused?0:dir*SPEED;
   if(pid!==-1&&drag){
