@@ -103,7 +103,7 @@ test("EMA calculation readiness requires a valid exchange-boundary proof", async
     "provisional history must never authorize a new EMA calculation");
   assert.match(source, /getEmaReadiness\(snapshot,rows,tf\)!=="verified"/,
     "full rebuilds must independently enforce verified history eligibility");
-  const read = source.match(/async function readEmaSeries\(key,rows,db,verifyCalculation=false\)\{[\\s\\S]*?\\n\}/);
+  const read = source.match(/async function readEmaSeries\(key,rows,db,verifyCalculation=false\)\{[\s\S]*?\n\}/);
   assert.ok(read, "cached EMA reader must exist");
   assert.match(read[0], /isEmaCacheReadSourceReady\(rows,tf\)/);
   assert.doesNotMatch(read[0], /isValidHistoryBoundaryProof|isEmaHistoryReady|historyMeta/,
@@ -176,8 +176,8 @@ test("EMA cache rows are signed and routine reads avoid redundant full-history r
   const read = source.match(/async function readEmaSeries\(key,rows,db,verifyCalculation=false\)\{[\s\S]*?\n\}/);
   assert.ok(read, "EMA cache reader must expose an explicit full-calculation verification mode");
   assert.match(read[0], /record\?\.valueSignature!==emaRecordSignature\(record\)/);
-  assert.match(read[0], /cacheProofValid=meta\?\.version===EMA_VERSION&&isValidHistoryBoundaryProof/);
-  assert.match(read[0], /legacyProofValid=meta\?\.version===5&&isEmaHistoryReady/);
+  assert.match(read[0], /isEmaCacheReadSourceReady\(rows,tf\)/);
+  assert.doesNotMatch(read[0], /cacheProofValid|legacyProofValid|historyMeta/);
   assert.match(read[0], /if\(verifyCalculation\)\{[\s\S]*calculateEmaRows/);
   const rebuild = source.match(/async function ensureEmaSeries\(key,rows,db,snapshot=null\)\{[\s\S]*?\n\}/);
   assert.ok(rebuild);
