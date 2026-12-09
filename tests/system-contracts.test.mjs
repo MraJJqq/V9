@@ -271,8 +271,8 @@ test("all-series WebSocket manager confirms subscriptions and recovers stale ser
   const controller = await source("kline/gate-kline-controller.js");
   assert.match(controller, /pendingWsAcks=new Map\(\)/);
   assert.match(controller, /function acknowledgeWsSubscription\(message\)/);
-  assert.match(controller, /!canWork\\(\\)\\|\\|pendingWsAcks\\.size\\)return/);
-  assert.match(controller, /pendingWsAcks\\.delete\\(key\\);[\\s\\S]*?sendNextWsSubscription\\(\\)/);
+  assert.match(controller, /!canWork\(\)\|\|pendingWsAcks\.size\)return/);
+  assert.match(controller, /pendingWsAcks\.delete\(key\);[\s\S]*?sendNextWsSubscription\(\)/);
   assert.match(controller, /websocket-subscribe-timeout/);
   assert.match(controller, /function scheduleWsReconnect\(reason="socket-close"\)/);
   assert.match(controller, /async function runWsReconnectRecovery\(\)/);
@@ -442,7 +442,7 @@ test("five-minute REST latest patrol is paused while independent full-history ba
   const runtime = await source("modules/v9-runtime.js");
   const backfill = await source("kline/backfill/v9-backfill-system.js");
   const html = await source("index.html");
-  assert.match(html, /modules\/v9-runtime\.js\?v=v9-20261209-07/);
+  assert.match(html, /modules\/v9-runtime\.js\?v=v9-20261209-08/);
   assert.match(runtime, /300000/);
   const timer = runtime.slice(runtime.indexOf("function startForegroundTimers()"), runtime.indexOf("function stopForegroundTimers()"));
   assert.doesNotMatch(timer, /runKlineMaintenance\(\)/);
