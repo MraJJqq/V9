@@ -1,6 +1,6 @@
-export function createKlineMaintenanceCoordinator({controller,backfill,isHidden=()=>false}={}) {
+export function createKlineMaintenanceCoordinator({controller,backfill,isHidden=()=>false,auditIntervalMs=24*60*60*1000}={}) {
   if (!controller || !backfill) throw new TypeError("K-line maintenance requires both engines");
-  const BACKFILL_AUDIT_INTERVAL=24*60*60*1000;
+  const BACKFILL_AUDIT_INTERVAL=Math.max(1000,Number(auditIntervalMs)||24*60*60*1000);
   let destroyed=false,suspended=false,cyclePromise=null,resumePromise=null,pendingRun=false,pendingReason="scheduled",lifecycleEpoch=0,lastBackfillRunAt=0,auditTimer=null;
 
   const canRun=()=>!destroyed&&!suspended&&!isHidden();
