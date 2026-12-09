@@ -1253,7 +1253,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   // REST latest polling is reserved for per-series stale recovery and explicit foreground selection.
   return {total:instruments.length*TIMEFRAMES.length,nativeSubscriptions:wsPlan.length,updated:0,failed:0,skipped:true,reason:"websocket-primary"};
  }
- function suspend(){paused=true;wsRecoveryEpoch++;if(emaRepairTimer){clearTimeout(emaRepairTimer);emaRepairTimer=0;emaRepairTimerDue=0}if(historyRoundTimer){clearTimeout(historyRoundTimer);historyRoundTimer=0}if(historyRetryTimer){clearTimeout(historyRetryTimer);historyRetryTimer=0}if(cacheRetryTimer){clearTimeout(cacheRetryTimer);cacheRetryTimer=0}for(const controller of requestControllers)controller.abort("page-hidden");closeWS();void flushPendingWrites()}
+ function suspend(){paused=true;wsRecoveryEpoch++;if(wsEverConnected)wsNeedsFullRecovery=true;if(emaRepairTimer){clearTimeout(emaRepairTimer);emaRepairTimer=0;emaRepairTimerDue=0}if(historyRoundTimer){clearTimeout(historyRoundTimer);historyRoundTimer=0}if(historyRetryTimer){clearTimeout(historyRetryTimer);historyRetryTimer=0}if(cacheRetryTimer){clearTimeout(cacheRetryTimer);cacheRetryTimer=0}for(const controller of requestControllers)controller.abort("page-hidden");closeWS();void flushPendingWrites()}
  function resume(){
   if(stopped||isHidden())return false;
   paused=false;forceLatestSweep=true;
