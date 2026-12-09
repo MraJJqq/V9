@@ -683,6 +683,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     }
     if(seriesTimeframe==="1H"&&seriesContract&&canWork()){
      const hourly=merge(snapshot.candles).slice(-12),twoKey=keyOf(seriesContract,"2H"),twoSnapshot=await read(twoKey),closed=aggregate2H(hourly);
+     if(isActive(seriesContract,"2H"))twoHourHourly=hourly;
      const byTime=new Map((twoSnapshot.candles||[]).map(row=>[row.t,row]));
      const changed=closed.filter(row=>{const old=byTime.get(row.t);return !old||old.o!==row.o||old.h!==row.h||old.l!==row.l||old.c!==row.c||old.v!==row.v});
      if(changed.length)await write(twoKey,changed,twoSnapshot.historyBoundaryReached===true,"websocket-hourly-aggregation");
@@ -1224,24 +1225,12 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   }catch(e){if(current(token))onState({symbol,contract,timeframe,count:candles.length,historyComplete:complete,status:"cache-read-failed",error:String(e?.message||e)});return false}
  }
  async function refresh(){if(stopped||!contract||!canWork())return false;const key=keyOf(contract,timeframe);if(backfillJobs.has(key)||(queueRunning&&!completed.has(key)))return true;return updateLatest(contract,timeframe,selection,true)}
- async function createLocalInventory(){
-  const plan=buildPatrolPlan(instruments,symbol,timeframe),inventory=new Map();
-  for(let offset=0;offset<plan.length;offset+=8){
-   if(!canWork())throw new Error("Local K-line inventory interrupted");
-   const batch=plan.slice(offset,offset+8),snapshots=await Promise.all(batch.map(task=>read(task.key)));
-   for(let i=0;i<batch.length;i++)inventory.set(batch[i].key,snapshots[i]);
-  }
-  onState({status:"local-cache-inventory-ready",total:plan.length,readSeries:inventory.size,deviceLocal:true});
-  return inventory;
- }
- let allSeriesRefreshPromise=null,refreshAllRequested=false,latestPatrolOffset=0;
  async function refreshAll(){
-  if(stopped||!canWork())return {total:wsPlan.length,updated:0,failed:0,skipped:true,reason:"not-active"};
-  // Realtime data is maintained by the all-series WebSocket. REST latest polling is
-  // reserved for per-series stale recovery and explicit foreground selection.
-  return {total:wsPlan.length,updated:0,failed:0,skipped:true,reason:"websocket-primary"};
+  if(stopped||!canWork())return {total:instruments.length*TIMEFRAMES.length,nativeSubscriptions:wsPlan.length,updated:0,failed:0,skipped:true,reason:"not-active"};
+  // REST latest polling is reserved for per-series stale recovery and explicit foreground selection.
+  return {total:instruments.length*TIMEFRAMES.length,nativeSubscriptions:wsPlan.length,updated:0,failed:0,skipped:true,reason:"websocket-primary"};
  }
- function suspend(){paused=true;refreshAllRequested=false;if(emaRepairTimer){clearTimeout(emaRepairTimer);emaRepairTimer=0;emaRepairTimerDue=0}if(historyRoundTimer){clearTimeout(historyRoundTimer);historyRoundTimer=0}if(historyRetryTimer){clearTimeout(historyRetryTimer);historyRetryTimer=0}if(cacheRetryTimer){clearTimeout(cacheRetryTimer);cacheRetryTimer=0}for(const controller of requestControllers)controller.abort("page-hidden");closeWS();void flushPendingWrites()}
+ function suspend(){paused=true;if(emaRepairTimer){clearTimeout(emaRepairTimer);emaRepairTimer=0;emaRepairTimerDue=0}if(historyRoundTimer){clearTimeout(historyRoundTimer);historyRoundTimer=0}if(historyRetryTimer){clearTimeout(historyRetryTimer);historyRetryTimer=0}if(cacheRetryTimer){clearTimeout(cacheRetryTimer);cacheRetryTimer=0}for(const controller of requestControllers)controller.abort("page-hidden");closeWS();void flushPendingWrites()}
  function resume(){
   if(stopped||isHidden())return false;
   paused=false;forceLatestSweep=true;
@@ -1388,5 +1377,5 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    series
   };
  }
- return Object.freeze({select,refresh,createLocalInventory,refreshAll,reconcileBackfillUpdate,resume,suspend,destroy,exportDiagnostics,get state(){const key=keyOf(contract,timeframe);return Object.freeze({symbol,contract,timeframe,count:candles.length,oldestTimestamp:candles[0]?.t??null,newestTimestamp:candles.at(-1)?.t??null,dataReady:loadedKey===key,historyComplete:complete,historyQueue:Object.freeze({running:queueRunning,completed:completed.size,total:instruments.length*TIMEFRAMES.length,failed:Object.fromEntries(failed)})})}});
+ return Object.freeze({select,refresh,refreshAll,reconcileBackfillUpdate,resume,suspend,destroy,exportDiagnostics,get state(){const key=keyOf(contract,timeframe);return Object.freeze({symbol,contract,timeframe,count:candles.length,oldestTimestamp:candles[0]?.t??null,newestTimestamp:candles.at(-1)?.t??null,dataReady:loadedKey===key,historyComplete:complete,historyQueue:Object.freeze({running:queueRunning,completed:completed.size,total:instruments.length*TIMEFRAMES.length,failed:Object.fromEntries(failed)})})}});
 }
