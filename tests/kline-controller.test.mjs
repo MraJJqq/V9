@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import "fake-indexeddb/auto";
 
-const { aggregate2H, aggregate2HLive, buildPatrolPlan, createGateKlineController, emaCandlesForRender, expectedLatestCandleTimestamp, findCandleGaps, findMissingRangeTimestamps, isValidCandle, GATE_REQUEST_TIMEOUT_MS, WS_CANDLE_STALE_MS, hasLatestCoverage, historyRetryDelay, twoHourRangeWindows, mergePendingWriteRows, mergeCandleRows, candleSourceWins, isHistoryCacheConsistent, areCandleSeriesEqual, isHistorySnapshotVerified, isTwoHourSourceCheckVerified, isWebSocketCandleStale, websocketReconnectDelay, inspectCandleCacheIntegrity } = await import("../kline/gate-kline-controller.js");
+const { aggregate2H, aggregate2HLive, buildPatrolPlan, createGateKlineController, emaCandlesForRender, expectedLatestCandleTimestamp, findCandleGaps, findMissingRangeTimestamps, isValidCandle, GATE_REQUEST_TIMEOUT_MS, WS_CANDLE_STALE_MS, hasLatestCoverage, historyRetryDelay, twoHourRangeWindows, mergePendingWriteRows, mergeCandleRows, candleSourceWins, isHistoryCacheConsistent, areCandleSeriesEqual, isHistorySnapshotVerified, isTwoHourSourceCheckVerified, isWebSocketCandleStale, websocketReconnectDelay, inspectCandleCacheIntegrity, buildWebSocketSubscriptionPlan, parseGateCandleIdentity } = await import("../kline/gate-kline-controller.js");
 const { sameEmaCandleSeries } = await import("../kline/v9-vegas-ema.js");
 const hour = 3600;
 const candle = (t, close = 100) => ({ t, o: close, h: close + 2, l: close - 2, c: close + 1, v: 1 });
@@ -13,6 +13,22 @@ Object.defineProperty(globalThis, "navigator", { configurable: true, value: { st
 
 class TestWebSocket { static OPEN = 1; static instances = []; constructor(url) { this.url = url; this.readyState = 0; this.sent = []; TestWebSocket.instances.push(this); } send(value) { this.sent.push(JSON.parse(value)); } open() { this.readyState = TestWebSocket.OPEN; this.onopen?.(); } message(value) { this.onmessage?.({ data: JSON.stringify(value) }); } close() { this.readyState = 3; } }
 Object.defineProperty(globalThis, "WebSocket", { configurable: true, writable: true, value: TestWebSocket });
+
+
+test("all-series WebSocket plan subscribes each instrument to the four native Gate periods",()=>{
+ const instruments=Array.from({length:22},(_,index)=>({symbol:"S"+index,gateContract:"C"+index+"_USDT"}));
+ const plan=buildWebSocketSubscriptionPlan(instruments);
+ assert.equal(plan.length,88);
+ assert.equal(new Set(plan.map(item=>item.key)).size,88);
+ assert.deepEqual([...new Set(plan.map(item=>item.timeframe))],["1H","4H","8H","D"]);
+ assert.ok(plan.every(item=>item.interval===({ "1H":"1h","4H":"4h","8H":"8h","D":"1d" })[item.timeframe]));
+});
+test("Gate candle identity routes by the message contract and native interval",()=>{
+ assert.deepEqual(parseGateCandleIdentity({result:[{n:"4h_BTC_USDT"}]}),{contract:"BTC_USDT",timeframe:"4H",interval:"4h"});
+ assert.deepEqual(parseGateCandleIdentity({result:[{n:"1h_ETH_USDT"}]}),{contract:"ETH_USDT",timeframe:"1H",interval:"1h"});
+ assert.equal(parseGateCandleIdentity({result:[{n:"2h_ETH_USDT"}]}),null);
+ assert.equal(parseGateCandleIdentity({result:[]}),null);
+});
 
 function response(rows) { return { ok: true, status: 200, json: async () => rows }; }
 function waitForState(expected, timeoutMs = 6000) {
