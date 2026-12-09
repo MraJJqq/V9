@@ -1059,7 +1059,8 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    }
    subscribe();
    // Latest-tail refresh and historical patrol run after the cache has already painted.
-   void updateLatest(c,tf,token,true,cached).catch(error=>onState({symbol,contract:c,timeframe:tf,status:"latest-refresh-failed",error:String(error?.message||error)}));
+   try{await updateLatest(c,tf,token,true,cached)}catch(error){onState({symbol,contract:c,timeframe:tf,status:"latest-refresh-failed",error:String(error?.message||error)})}
+   if(!current(token)||!canWork())return false;
    startHistoryQueue(forceLatest);
    return loadedKey===key&&candles.length>0;
   }catch(e){
