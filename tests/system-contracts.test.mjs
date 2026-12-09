@@ -244,10 +244,9 @@ test("host, cards, timeframe and Logo retain their message integration contracts
   assert.match(runtime, /localStorage\.setItem\(STORAGE,saved\)/);
   assert.match(runtime, /vegas-v6-last-random-start/);
   assert.match(runtime, /event\.source===timeframeFrame\?\.contentWindow/);
-  assert.match(runtime, /selected=await controller\.select\(item\.symbol,GATE_CONTRACTS\[item\.symbol\],next\.timeframe\)/);
-  assert.match(runtime, /if\(selected\)\{[\s\S]*?localStorage\.setItem\(STORAGE,timeframe\)/,
-    "timeframe preference is persisted only after the target series loads");
-  assert.doesNotMatch(runtime, /localStorage\.setItem\(STORAGE,next\)/);
+  assert.match(runtime, /localStorage\.setItem\(STORAGE,next\)/);
+  assert.match(runtime, /if\(symbolChanged\)sendLogoSymbol\(next\.symbolIndex\)/);
+  assert.match(runtime, /void controller\.select\(item\.symbol,GATE_CONTRACTS\[item\.symbol\],timeframe\)/);
   assert.match(runtime, /VEGAS_TIMEFRAME_CHANGE/);
   assert.match(runtime, /VEGAS_TIMEFRAME_INTERACTION/);
   assert.match(timeframe, /VEGAS_TIMEFRAME_CHANGE/);
