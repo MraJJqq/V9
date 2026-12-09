@@ -14,7 +14,6 @@ Object.defineProperty(globalThis, "navigator", { configurable: true, value: { st
 class TestWebSocket { static OPEN = 1; static instances = []; constructor(url) { this.url = url; this.readyState = 0; this.sent = []; TestWebSocket.instances.push(this); } send(value) { this.sent.push(JSON.parse(value)); } open() { this.readyState = TestWebSocket.OPEN; this.onopen?.(); } message(value) { this.onmessage?.({ data: JSON.stringify(value) }); } close() { this.readyState = 3; } }
 Object.defineProperty(globalThis, "WebSocket", { configurable: true, writable: true, value: TestWebSocket });
 
-
 test("all-series WebSocket plan subscribes each instrument to the three native Gate periods",()=>{
  const instruments=Array.from({length:22},(_,index)=>({symbol:"S"+index,gateContract:"C"+index+"_USDT"}));
  const plan=buildWebSocketSubscriptionPlan(instruments);
@@ -918,7 +917,7 @@ test("keeps K-line updates available when IndexedDB read/write transactions fail
   }
 });
 
-test("EMA cache is provisionally built from sufficient contiguous local history before boundary confirmation", async () => {
+test("EMA cache remains absent while contiguous local history has no exchange-boundary proof", async () => {
   const contract = "SIM_EMA_RECOVERY_USDT", key = "gate-usdt:" + contract + ":1H";
   const current = Math.floor(Date.now() / 3600000) * 3600;
   const initial = Array.from({ length: 700 }, (_, index) => candle(current - (700 - index) * hour));
@@ -930,30 +929,55 @@ test("EMA cache is provisionally built from sufficient contiguous local history 
   });
   try {
     await controller.select("SIM_EMA_RECOVERY", contract, "1H");
-    const firstMeta = await readStore("seriesMeta", "ema|" + key);
-    assert.ok(firstMeta, "sufficient contiguous local history may produce provisional EMA metadata");
-    assert.equal((await readSeries("emaRows", key)).length, initial.length);
+    assert.equal(await readStore("seriesMeta", "ema|" + key), null);
+    assert.equal((await readSeries("emaRows", key)).length, 0);
     const newlyBackfilled = candle(current - 701 * hour);
     rows = [newlyBackfilled, ...initial, candle(current)];
     await wait(controller.refresh());
-    const updatedMeta = await readStore("seriesMeta", "ema|" + key);
-    assert.ok(updatedMeta, "EMA remains available and is recalculated as older history is added");
-    assert.equal((await readSeries("emaRows", key)).length, rows.length);
+    assert.equal(await readStore("seriesMeta", "ema|" + key), null,
+      "adding more local history still does not substitute for an exchange-boundary proof");
+    assert.equal((await readSeries("emaRows", key)).length, 0);
   } finally {
     controller.destroy();
     globalThis.fetch = oldFetch;
   }
 });
 
-test("EMA row signature detects persisted value corruption and rebuilds the series", async () => {
+test("EMA row signature detects persisted value corruption and rebuilds only after boundary proof", async () => {
   const contract = "SIM_EMA_ROW_SIGNATURE_USDT", key = "gate-usdt:" + contract + ":1H";
   const current = Math.floor(Date.now() / 3600000) * 3600;
   const rows = Array.from({ length: 700 }, (_, index) => candle(current - (700 - index) * hour));
   const oldFetch = globalThis.fetch;
   globalThis.fetch = async () => response(rows);
-  const controller = createGateKlineController({ instruments: [], isHidden: () => false, enableHistoryBackfill: false });
+  const events = [];
+  const controller = createGateKlineController({ instruments: [], isHidden: () => false, enableHistoryBackfill: false, onState: state => events.push(state) });
   try {
     await controller.select("SIM_EMA_ROW_SIGNATURE", contract, "1H");
+    const now = Date.now(), oldest = rows[0].t, probeSpan = 100 * hour, probeFrom = Math.max(0, oldest - probeSpan);
+    const proof = {
+      version: 2, seriesKey: key, timeframe: "1H", oldestTimestamp: oldest,
+      method: "gate-api-empty-multi-window-confirmed", firstVerifiedAt: now - 60000, verifiedAt: now,
+      confirmationRounds: 2,
+      probeWindows: [{ from: probeFrom, to: oldest - 1 }, { from: Math.max(0, probeFrom - probeSpan), to: probeFrom - 1 }],
+      emptyWindows: 2
+    };
+    const proofDB = await openTestDB();
+    await new Promise((resolve, reject) => {
+      const tx = proofDB.transaction(["seriesMeta"], "readwrite");
+      tx.objectStore("seriesMeta").put({
+        id: key, cacheMode: "indexeddb", historyBoundaryReached: true,
+        historyBoundaryStatus: proof.method, historyBoundaryProof: proof, historyComplete: true,
+        latestGapStatus: "clear", candleCount: rows.length, oldestTimestamp: oldest,
+        newestTimestamp: rows.at(-1).t
+      });
+      tx.oncomplete = resolve;
+      tx.onerror = tx.onabort = () => reject(tx.error || new Error("EMA proof fixture write failed"));
+    });
+    proofDB.close();
+    let handoff;
+    try { handoff = await controller.reconcileBackfillUpdate(contract, "1H"); }
+    catch (error) { throw new Error(String(error?.message || error) + " | EMA events: " + JSON.stringify(events.filter(state => String(state.status || "").startsWith("ema-")))); }
+    assert.equal(handoff.emaVerified, true, "verified history proof permits EMA cache creation");
     const id = key + "|" + rows[350].t;
     const original = await readStore("emaRows", id);
     assert.ok(original?.valueSignature, "new EMA records must persist a value signature");
@@ -970,6 +994,36 @@ test("EMA row signature detects persisted value corruption and rebuilds the seri
     const repaired = await readStore("emaRows", id);
     assert.equal(repaired.e12, original.e12, "a changed EMA value must be rebuilt from the K-line source");
     assert.equal(repaired.valueSignature, original.valueSignature, "the repaired row must have a matching signature");
+
+    const proofMetaDB = await openTestDB();
+    await new Promise((resolve, reject) => {
+      const tx = proofMetaDB.transaction(["seriesMeta"], "readwrite");
+      tx.objectStore("seriesMeta").delete(key);
+      tx.oncomplete = resolve;
+      tx.onerror = tx.onabort = () => reject(tx.error || new Error("EMA history metadata removal failed"));
+    });
+    proofMetaDB.close();
+    let restoredEma = null;
+    const second = createGateKlineController({
+      frame: { contentWindow: {
+        setCandles() {},
+        setVegasEmaCandles(_rows, values) { if (values && typeof values === "object") restoredEma = values; },
+        setHistoryStatus() {},
+        migrateLegacyViewportKey() {},
+        canReuseVegasEmaCandles() { return false; }
+      } },
+      instruments: [], isHidden: () => false, enableHistoryBackfill: false
+    });
+    try {
+      await second.select("SIM_EMA_ROW_SIGNATURE", contract, "1H");
+      assert.ok(restoredEma, "verified EMA cache must restore without relying on current K-line history metadata");
+      for (const period of [12, 36, 43, 144, 169, 576, 676]) {
+        assert.equal(restoredEma[String(period)].length, rows.length,
+          "self-contained verified cache restores EMA" + period + " after history metadata is unavailable");
+      }
+    } finally {
+      second.destroy();
+    }
   } finally {
     controller.destroy();
     globalThis.fetch = oldFetch;
@@ -1153,7 +1207,7 @@ test("does not rewrite unchanged candle rows during a latest refresh", async () 
   }
 });
 
-test("verified provisional EMA cache is reusable across restarts when its local K-line source still matches", async () => {
+test("EMA cache is not generated or persisted before the exchange-history boundary is verified", async () => {
   const contract = "SIM_EMA_REUSE_USDT", key = "gate-usdt:" + contract + ":1H";
   const current = Math.floor(Date.now() / 3600000) * 3600;
   const rows = Array.from({ length: 700 }, (_, index) => candle(current - (700 - index) * hour));
@@ -1163,21 +1217,18 @@ test("verified provisional EMA cache is reusable across restarts when its local 
     if (url.searchParams.has("from")) return response([]);
     return response(rows);
   };
-  const instruments = [{ symbol: "SIM_EMA_REUSE", gateContract: contract }];
-  const first = createGateKlineController({ instruments, isHidden: () => false, enableHistoryBackfill: false });
-  const second = createGateKlineController({ instruments, isHidden: () => false, enableHistoryBackfill: false });
+  const controller = createGateKlineController({
+    instruments: [{ symbol: "SIM_EMA_REUSE", gateContract: contract }],
+    isHidden: () => false, enableHistoryBackfill: false
+  });
   try {
-    await first.select("SIM_EMA_REUSE", contract, "1H");
-    assert.ok(await readStore("seriesMeta", "ema|" + key));
-    assert.equal((await readSeries("emaRows", key)).length, rows.length);
-    first.destroy();
-    await second.select("SIM_EMA_REUSE", contract, "1H");
-    assert.ok(await readStore("seriesMeta", "ema|" + key),
-      "restart may reuse provisional EMA when all local source signatures still match");
-    assert.equal((await readSeries("emaRows", key)).length, rows.length);
+    await controller.select("SIM_EMA_REUSE", contract, "1H");
+    assert.equal(await readStore("seriesMeta", "ema|" + key), null,
+      "local continuity alone must not authorize EMA metadata");
+    assert.equal((await readSeries("emaRows", key)).length, 0,
+      "local continuity alone must not persist EMA values");
   } finally {
-    first.destroy();
-    second.destroy();
+    controller.destroy();
     globalThis.fetch = oldFetch;
   }
 });
@@ -1227,6 +1278,80 @@ test("2H source mismatch prevents diagnostic series verification", () => {
     missingOrExtraPairs: 0, ohlcvMismatches: 1, volumeVerification: "failed"
   }), false);
   assert.equal(isTwoHourSourceCheckVerified(null), false);
+});
+
+test("full 110-series patrol isolates one failed series and completes the remaining queue", async () => {
+  const instruments = Array.from({ length: 22 }, (_, index) => ({
+    symbol: "SIM_PATROL_" + index, gateContract: "SIM_PATROL_" + index + "_USDT"
+  }));
+  const active = instruments[21];
+  const now = Date.now();
+  const oldFetch = globalThis.fetch;
+  let failedOnce = false;
+  const states = [];
+  let pauseFirstRound = true, duplicateSelectPromise = null, controller;
+  controller = createGateKlineController({
+    instruments, isHidden: () => false,
+    onState: state => {
+      states.push(state);
+      if (state.status === "gap-patrol-started" && pauseFirstRound) {
+        pauseFirstRound = false;
+        controller.suspend();
+      } else if (state.status === "gap-patrol-started" && !duplicateSelectPromise) {
+        duplicateSelectPromise = controller.select(active.symbol, active.gateContract, "4H");
+      }
+    }
+  });
+  const expectedFor = tf => expectedLatestCandleTimestamp(tf, now);
+  globalThis.fetch = async input => {
+    const url = new URL(String(input));
+    const contract = url.searchParams.get("contract");
+    const interval = url.searchParams.get("interval");
+    if (contract === instruments[0].gateContract && interval === "4h" && !url.searchParams.has("from") && !failedOnce) {
+      failedOnce = true;
+      return { ok: false, status: 400, json: async () => ({ message: "simulated isolated failure" }) };
+    }
+    if (url.searchParams.has("from")) return response([]);
+    const tf = interval === "1d" ? "D" : interval === "8h" ? "8H" : interval === "4h" ? "4H" : null;
+    if (tf) {
+      const step = tf === "D" ? 86400 : tf === "8H" ? 28800 : 14400;
+      const last = expectedFor(tf);
+      return response([candle(last - 2 * step), candle(last - step), candle(last)]);
+    }
+    // Gate's 1h endpoint serves both 1H and 2H series; 2H aggregation needs complete hourly pairs.
+    const last1H = expectedFor("1H");
+    const last2H = expectedFor("2H");
+    const start = Math.min(last1H, last2H) - 4 * hour;
+    const end = Math.max(last1H, last2H) + hour;
+    const hourlyRows = [];
+    for (let timestamp = start; timestamp <= end; timestamp += hour) hourlyRows.push(candle(timestamp));
+    return response(hourlyRows);
+  };
+  try {
+    const selecting = controller.select(active.symbol, active.gateContract, "4H");
+    const deadline = Date.now() + 60000;
+    while (Date.now() < deadline && !states.some(state => state.status === "gap-patrol-completed" && state.interrupted)) {
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    assert.ok(states.some(state => state.status === "gap-patrol-completed" && state.interrupted), "the first patrol must stop when suspended");
+    controller.resume();
+    while (Date.now() < deadline && !states.some(state => state.status === "gap-patrol-completed" && !state.interrupted)) {
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    const result = states.find(state => state.status === "gap-patrol-completed" && !state.interrupted);
+    await wait(selecting, 10000);
+    await wait(duplicateSelectPromise, 10000);
+    assert.ok(result, "the patrol must finish after resume");
+    assert.equal(result.total, 110);
+    assert.equal(result.concurrency, 2);
+    assert.equal(result.completed, 109, JSON.stringify({result,failedStates:states.filter(state=>/fail|error/i.test(state.status||""))}));
+    assert.equal(result.failed, 1, JSON.stringify(result));
+    assert.equal(states.filter(state => state.status === "gap-patrol-started").length, 2, "duplicate selection must not start a second concurrent patrol");
+    assert.equal(controller.state.historyQueue.total, 110);
+  } finally {
+    controller.destroy();
+    globalThis.fetch = oldFetch;
+  }
 });
 
 test("all-series WebSocket plan covers 22 instruments and disables the five-minute REST patrol",async()=>{
