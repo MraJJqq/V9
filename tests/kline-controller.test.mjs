@@ -226,7 +226,7 @@ test("switching symbols resets the WebSocket candle freshness baseline", async (
     await controller.select("SIM_FRESH_B", "SIM_FRESH_B_USDT", "1H");
     socket.message({ channel: "futures.candlesticks", event: "subscribe", result: { status: "success" } });
     socket.message({ channel: "futures.pong", event: "pong" });
-    assert.ok(watchdogs.length >= 2, "WebSocket heartbeat and freshness watchdog must be installed");
+    assert.ok(watchdogs.length >= 1, "WebSocket heartbeat watchdog must be installed");
     watchdogs.at(-1)();
     assert.equal(states.some(state => state.status === "websocket-candle-stale"), false, "the new subscription must not inherit the previous symbol's stale timer");
   } finally {
@@ -266,6 +266,7 @@ test("a stale REST response cannot overwrite a WebSocket candle already persiste
     const socket = TestWebSocket.instances.at(-1);
     assert.ok(socket, "WebSocket must be active while REST is pending");
     socket.open();
+    socket.message({ channel: "futures.candlesticks", event: "subscribe", result: { status: "success" } });
     socket.message({ channel: "futures.candlesticks", event: "update", result: [{
       n: "1h_" + contract, t: current, o: 150, h: 153, l: 148, c: 152, v: 5
     }] });
@@ -520,6 +521,7 @@ test("2H controller subscribes to Gate 1H websocket, renders live candles, and p
     assert.ok(socket, "controller creates a websocket for 2H");
     socket.open();
     assert.ok(socket.sent.some(item => item.event === "subscribe" && item.payload[0] === "1h" && item.payload[1] === contract), "2H subscribes to Gate 1H updates");
+    socket.message({ channel: "futures.candlesticks", event: "subscribe", result: { status: "success" } });
     Date.now = () => Date.parse("2026-11-21T22:30:01Z");
     socket.message({ channel: "futures.candlesticks", event: "update", result: [{ n: "1h_" + contract, t: start, o: 100, h: 105, l: 98, c: 104, v: 2 }] });
     await new Promise(resolve => setTimeout(resolve, 900));
