@@ -1343,7 +1343,8 @@ test("all-series WebSocket plan covers 22 instruments and disables the five-minu
   assert.equal(plan.length,66);
   assert.equal(new Set(plan.map(item=>item.key)).size,66);
   assert.equal("refreshAll" in controller,false,"the controller must not expose a second all-series REST refresh path");
-  assert.equal(controller.state.historyQueue.total,110);
+  assert.equal("historyQueue" in controller.state,false);
+   assert.deepEqual(controller.state.latestRepair,{pending:0,failed:{}});
  }finally{controller.destroy()}
 });
 
