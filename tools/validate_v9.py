@@ -214,8 +214,8 @@ if "discardedLegacyArray" not in controller:
 # Static CSS/JS entry resources use explicit per-system cache tokens.
 STATIC_ASSET_VERSION = "v9-static-20261207-06"
 KLINE_SYNC_VERSION = "v9-local-kline-20261207-01"
-CONTROLLER_SYNC_VERSION = "v9-unified-websocket-20261209-1"
-APP_UPDATE_VERSION = "v9-20261209-02"
+CONTROLLER_SYNC_VERSION = "v9-unified-websocket-20261209-2"
+APP_UPDATE_VERSION = "v9-20261209-03"
 CARDS_PAUSED_VERSION = "v9-cards-paused-20261209-01"
 static_versions = set()
 static_version_sources = {}
