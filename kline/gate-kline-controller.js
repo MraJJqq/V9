@@ -737,12 +737,15 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
        render(candles,selection,"2H",twoEma||null);
       }
      }
+    if(contract===sourceContract&&timeframe==="D")dailyHourly=hourlyRows.slice(-48);
     const dailyClosed=aggregateDaily(hourlyRows.slice(-48)),dailyKey=keyOf(sourceContract,"D");
+    let dailyChanged=false;
     if(dailyClosed.length){
      const dailySnapshot=await read(dailyKey),dailyByTime=new Map((dailySnapshot.candles||[]).map(row=>[row.t,row]));
-     const dailyChanged=dailyClosed.filter(row=>{const old=dailyByTime.get(row.t);return !old||old.o!==row.o||old.h!==row.h||old.l!==row.l||old.c!==row.c||old.v!==row.v});
-     if(dailyChanged.length){
-      await write(dailyKey,dailyChanged,dailySnapshot.historyBoundaryReached===true,"websocket-hourly-daily-aggregation");
+     const dailyChangedRows=dailyClosed.filter(row=>{const old=dailyByTime.get(row.t);return !old||old.o!==row.o||old.h!==row.h||old.l!==row.l||old.c!==row.c||old.v!==row.v});
+     dailyChanged=dailyChangedRows.length>0;
+     if(dailyChanged){
+      await write(dailyKey,dailyChangedRows,dailySnapshot.historyBoundaryReached===true,"websocket-hourly-daily-aggregation");
       const persistedDaily=await read(dailyKey),dailyResult=await updateEmaCache(dailyKey,persistedDaily.candles);
       if(dailyResult.status==="failed")throw new Error("Daily EMA persistence failed after global 1H subscription update");
       const dailyDB=await getDB(),dailyEma=dailyResult.updated&&dailyDB?await readEmaSeries(dailyKey,persistedDaily.candles,dailyDB):null;
@@ -754,10 +757,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
       }
      }
     }
-    if(contract===sourceContract&&timeframe==="D"){
-     dailyHourly=hourlyRows.slice(-48);
-     if(!dailyClosed.length)render(candles,selection,"D",null);
-    }
+    if(contract===sourceContract&&timeframe==="D"&&!dailyChanged)render(candles,selection,"D",null);
     }
     onState({status:"realtime-write-verified",key,candleCount:snapshot.candles.length,
      emaVerified:emaResult.updated,emaDeferred:emaResult.deferred,renderedFromIndexedDB:true});

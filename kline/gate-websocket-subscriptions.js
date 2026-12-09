@@ -51,7 +51,7 @@ export function createGateWebSocketSubscriptions({
   if(!started||destroyed||socket)return;
   if(typeof WebSocketImpl!=="function"){onState({status:"websocket-unavailable"});return}
   let ws;try{ws=new WebSocketImpl(WS_URL)}catch(_){scheduleReconnect("socket-construction-failed");return}
-  socket=ws;const generation=++connectionGeneration;
+  socket=ws;connectedAt=0;const generation=++connectionGeneration;
   onState({status:"websocket-connecting",subscriptions:plan.length});
   ws.onopen=()=>{
    if(socket!==ws||!started)return;
@@ -106,7 +106,7 @@ export function createGateWebSocketSubscriptions({
   ws.onclose=()=>{
    if(socket!==ws)return;
    socket=null;clearTimers();pendingAcks.clear();acknowledged=0;
-   if(Date.now()-connectedAt>=60000)attempt=0;
+   if(connectedAt>0&&Date.now()-connectedAt>=60000)attempt=0;
    onState({status:"websocket-disconnected"});
    scheduleReconnect("socket-close");
   };
