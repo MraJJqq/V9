@@ -436,7 +436,11 @@ test("five-minute REST latest patrol is paused while independent full-history ba
   const html = await source("index.html");
   assert.match(html, /modules\/v9-runtime\.js\?v=v9-20261208-01/);
   assert.match(runtime, /300000/);
-  assert.match(runtime, /runKlineMaintenance\(\)/);
+  const timer = runtime.slice(runtime.indexOf("function startForegroundTimers()"), runtime.indexOf("function stopForegroundTimers()"));
+  assert.doesNotMatch(timer, /runKlineMaintenance\(\)/);
+  assert.match(timer, /refreshCardQuotes\(\)/);
+  const startup = runtime.slice(runtime.indexOf("void selectSymbol(sessionQueue[logoIndex].symbol,true)"), runtime.indexOf("sendTimeframeState();startSymbolRotation()"));
+  assert.match(startup, /runKlineMaintenance\(\)/);
   assert.match(controller, /reason:"websocket-primary"/);
   assert.match(controller, /skipped:true/);
   const fullHistoryCheck = backfill.slice(backfill.indexOf("async function runTask("), backfill.indexOf("async function runTaskWithSeriesLease("));
