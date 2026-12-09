@@ -6,7 +6,7 @@ const read = path => readFile(new URL(path, import.meta.url), "utf8");
 
 test("V9 entry installs the home-screen update coordinator without changing app layout", async () => {
   const html = await read("../index.html");
-  assert.match(html, /app-update\.js\?v=v9-20261208-01/);
+  assert.match(html, /app-update\.js\?v=v9-20261209-01/);
   assert.match(html, /id="kline-host"/);
   assert.match(html, /id="logo-frame"/);
   assert.match(html, /id="timeframe-frame"/);
