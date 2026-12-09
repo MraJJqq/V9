@@ -860,7 +860,8 @@ test("EMA row signature detects persisted value corruption and rebuilds only aft
   const rows = Array.from({ length: 700 }, (_, index) => candle(current - (700 - index) * hour));
   const oldFetch = globalThis.fetch;
   globalThis.fetch = async () => response(rows);
-  const controller = createGateKlineController({ instruments: [], isHidden: () => false, enableHistoryBackfill: false });
+  const events = [];
+  const controller = createGateKlineController({ instruments: [], isHidden: () => false, enableHistoryBackfill: false, onState: state => events.push(state) });
   try {
     await controller.select("SIM_EMA_ROW_SIGNATURE", contract, "1H");
     const now = Date.now(), oldest = rows[0].t, probeSpan = 100 * hour, probeFrom = Math.max(0, oldest - probeSpan);
@@ -884,7 +885,9 @@ test("EMA row signature detects persisted value corruption and rebuilds only aft
       tx.onerror = tx.onabort = () => reject(tx.error || new Error("EMA proof fixture write failed"));
     });
     proofDB.close();
-    const handoff = await controller.reconcileBackfillUpdate(contract, "1H");
+    let handoff;
+    try { handoff = await controller.reconcileBackfillUpdate(contract, "1H"); }
+    catch (error) { throw new Error(String(error?.message || error) + " | EMA events: " + JSON.stringify(events.filter(state => String(state.status || "").startsWith("ema-")))); }
     assert.equal(handoff.emaVerified, true, "verified history proof permits EMA cache creation");
     const id = key + "|" + rows[350].t;
     const original = await readStore("emaRows", id);
