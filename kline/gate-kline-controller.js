@@ -892,7 +892,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
      if(message.channel!=="futures.candlesticks"||message.event!=="update"||!Array.isArray(message.result))return;
      const identity=parseGateCandleIdentity(message);if(!identity)return;
      const entryKey=keyOf(identity.contract,identity.timeframe),entry=wsSubscriptions.get(entryKey);
-     if(!entry||!entry.acknowledged)return;
+     if(!entry)return;
      const normalized=normalize(message.result,identity.timeframe);if(!normalized.length)return;
      entry.lastUpdateAt=Date.now();
      const receivedAt=sourceTimestamp(),incoming=normalized.map(row=>({...row,_wsReceivedAt:receivedAt}));
