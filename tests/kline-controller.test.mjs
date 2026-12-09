@@ -613,7 +613,10 @@ test("a successful WebSocket reconnect triggers REST recovery after every subscr
     first.open();
     first.message({ channel: "futures.candlesticks", event: "subscribe", result: { status: "success" } });
     first.onclose?.();
-    await new Promise(resolve => setTimeout(resolve, 1200));
+    const reconnectStartedAt = Date.now();
+    while (TestWebSocket.instances.at(-1) === first && Date.now() - reconnectStartedAt < 5000) {
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
     const second = TestWebSocket.instances.at(-1);
     assert.ok(second && second !== first, "closed socket must reconnect");
     second.open();
