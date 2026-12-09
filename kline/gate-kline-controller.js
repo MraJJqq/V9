@@ -618,7 +618,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     }
     if(key.endsWith(":1H")&&canWork()){
      const hourlyContract=key.slice("gate-usdt:".length,-":1H".length),twoKey=keyOf(hourlyContract,"2H");
-     const hourlyRows=merge(snapshot.candles),closed=aggregate2H(hourlyRows),twoSnapshot=await read(twoKey);
+     const hourlyRows=merge(snapshot.candles),closed=aggregate2H(hourlyRows.slice(-12)),twoSnapshot=await read(twoKey);
      const byTime=new Map((twoSnapshot.candles||[]).map(row=>[row.t,row]));
      const changed=closed.filter(row=>{const old=byTime.get(row.t);return !old||old.o!==row.o||old.h!==row.h||old.l!==row.l||old.c!==row.c||old.v!==row.v});
      if(changed.length)await write(twoKey,changed,twoSnapshot.historyBoundaryReached===true,"websocket-hourly-aggregation");
@@ -763,7 +763,9 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
  let wsMessageId=0,wsSendQueueTimer=0,wsSendQueue=[],wsSendQueuePump=null,wsReady=false,wsCatchupRunning=false;
  const subscriptionKey=sub=>sub.contract+"|"+sub.timeframe;
  function buildRealtimeSubscriptionPlan(){
-  return instruments.flatMap(item=>REALTIME_TIMEFRAMES.map(tf=>({contract:item.gateContract||String(item.contract||"").replace(/USDT$/,"_USDT"),symbol:item.symbol,timeframe:tf}))).filter(item=>item.contract);
+  const plan=instruments.flatMap(item=>REALTIME_TIMEFRAMES.map(tf=>({contract:item.gateContract||String(item.contract||"").replace(/USDT$/,"_USDT"),symbol:item.symbol,timeframe:tf}))).filter(item=>item.contract);
+  if(contract&&!plan.some(item=>item.contract===contract))plan.push(...REALTIME_TIMEFRAMES.map(tf=>({contract,symbol,timeframe:tf})));
+  return plan;
  }
  function sendSubscription(event,sub){
   if(!ws||ws.readyState!==WebSocket.OPEN||!sub)return null;
@@ -808,7 +810,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    pendingSubscriptionAcks.set(id,{sub,key,timer});
    subscriptionStates.set(key,{...sub,status:"awaiting-ack",messageId:id});
   };
-  wsSendQueuePump=sendNext;
+  wsSendQueuePump=()=>{if(wsSendQueueTimer)clearTimeout(wsSendQueueTimer);wsSendQueueTimer=setTimeout(sendNext,120)};
   sendNext();
  }
  function finishRealtimeSubscriptionSetup(){
