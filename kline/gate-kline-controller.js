@@ -283,14 +283,14 @@ async function readEmaSeries(key,rows,db,verifyCalculation=false){
  if(!Array.isArray(rows)||!rows.length||!db)return null;
  const tf=key.slice(key.lastIndexOf(":")+1);
  return new Promise(resolve=>{
-  let tx,meta=null,historyMeta=null,records=null,ready=0,finished=false;
+  let tx,meta=null,records=null,ready=0,finished=false;
   const done=()=>{
-   if(finished||ready!==3)return;
+   if(finished||ready!==2)return;
    finished=true;
-   const cacheProofValid=meta?.version===EMA_VERSION&&isValidHistoryBoundaryProof(meta.historyBoundaryProof,{key,timeframe:tf,oldestTimestamp:rows[0]?.t??null,status:meta.historyBoundaryStatus});
-   const legacyProofValid=meta?.version===5&&isEmaHistoryReady(historyMeta,rows,tf);
-   if(!isEmaCacheReadSourceReady(rows,tf)||(!cacheProofValid&&!legacyProofValid)) {resolve(null);return}
-   if(!meta||!(meta.valid===true)||!hasCurrentEmaPeriods(meta)||meta.candleCount!==rows.length||
+   // A complete, self-consistent EMA cache is displayable without an exchange-boundary
+   // proof. Boundary proof remains mandatory for generating/rebuilding EMA from history.
+   if(!isEmaCacheReadSourceReady(rows,tf)) {resolve(null);return}
+   if(!meta||meta.version!==EMA_VERSION||meta.valid!==true||!hasCurrentEmaPeriods(meta)||meta.candleCount!==rows.length||
       meta.oldestTimestamp!==rows[0].t||meta.newestTimestamp!==rows[rows.length-1].t||
       !isEmaCacheMetadataCompatible(meta,rows,tf)||!Array.isArray(records)||records.length!==rows.length){resolve(null);return}
    records.sort((a,b)=>a.t-b.t);
@@ -312,11 +312,10 @@ async function readEmaSeries(key,rows,db,verifyCalculation=false){
    resolve(values);
   };
   try{tx=db.transaction([EMA_STORE,META_STORE],"readonly")}catch(_){resolve(null);return}
-  const store=tx.objectStore(EMA_STORE),metaStore=tx.objectStore(META_STORE),metaReq=metaStore.get("ema|"+key),historyReq=metaStore.get(key),rowsReq=store.index("series").getAll(key);
+  const store=tx.objectStore(EMA_STORE),metaStore=tx.objectStore(META_STORE),metaReq=metaStore.get("ema|"+key),rowsReq=store.index("series").getAll(key);
   metaReq.onsuccess=()=>{meta=metaReq.result||null;ready++;done()};
-  historyReq.onsuccess=()=>{historyMeta=historyReq.result||null;ready++;done()};
   rowsReq.onsuccess=()=>{records=rowsReq.result||[];ready++;done()};
-  metaReq.onerror=historyReq.onerror=rowsReq.onerror=()=>{if(!finished){finished=true;resolve(null)}};
+  metaReq.onerror=rowsReq.onerror=()=>{if(!finished){finished=true;resolve(null)}};
   tx.onabort=tx.onerror=()=>{if(!finished){finished=true;resolve(null)}};
  });
 }
