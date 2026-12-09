@@ -642,6 +642,47 @@ test("a successful WebSocket reconnect triggers REST recovery after every subscr
   }
 });
 
+test("foreground resume re-ACKs the all-series WebSocket plan before REST recovery", async () => {
+  const oldFetch = globalThis.fetch, states = [], contract = "SIM_RESUME_RECOVERY_USDT";
+  let fetchCount = 0;
+  globalThis.fetch = async () => {
+    fetchCount++;
+    const latest = expectedLatestCandleTimestamp("1H");
+    return response([candle(latest - 2 * hour), candle(latest - hour), candle(latest)]);
+  };
+  const controller = createGateKlineController({ instruments: [], isHidden: () => false, enableHistoryBackfill: false, onState: state => states.push(state) });
+  try {
+    await controller.select("SIM_RESUME_RECOVERY", contract, "1H");
+    const first = TestWebSocket.instances.at(-1);
+    assert.ok(first);
+    first.open();
+    first.message({ channel: "futures.candlesticks", event: "subscribe", result: { status: "success" } });
+    controller.suspend();
+    await controller.resume();
+    const second = TestWebSocket.instances.at(-1);
+    assert.ok(second && second !== first, "foreground resume must create a fresh socket");
+    second.open();
+    second.message({ channel: "futures.candlesticks", event: "subscribe", result: { status: "success" } });
+    await new Promise((resolve, reject) => {
+      const startedAt = Date.now();
+      const poll = () => {
+        if (states.some(state => state.status === "websocket-reconnect-recovery-finished")) return resolve();
+        if (Date.now() - startedAt > 5000) return reject(new Error("foreground all-series REST recovery did not finish"));
+        setTimeout(poll, 20);
+      };
+      poll();
+    });
+    assert.ok(fetchCount >= 3, "resume must refresh the selected series and then recover the subscribed series");
+    const finished = states.find(state => state.status === "websocket-reconnect-recovery-finished");
+    assert.equal(finished.total, 1);
+    assert.equal(finished.completed, 1);
+    assert.equal(finished.failed, 0);
+  } finally {
+    controller.destroy();
+    globalThis.fetch = oldFetch;
+  }
+});
+
 test("WebSocket reconnect backoff grows exponentially and caps at thirty seconds", () => {
   assert.deepEqual([0, 1, 2, 3, 4, 5, 6].map(websocketReconnectDelay), [1000, 2000, 4000, 8000, 16000, 30000, 30000]);
 });
