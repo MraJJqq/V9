@@ -829,17 +829,19 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     render([],token,tf,null,false,false);
    }
    complete=cachedRows.length?isHistorySnapshotVerified(cached,cachedRows,tf):(sameSelectedSeries?previousComplete:false);
+   const displayRows=cachedRows.length?normalize(cachedRows,tf):[];
+   // Start the independent EMA-cache read before the K-line paint. Its result never
+   // gates K-line display; verification and repair remain background work.
+   const cachedEmaPromise=displayRows.length&&displayDB
+    ?readEmaDisplayCache(key,displayRows,displayDB):Promise.resolve(null);
    onState({symbol,contract,timeframe,count:cachedRows.length,historyComplete:complete,status:"cache-loaded"});
    if(cachedRows.length)render(candles,token,tf,null,false,false);
 
-   // EMA cache is read in parallel with the K-line cache; verification or repair never
-   // blocks the first paint or the live subscription path.
    void restoreEmaRepairTasks().catch(error=>onState({status:"ema-repair-task-recovery-failed",error:String(error?.message||error)}));
    if(cachedRows.length){
     void (async()=>{
      try{
-      const displayRows=normalize(cachedRows,tf);
-      let cachedEma=displayDB?await readEmaDisplayCache(key,displayRows,displayDB):null;
+      const cachedEma=await cachedEmaPromise;
       if(cachedEma&&current(token)&&canWork()&&loadedKey===key&&sameEmaSourceRows(candles,displayRows,tf)){
        onState({status:"ema-cache-display-ready",key,candleCount:displayRows.length,source:"indexeddb",verified:"metadata-and-shape"});
        render(candles,token,tf,cachedEma,false,false);
