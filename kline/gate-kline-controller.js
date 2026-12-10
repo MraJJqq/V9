@@ -866,7 +866,6 @@ function sameEmaDisplayValues(a,b){if(!a||!b)return false;return EMA_PERIODS.eve
    // Read the independent EMA cache in parallel, but stage it until the matching
    // K-line cache snapshot is ready. Both layers are then submitted in one render turn.
    const cachedEmaPromise=readEmaDisplayCacheForSelection(key,{getDB,getHotSeries});
-   if(displayedEmaKey!==key){frame?.contentWindow?.setVegasEmaCandles?.([],{},false);displayedEmaKey=key}
    const volatileRows=merge(memoryCache.get(key)?.candles||[]);
    // Keep the currently painted series intact while the selected series is read from IndexedDB.
    // A confirmed empty cache is cleared only after that read completes.
@@ -879,6 +878,7 @@ function sameEmaDisplayValues(a,b){if(!a||!b)return false;return EMA_PERIODS.eve
    if(!current(token)||!canWork())return false;
    const selectedRows=cachedRows.length?(sameSelectedSeries?candles:cachedRows):volatileRows;
    const matchingCachedEma=cachedEmaPayload&&selectedRows.length&&sameEmaSourceRows(selectedRows,cachedEmaPayload.rows,tf)?cachedEmaPayload:null;
+   const cachedEmaForDisplay=cachedEmaPayload&&displayRows.length&&sameEmaSourceRows(displayRows,cachedEmaPayload.rows,tf)?cachedEmaPayload:null;
    if(cachedRows.length){
     candles=sameSelectedSeries?candles:cachedRows;
     loadedKey=key;
@@ -899,14 +899,14 @@ function sameEmaDisplayValues(a,b){if(!a||!b)return false;return EMA_PERIODS.eve
    if(cachedRows.length){
     void (async()=>{
      try{
-      const cachedEma=matchingCachedEma&&sameEmaSourceRows(candles,displayRows,tf)?matchingCachedEma.values:null;
+      const cachedEma=cachedEmaForDisplay?.values||null;
       // Verify/rebuild in the background. A verified cache identical to the
       // displayed snapshot is a no-op: do not submit or repaint the chart again.
       const displayDB=await displayDBPromise;
       const verifiedEma=await loadOrRebuildEmaSeries(key,displayRows,cached,displayDB,cachedEma,true);
       if(!current(token)||!canWork()||loadedKey!==key||!sameEmaSourceRows(candles,displayRows,tf)||!verifiedEma)return;
       onState({status:"ema-cache-background-verified",key,candleCount:displayRows.length,source:"indexeddb"});
-      if(!matchingCachedEma||!sameEmaDisplayValues(matchingCachedEma.values,verifiedEma))
+      if(!cachedEmaForDisplay||!sameEmaDisplayValues(cachedEmaForDisplay.values,verifiedEma))
        render(candles,token,tf,verifiedEma,false,false);
      }catch(error){onState({symbol,contract:c,timeframe:tf,status:"ema-load-deferred",error:String(error?.message||error)})}
     })();
