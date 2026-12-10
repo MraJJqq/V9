@@ -618,11 +618,16 @@ test("EMA row signature detects persisted value corruption and rebuilds only aft
   const oldFetch = globalThis.fetch;
   globalThis.fetch = async () => response(rows);
   const events = [];
-  const controller = createGateKlineController({ instruments: [], isHidden: () => false, onState: state => events.push(state) });
+  let resolveInitialWrite;
+  const initialWrite = new Promise(resolve => { resolveInitialWrite = resolve; });
+  const controller = createGateKlineController({ instruments: [], isHidden: () => false, onState: state => {
+    events.push(state);
+    if (state.status === "realtime-write-verified") resolveInitialWrite(state);
+  }});
   try {
     await controller.select("SIM_EMA_ROW_SIGNATURE", contract, "1H");
     await controller.ingestRealtime(contract, "1H", rows);
-    await waitForState("realtime-write-verified");
+    await wait(initialWrite);
     const now = Date.now(), oldest = rows[0].t, probeSpan = 100 * hour, probeFrom = Math.max(0, oldest - probeSpan);
     const proof = {
       version: 2, seriesKey: key, timeframe: "1H", oldestTimestamp: oldest,
@@ -710,14 +715,21 @@ test("EMA row signature detects persisted value corruption and rebuilds only aft
 
 test("keeps multiple selected symbols in separate K-line cache series", async () => {
   const current = Math.floor(Date.now() / 3600000) * 3600;
-  const controller = createGateKlineController({ instruments: [], isHidden: () => false });
+  let resolveA, resolveB;
+  const writtenA = new Promise(resolve => { resolveA = resolve; });
+  const writtenB = new Promise(resolve => { resolveB = resolve; });
+  const controller = createGateKlineController({ instruments: [], isHidden: () => false, onState: state => {
+    if (state.status !== "realtime-write-verified") return;
+    if (state.key === "gate-usdt:SIM_SYMBOL_A_USDT:1H") resolveA(state);
+    if (state.key === "gate-usdt:SIM_SYMBOL_B_USDT:1H") resolveB(state);
+  }});
   try {
     await controller.select("SIM_SYMBOL_A", "SIM_SYMBOL_A_USDT", "1H");
     await controller.ingestRealtime("SIM_SYMBOL_A_USDT", "1H", [candle(current, 110)]);
-    await waitForState("realtime-write-verified");
+    await wait(writtenA);
     await controller.select("SIM_SYMBOL_B", "SIM_SYMBOL_B_USDT", "1H");
     await controller.ingestRealtime("SIM_SYMBOL_B_USDT", "1H", [candle(current, 220)]);
-    await waitForState("realtime-write-verified");
+    await wait(writtenB);
     const a = await readStore("candleRows", "gate-usdt:SIM_SYMBOL_A_USDT:1H|" + current);
     const b = await readStore("candleRows", "gate-usdt:SIM_SYMBOL_B_USDT:1H|" + current);
     assert.equal(a.c, 111);
