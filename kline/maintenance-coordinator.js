@@ -30,7 +30,7 @@ export function createKlineMaintenanceCoordinator({controller,backfill,isHidden=
     const backfillDue=resuming||reason==="integrity-mismatch"||!initialBackfillStarted;
     if(backfillDue){
       initialBackfillStarted=true;
-      backfillResult=await settle(()=>resuming?backfill.resume():backfill.requestFullScan(reason,targetKey));
+      backfillResult=await settle(()=>resuming?backfill.resume():backfill.requestFullScan(reason,targetKey||undefined));
     }else{
       backfillResult={status:"fulfilled",value:{skipped:true,reason:"no-backfill-trigger"}};
     }
