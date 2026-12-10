@@ -173,7 +173,7 @@ async function removeUnpairedTwoHourRowsUnlocked(marketDB,key,validTimes){
  });
  return removed;
 }
-async function removeUnpairedTwoHourRows(marketDB,key,validTimes){return withKlineSeriesLock(key,()=>removeUnpairedTwoHourRowsUnlocked(marketDB,key,validTimes))}
+async function removeUnpairedTwoHourRows(marketDB,key,validTimes){const removed=await withKlineSeriesLock(key,()=>removeUnpairedTwoHourRowsUnlocked(marketDB,key,validTimes));if(removed)await invalidateEmaCache(marketDB,key,"two-hour-unpaired-rows-removed");return removed}
 async function removeOpenTwoHourRowsUnlocked(marketDB,key){
  const currentHour=Math.floor(Date.now()/3600000)*3600;
  let removed=0;
@@ -187,7 +187,7 @@ async function removeOpenTwoHourRowsUnlocked(marketDB,key){
  });
  return removed;
 }
-async function removeOpenTwoHourRows(marketDB,key){return withKlineSeriesLock(key,()=>removeOpenTwoHourRowsUnlocked(marketDB,key))}
+async function removeOpenTwoHourRows(marketDB,key){const removed=await withKlineSeriesLock(key,()=>removeOpenTwoHourRowsUnlocked(marketDB,key));if(removed)await invalidateEmaCache(marketDB,key,"two-hour-open-bucket-removed");return removed}
 async function verifyTwoHourSources(plan,backDB,marketDB,emit,failed,onSeriesUpdated,forceCheck=false){
  const contracts=[...new Set(plan.map(task=>task.contract))];
  for(const contract of contracts){
