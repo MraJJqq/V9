@@ -251,19 +251,21 @@ test("independent backfill scans all five periods, preserves valid rows, and nev
   assert.ok(updated.some(item=>item.reason==="two-hour-unpaired-cleanup"),"2H cleanup must refresh the 2H EMA series");
   const callbacksAfterFirstRun=updated.length;
   const firstAuditMeta=await readOne("seriesMeta",seeded.key);
-  assert.equal(firstAuditMeta.fullHistoryGateVerifiedAt,undefined,"normal history pagination must not trigger a second full-history Gate download");
-  assert.equal(firstAuditMeta.fullHistoryGateAuditVersion,undefined,"routine completion must not require a separate full-history provenance audit");
+  let firstFullHistoryAuditAt=firstAuditMeta.fullHistoryGateVerifiedAt;
+  assert.ok(Number.isFinite(firstFullHistoryAuditAt),"a structural integrity mismatch must retain explicit full-history Gate verification");
+  assert.equal(firstAuditMeta.fullHistoryGateAuditVersion,2,"explicit integrity repair must persist its Gate audit version");
+  assert.equal((await readOne("seriesMeta","gate-usdt:SIM_USDT:1H")).fullHistoryGateAuditVersion,undefined,"a structurally valid 1H series must not receive a duplicate full-history audit");
   const auditedSeed=await readOne("candleRows",seeded.key+"|"+seeded.t);
-  assert.equal(auditedSeed._gateHistoryVerifiedAt,undefined,"normal Gate history pages do not need a second audit timestamp");
+  assert.equal(auditedSeed._gateHistoryVerifiedAt,firstFullHistoryAuditAt,"explicit integrity repair must persist the source verification timestamp");
   globalThis.window={indexedDB:globalThis.indexedDB};
   const diagnosticController=createGateKlineController({instruments:[{symbol:"SIM",gateContract:"SIM_USDT"}],isHidden:()=>true});
   try{
    const klineDiagnostics=await diagnosticController.exportDiagnostics();
    const auditedSeries=klineDiagnostics.series.find(item=>item.key===seeded.key);
    assert.ok(auditedSeries,"the audited series must appear in the cache report");
-   assert.equal(auditedSeries.fullHistoryGateVerifiedAt,null,"routine scans must not create a duplicate full-history Gate audit");
-   assert.equal(auditedSeries.sourceAuditFingerprintMatches,false,"the diagnostic must distinguish rows not covered by an explicit integrity audit");
-   assert.ok(auditedSeries.gateHistoryUnverifiedRows>0,"the diagnostic must report rows not covered by an explicit integrity audit");
+   assert.equal(auditedSeries.fullHistoryGateVerifiedAt,firstFullHistoryAuditAt);
+   assert.equal(auditedSeries.sourceAuditFingerprintMatches,true,"the diagnostic must match the explicit integrity audit fingerprint");
+   assert.equal(auditedSeries.gateHistoryUnverifiedRows,0,"all rows in the repaired series must be covered by its explicit audit");
   }finally{diagnosticController.destroy()}
   const verifyCallsBeforeRestart=verifyCalls;
   const staleMetaDB=await openMarketDB();
@@ -275,6 +277,7 @@ test("independent backfill scans all five periods, preserves valid rows, and nev
   const latestRequestsBeforeRestart=latestRequests;
   const restartEventOffset=events.length;
   await system.start("open");
+  assert.equal((await readOne("seriesMeta",seeded.key)).fullHistoryGateVerifiedAt,firstFullHistoryAuditAt,"routine startup must not repeat the explicit full-history audit");
   assert.equal(latestRequests,latestRequestsBeforeRestart,"backfill must not refetch latest OHLCV when the full local cache already contains the expected latest candle");
   const restartSkipped=new Set(events.slice(restartEventOffset).filter(x=>x.status==="backfill-series-scan-skipped").map(x=>x.timeframe));
   assert.equal(restartSkipped.size,0,"startup must inventory all completed series locally rather than trusting stale completion markers");
@@ -295,9 +298,9 @@ test("independent backfill scans all five periods, preserves valid rows, and nev
   assert.equal(resumedSkips.size,0,"page resume must inventory every completed series for local gaps and stale tails");
   const resumedScanned=new Set(events.slice(resumeEventOffset).filter(event=>event.status==="backfill-series-completed"||(event.status==="backfill-series-failed"&&event.retryPending===true)).map(event=>event.timeframe));
   assert.equal(resumedScanned.size,5,"page resume must recheck all five timeframe series locally");
-  assert.equal((await readOne("seriesMeta",seeded.key)).fullHistoryGateVerifiedAt,undefined,"routine patrols must not initiate a full-history Gate audit");
+  assert.equal((await readOne("seriesMeta",seeded.key)).fullHistoryGateVerifiedAt,firstFullHistoryAuditAt,"routine resume must not repeat the explicit full-history audit");
   await system.start();
-  assert.equal((await readOne("seriesMeta",seeded.key)).fullHistoryGateVerifiedAt,undefined,"repeated routine scans must not create full-history Gate audit metadata");
+  assert.equal((await readOne("seriesMeta",seeded.key)).fullHistoryGateVerifiedAt,firstFullHistoryAuditAt,"routine retries must not repeat the explicit full-history audit");
   const sourceCheck=events.find(x=>x.status==="backfill-two-hour-source-check");
   assert.equal(sourceCheck.verified,true,JSON.stringify(sourceCheck));
   assert.equal(sourceCheck.removedUnpairedRows,1,"stale incomplete 2H candle must be removed after complete 1H source verification");
