@@ -764,6 +764,27 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
  let displayedEmaKey=null;
  function render(rows,token=selection,tf=timeframe,emaValues=null,deferEma=false,preserveViewport=true){if(stopped||token!==selection||tf!==timeframe)return;void deferEma;if(loadedKey===keyOf(contract,tf)&&candles.length)rows=retainActiveRows(contract,tf,rows);const w=frame?.contentWindow;if(!w)return;const live=tf==="2H"?aggregate2HLive(twoHourHourly):[],displayRows=live.length?merge(rows.filter(row=>row.t!==live[0].t),live):rows,emaRows=emaCandlesForRender(rows,displayRows,live.length>0),hasEma=!!emaValues&&typeof emaValues==="object"&&!Array.isArray(emaValues),seriesKey=keyOf(contract,tf),sameEmaSeries=displayedEmaKey===seriesKey,preserveExisting=!hasEma&&sameEmaSeries;w.setCandles?.(displayRows,{preserveViewport});if(hasEma){w.setVegasEmaCandles?.(emaRows,emaValues,false);displayedEmaKey=seriesKey}else{if(!sameEmaSeries){w.setVegasEmaCandles?.([],{},false);displayedEmaKey=seriesKey}w.setVegasEmaCandles?.(emaRows,null,preserveExisting)}w.setHistoryStatus?.(symbol,displayRows.length,complete,complete?"ready":"loading","",tf)}
  function current(token=selection){return !stopped&&token===selection}
+ const realtimeLatestTimestamp=new Map(),realtimeSeedJobs=new Map();
+ async function detectRealtimeGap(c,tf,key,rows){
+  if(!["1H","4H","8H"].includes(tf)||!rows.length)return;
+  let previous=realtimeLatestTimestamp.get(key);
+  if(previous===undefined){
+   let seed=realtimeSeedJobs.get(key);
+   if(!seed){
+    seed=read(key).then(snapshot=>normalize(snapshot.candles||[],tf).at(-1)?.t??null).finally(()=>realtimeSeedJobs.delete(key));
+    realtimeSeedJobs.set(key,seed);
+   }
+   previous=await seed;
+  }
+  const step=MS[tf]/1000;
+  for(const row of rows){
+   if(previous!==null&&previous!==undefined&&row.t>previous+step){
+    onState({status:"realtime-gap-detected",key,contract:c,timeframe:tf,missingFrom:previous+step,missingTo:row.t-step,source:"websocket-timestamp-continuity"});
+   }
+   if(previous===null||row.t>previous)previous=row.t;
+  }
+  if(previous!==null&&previous!==undefined)realtimeLatestTimestamp.set(key,previous);
+ }
  async function ingestRealtime(nextContract,tf,rawRows){
   if(stopped||!canWork()||!nextContract||!["1H","4H","8H","D"].includes(tf))return false;
   // Gate WS exposes a native 1d feed without a timezone selector. Use its updates
@@ -786,6 +807,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    twoHourHourly=merge(twoHourHourly,incoming).slice(-12);
    if(loadedKey===keyOf(nextContract,timeframe)&&candles.length)render(candles,selection,timeframe,null,false,true);
   }
+  void detectRealtimeGap(nextContract,tf,key,incoming);
   scheduleWrite(key,incoming,false,"websocket-global-update");
   return true;
  }
