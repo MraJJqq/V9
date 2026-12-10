@@ -777,6 +777,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   return [...byTime.values()].sort((a,b)=>a.t-b.t);
  }
  let displayedEmaKey=null;
+function sameEmaDisplayValues(a,b){if(!a||!b)return false;return EMA_PERIODS.every(period=>{const left=a[String(period)]??a[period],right=b[String(period)]??b[period];return Array.isArray(left)&&Array.isArray(right)&&left.length===right.length&&left.every((value,index)=>value===right[index])})}
  function render(rows,token=selection,tf=timeframe,emaValues=null,deferEma=false,preserveViewport=true){if(stopped||token!==selection||tf!==timeframe)return;void deferEma;if(loadedKey===keyOf(contract,tf)&&candles.length)rows=retainActiveRows(contract,tf,rows);const w=frame?.contentWindow;if(!w)return;const live=tf==="2H"?aggregate2HLive(twoHourHourly):[],displayRows=live.length?merge(rows.filter(row=>row.t!==live[0].t),live):rows,emaRows=emaCandlesForRender(rows,displayRows,live.length>0),hasEma=!!emaValues&&typeof emaValues==="object"&&!Array.isArray(emaValues),seriesKey=keyOf(contract,tf),sameEmaSeries=displayedEmaKey===seriesKey,preserveExisting=!hasEma&&sameEmaSeries;w.setCandles?.(displayRows,{preserveViewport});if(hasEma){w.setVegasEmaCandles?.(emaRows,emaValues,false);displayedEmaKey=seriesKey}else{if(!sameEmaSeries){w.setVegasEmaCandles?.([],{},false);displayedEmaKey=seriesKey}w.setVegasEmaCandles?.(emaRows,null,preserveExisting)}w.setHistoryStatus?.(symbol,displayRows.length,complete,complete?"ready":"loading","",tf)}
  function current(token=selection){return !stopped&&token===selection}
  async function refreshNativeDaily(nextContract){
@@ -862,20 +863,11 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   selection++;const token=selection;twoHourHourly=[];symbol=nextSymbol;contract=c;timeframe=tf;complete=sameSelectedSeries?previousComplete:false;
   frame?.contentWindow?.migrateLegacyViewportKey?.(key);
   try{
-   // Start EMA cache retrieval before awaiting the independent K-line cache read.
+   // Read the independent EMA cache in parallel, but stage it until the matching
+   // K-line cache snapshot is ready. Both layers are then submitted in one render turn.
    const cachedEmaPromise=readEmaDisplayCacheForSelection(key,{getDB,getHotSeries});
-   let earlyEma=null;
    if(displayedEmaKey!==key){frame?.contentWindow?.setVegasEmaCandles?.([],{},false);displayedEmaKey=key}
    const volatileRows=merge(memoryCache.get(key)?.candles||[]);
-   void cachedEmaPromise.then(payload=>{
-    if(!payload||!current(token)||!canWork())return;
-    const activeRows=loadedKey===key&&candles.length?candles:volatileRows;
-    if(activeRows.length&&!sameEmaSourceRows(activeRows,payload.rows,tf))return;
-    frame?.contentWindow?.setVegasEmaCandles?.(payload.rows,payload.values,false);
-    displayedEmaKey=key;earlyEma=payload;
-    onState({status:"ema-cache-display-ready",key,candleCount:payload.rows.length,source:payload.source,independent:true});
-   }).catch(error=>onState({symbol,contract:c,timeframe:tf,status:"ema-load-deferred",error:String(error?.message||error)}));
-   if(volatileRows.length){candles=volatileRows;loadedKey=key;complete=false;render(candles,token,tf,null,false,false)}
    // Keep the currently painted series intact while the selected series is read from IndexedDB.
    // A confirmed empty cache is cleared only after that read completes.
    // IndexedDB is the durable cache and is merged with any newer volatile updates when ready.
@@ -883,20 +875,23 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    const cachedRows=Array.isArray(cached.candles)?cached.candles:[];
    const displayRows=cachedRows;
    const displayDBPromise=displayRows.length?getDB():Promise.resolve(null);
+   const cachedEmaPayload=await cachedEmaPromise;
+   if(!current(token)||!canWork())return false;
    const selectedRows=cachedRows.length?(sameSelectedSeries?candles:cachedRows):volatileRows;
-   if(earlyEma&&selectedRows.length&&!sameEmaSourceRows(selectedRows,earlyEma.rows,tf)){
-    frame?.contentWindow?.setVegasEmaCandles?.([],{},false);earlyEma=null;displayedEmaKey=key;
-   }
+   const matchingCachedEma=cachedEmaPayload&&selectedRows.length&&sameEmaSourceRows(selectedRows,cachedEmaPayload.rows,tf)?cachedEmaPayload:null;
    if(cachedRows.length){
     candles=sameSelectedSeries?candles:cachedRows;
     loadedKey=key;
-   }else if(!sameSelectedSeries&&!volatileRows.length){
+   }else if(volatileRows.length){
+    candles=volatileRows;loadedKey=key;
+   }else if(!sameSelectedSeries){
     candles=[];loadedKey=key;complete=false;
-    render([],token,tf,null,false,false);
    }
    complete=cachedRows.length?isHistorySnapshotVerified(cached,cachedRows,tf):(sameSelectedSeries?previousComplete:false);
    onState({symbol,contract,timeframe,count:cachedRows.length,historyComplete:complete,status:"cache-loaded"});
-   if(cachedRows.length)render(candles,token,tf,null,false,false);
+   if(candles.length)render(candles,token,tf,matchingCachedEma?.values||null,false,false);
+   else render([],token,tf,null,false,false);
+   if(matchingCachedEma)onState({status:"ema-cache-display-ready",key,candleCount:matchingCachedEma.rows.length,source:matchingCachedEma.source,independent:true});
 
    // EMA cache is read in parallel with the K-line cache; verification or repair never
    // blocks the first paint or the live subscription path.
@@ -904,14 +899,15 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    if(cachedRows.length){
     void (async()=>{
      try{
-      const cachedEmaPayload=await cachedEmaPromise;
-      const cachedEma=cachedEmaPayload&&sameEmaSourceRows(candles,displayRows,tf)?cachedEmaPayload.values:null;
-      // Full signatures, source compatibility and rebuilds run after independent cache display.
+      const cachedEma=matchingCachedEma&&sameEmaSourceRows(candles,displayRows,tf)?matchingCachedEma.values:null;
+      // Verify/rebuild in the background. A verified cache identical to the
+      // displayed snapshot is a no-op: do not submit or repaint the chart again.
       const displayDB=await displayDBPromise;
       const verifiedEma=await loadOrRebuildEmaSeries(key,displayRows,cached,displayDB,cachedEma,true);
       if(!current(token)||!canWork()||loadedKey!==key||!sameEmaSourceRows(candles,displayRows,tf)||!verifiedEma)return;
       onState({status:"ema-cache-background-verified",key,candleCount:displayRows.length,source:"indexeddb"});
-      render(candles,token,tf,verifiedEma,false,false);
+      if(!matchingCachedEma||!sameEmaDisplayValues(matchingCachedEma.values,verifiedEma))
+       render(candles,token,tf,verifiedEma,false,false);
      }catch(error){onState({symbol,contract:c,timeframe:tf,status:"ema-load-deferred",error:String(error?.message||error)})}
     })();
    }
