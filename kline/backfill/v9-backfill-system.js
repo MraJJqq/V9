@@ -269,7 +269,7 @@ function hasVerifiedCompletedHistory(task,meta,key,tf){
 }
 
 export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUpdated=()=>{},verifySeries=async()=>true,isHidden=()=>document.hidden}={}){
- let stopped=false,running=false,paused=false,runPromise=null,abort=null,retryTimer=0,retryAt=0,lockTimer=0,leaseLost=false,engineAttempt=0,rerunRequested=false,rerunTargetKey=null;
+ let stopped=false,running=false,paused=false,runPromise=null,abort=null,retryTimer=0,retryAt=0,lockTimer=0,leaseLost=false,engineAttempt=0,rerunRequested=false,rerunTargetKey=null,rerunAllTargets=false;
  const canSchedule=()=>!stopped&&!paused&&!isHidden();
  function clearRetry(){if(retryTimer){clearTimeout(retryTimer);retryTimer=0}retryAt=0}
  function scheduleRetry(delay){
@@ -319,7 +319,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
    ...(preserveVerifiedHistory?{}:{historyComplete:false,latestGapStatus:"pending"}),
    requestStatus:"backfill-running"
   });
-  // The update engine owns routine latest OHLCV refresh. Backfill only fetches a tail when this device lacks the expected latest candle.
+  // Realtime subscription owns routine OHLCV updates. Backfill fetches a tail only when the cache lacks the expected latest candle.
   const latestCoveragePresent=rows.length>0&&rows.at(-1).t>=expectedLatestCandleTimestamp(tf);
   const latest=latestCoveragePresent?[]:await fetchRows(contract,tf,abort.signal,undefined,undefined,rows.length?3:PAGE,"latest");
   rows=merge(rows,latest);if(latest.length)await stageAndMerge(backDB,marketDB,key,tf,latest);
@@ -559,12 +559,12 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
       if(lockTimer){clearInterval(lockTimer);lockTimer=0}
       if(lease&&backDB)try{await releaseLease(backDB,owner)}catch(_){}
       backDB?.close();marketDB?.close();running=false;abort=null;runPromise=null;
-      if(rerunRequested&&canSchedule()){const rerunKey=rerunTargetKey;rerunRequested=false;rerunTargetKey=null;queueMicrotask(()=>{if(canSchedule())void start("integrity-mismatch",rerunKey)})}
+      if(rerunRequested&&canSchedule()){const rerunKey=rerunAllTargets?null:rerunTargetKey;rerunRequested=false;rerunTargetKey=null;rerunAllTargets=false;queueMicrotask(()=>{if(canSchedule())void start("integrity-mismatch",rerunKey)})}
       if(leaseLost&&canSchedule())scheduleRetry(30000);
      }
   })();return runPromise;
  }
- function requestFullScan(reason="scheduled",targetKey=null){if(!canSchedule())return runPromise;if(running){if(reason==="integrity-mismatch"){rerunRequested=true;rerunTargetKey=targetKey||rerunTargetKey}return runPromise}return start(reason,targetKey)}
+ function requestFullScan(reason="scheduled",targetKey=null){if(!canSchedule())return runPromise;if(running){if(reason==="integrity-mismatch"){rerunRequested=true;if(!targetKey)rerunAllTargets=true;else if(!rerunAllTargets){if(rerunTargetKey===null)rerunTargetKey=targetKey;else if(rerunTargetKey!==targetKey){rerunTargetKey=null;rerunAllTargets=true}}}return runPromise}return start(reason,targetKey)}
  async function exportDiagnostics(){
   const db=await openBackfillDB();try{
    const [tasks,staged,lease]=await Promise.all([readAll(db,TASKS,null),readAll(db,STAGING,null),readOne(db,LOCKS,"global")]);
