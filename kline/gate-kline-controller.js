@@ -726,11 +726,13 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   }finally{requestControllers.delete(controller)}
  }
  async function latestDailyUtc8(c,n=3){const u=API+"/candlesticks?contract="+encodeURIComponent(c)+"&interval=1d&limit="+n+"&timezone=utc8";return merge(await request(u,"D","latest",keyOf(c,"D")))}
- const dailyRefreshJobs=new Map();
+ const dailyRefreshJobs=new Map(),dailyRefreshLastAt=new Map();
  async function refreshDailyUtc8(c){
   if(stopped||!canWork()||!c)return false;
   const key=keyOf(c,"D");
   if(dailyRefreshJobs.has(key))return dailyRefreshJobs.get(key);
+  if(Date.now()-(dailyRefreshLastAt.get(key)||0)<1000)return false;
+  dailyRefreshLastAt.set(key,Date.now());
   const job=(async()=>{
    const incoming=await latestDailyUtc8(c);
    if(!incoming.length)throw new Error("Gate UTC+8 daily candle request returned no valid rows");
