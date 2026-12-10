@@ -210,7 +210,7 @@ if "discardedLegacyArray" not in controller:
 # Static CSS/JS entry resources use explicit per-system cache tokens.
 STATIC_ASSET_VERSION = "v9-static-20261210-01"
 KLINE_SYNC_VERSION = "v9-local-kline-20261207-01"
-CONTROLLER_SYNC_VERSION = "v9-global-subscription-20261210-1"
+CONTROLLER_SYNC_VERSION = "v9-cache-first-native-d-20261210-1"
 APP_UPDATE_VERSION = "v9-20261210-01"
 CARDS_PAUSED_VERSION = "v9-cards-paused-20261209-01"
 static_versions = set()
@@ -238,6 +238,11 @@ if f'gate-kline-controller.js?v={CONTROLLER_SYNC_VERSION}' not in runtime_source
 backfill_source = (ROOT / "kline/backfill/v9-backfill-system.js").read_text(encoding="utf-8")
 if f'gate-kline-controller.js?v={CONTROLLER_SYNC_VERSION}' not in backfill_source:
     fail("backfill engine imports a stale Gate K-line controller module")
+websocket_source = (ROOT / "kline/gate-websocket-subscriptions.js").read_text(encoding="utf-8")
+if '["1d","D"]' not in websocket_source or "websocket-hourly-daily-aggregation" in controller:
+    fail("native D must subscribe to Gate 1d and must never be synthesized from 1H updates")
+if "await Promise.all([read(key),getDB()])" not in controller:
+    fail("K-line selection must read the selected durable cache before clearing the previous display")
 if f'kline-rotation-pause.js?v={KLINE_SYNC_VERSION}' not in runtime_source:
     fail("independent K-line rotation pause controller is not imported")
 pause_controller = (ROOT / "modules/kline-rotation-pause.js").read_text(encoding="utf-8")
