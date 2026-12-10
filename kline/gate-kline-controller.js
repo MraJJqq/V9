@@ -736,8 +736,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    if(!fresh.length)throw new Error("Gate native UTC+8 daily candle request returned empty");
    if(!canWork())return false;
    await write(key,fresh,false,"daily-native-rest-update");
-   const snapshot=await read(key),rows=normalize(snapshot.candles||[],"D");
-   const emaResult=await updateEmaCache(key,rows);
+   const emaResult=await updateEmaCache(key,fresh),snapshot=emaResult.snapshot||await read(key),rows=normalize(snapshot.candles||[],"D");
    if(emaResult.status==="failed")throw new Error("Daily EMA cache update failed after native REST refresh");
    if(contract===nextContract&&timeframe==="D"&&canWork()){
     candles=retainActiveRows(nextContract,"D",rows);loadedKey=key;
