@@ -452,14 +452,14 @@ test("cache integrity mismatches request a serialized full-history patrol", asyn
   assert.match(runtime, /status==="cache-integrity-mismatch"\|\|s\.status==="realtime-write-verification-failed"\|\|s\.status==="ema-cache-write-failed"/);
   assert.match(runtime, /function runKlineMaintenance\(\)\{[^}]*maintenance\.run\(\)/);
   assert.match(backfill, /function requestFullScan\(reason="scheduled",targetKey=null\)[\s\S]*?reason==="integrity-mismatch"\|\|reason==="websocket-reconnect"\|\|reason==="manual-refresh"/);
-  assert.match(backfill, /if\(rerunRequested&&canSchedule\(\)\)\{const rerunKey=rerunTargetKey;rerunRequested=false;rerunTargetKey=null;queueMicrotask/);
+  assert.match(backfill, /if\(rerunRequested&&canSchedule\(\)\)\{const rerunKey=rerunTargetKey,nextReason=rerunReason;rerunRequested=false;rerunTargetKey=null;rerunReason="manual-refresh";queueMicrotask/);
 });
  
 test("five-minute timer refreshes card quotes only while K-line maintenance remains startup/resume driven", async () => {
   const runtime = await source("modules/v9-runtime.js");
   const backfill = await source("kline/backfill/v9-backfill-system.js");
   const html = await source("index.html");
-  assert.match(html, /modules\/v9-runtime\.js\?v=v9-20261210-03/);
+  assert.match(html, /modules\/v9-runtime\.js\?v=v9-20261210-06/);
   const timer = runtime.slice(runtime.indexOf("function startForegroundTimers()"), runtime.indexOf("function stopForegroundTimers()"));
   assert.doesNotMatch(timer, /runKlineMaintenance\(\)/);
   assert.match(runtime, /selectSymbol\(sessionQueue\[logoIndex\]\.symbol\);runKlineMaintenance\(\)/);
