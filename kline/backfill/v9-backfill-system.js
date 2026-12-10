@@ -484,7 +484,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
     for(const task of plan){
      if(targetKey&&task.key!==targetKey)continue;
      const prev=old.get(task.key),meta=await readOne(marketDB,META,task.key);
-     const fullInventoryPass=reason==="open"||reason==="resume"||reason==="websocket-reconnect"||reason==="integrity-mismatch";
+     const fullInventoryPass=reason==="open"||reason==="resume"||reason==="websocket-reconnect"||reason==="integrity-mismatch"||reason==="manual-refresh";
      if(!fullInventoryPass&&hasVerifiedCompletedHistory(prev,meta,task.key,task.timeframe)){
       emit({status:"backfill-series-scan-skipped",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,key:task.key,reason:"completed-history-proof-valid"});
       continue;
