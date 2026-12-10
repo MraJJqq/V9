@@ -347,13 +347,13 @@ async function readEmaDisplayCache(key,rows,db){
    finished=true;
    if(!meta||meta.version!==EMA_VERSION||meta.valid!==true||!hasCurrentEmaPeriods(meta)||
       meta.candleCount!==rows.length||meta.oldestTimestamp!==rows[0].t||meta.newestTimestamp!==rows[rows.length-1].t||
-      !Array.isArray(records)||records.length!==rows.length||findCandleGaps(rows,tf).length)return resolve(null);
+      !isEmaCacheMetadataCompatible(meta,rows,tf)||!Array.isArray(records)||records.length!==rows.length)return resolve(null);
    records.sort((a,b)=>a.t-b.t);
    const values=Object.fromEntries(EMA_PERIODS.map(period=>[String(period),[]]));
    for(let i=0;i<rows.length;i++){
     const candle=rows[i],record=records[i];
     if(record?.id!==key+"|"+candle.t||record?.series!==key||record?.t!==candle.t||
-       (isClosedCandle(candle,tf)&&record?.sourceClose!==candle.c))return resolve(null);
+       (isClosedCandle(candle,tf)&&record?.sourceClose!==candle.c)||record?.valueSignature!==emaRecordSignature(record))return resolve(null);
     for(const period of EMA_PERIODS){
      const value=record["e"+period],closedIndex=isClosedCandle(candle,tf)?i:i-1,shouldExist=closedIndex>=period-1;
      if(shouldExist?!(Number.isFinite(value)&&value>0):value!==null)return resolve(null);
