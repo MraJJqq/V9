@@ -359,6 +359,7 @@ async function readEmaDisplayCache(key,rows,db){
      values[String(period)].push(shouldExist?value:null);
     }
    }
+   setHotEma(key,rows,values);
    resolve(values);
   };
   try{tx=db.transaction([EMA_STORE,META_STORE],"readonly")}catch(_){resolve(null);return}
