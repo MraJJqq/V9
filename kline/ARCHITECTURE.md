@@ -17,7 +17,7 @@ Cache storage, normalization, validation, locks, retry persistence, connection r
 | 2H | Derived from complete 1H source bars | No unsupported native 2h subscription and no separate REST latest poll |
 | 4H | Gate futures WebSocket native 4h | Direct subscription |
 | 8H | Gate futures WebSocket native 8h | Direct subscription |
-| D | Gate native daily candle with UTC+8 boundary | A WS 1d message may be accepted only after its timestamp boundary and OHLCV semantics are proven identical to the existing UTC+8 daily series. Until proven, preserve the UTC+8 REST adapter; do not relabel UTC0 candles or shift timestamps. |
+| D | Gate native daily candle with UTC+8 boundary | The WS 1d message is currently only a trigger; its OHLCV is not persisted. The shared D adapter fetches Gate REST with `timezone=utc8` until WebSocket boundary equivalence is proven. Do not relabel UTC0 candles or shift timestamps. |
 
 The D adapter must use the same normalization, validation, cache merge, display, and EMA handoff as the other periods. Its source-specific transport is an adapter detail, not a third system.
 
