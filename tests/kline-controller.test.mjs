@@ -994,7 +994,7 @@ test("select retains the previous painted series until the selected IndexedDB ca
   "an empty K-line paint may happen only after the selected cache read confirms the series is empty");
  assert.ok(cachedPaint>cacheRead&&backgroundDbWait>cachedPaint,
   "selected K-line cache paint must complete before awaiting the independent EMA database read");
-  assert.match(body,/const cachedEmaPromise=readEmaDisplayCacheForSelection\\(key,\\{getDB,getHotSeries\\}\\)/);
+  assert.match(body,/const cachedEmaPromise=readEmaDisplayCacheForSelection\(key,\{getDB,getHotSeries\}\)/);
   assert.ok(body.indexOf("const cachedEmaPromise=")<cacheRead, "EMA cache retrieval must start before awaiting the selected K-line cache");
   assert.ok(body.indexOf("const cachedEmaPayload=await cachedEmaPromise")<body.indexOf("const displayDB=await displayDBPromise"), "cached EMA must be available before background verification waits for IndexedDB");
  assert.doesNotMatch(body.slice(0,cacheRead),/candles=\[\]\s*;\s*loadedKey=/,
