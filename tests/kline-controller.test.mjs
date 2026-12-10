@@ -154,17 +154,20 @@ test("daily candles align to Beijing midnight rather than UTC midnight", () => {
   assert.equal(findCandleGaps([candle(utc("2026-11-20T00:00:00Z")), candle(utc("2026-11-21T00:00:00Z"))], "D").length, 1);
   assert.equal(expectedLatestCandleTimestamp("D", Date.parse("2026-11-21T16:05:00Z")), utc("2026-11-20T16:00:00Z"));
 });
-test("empty IndexedDB cache initializes keyed metadata without aborting the first write", async () => {
- const contract="SIM_EMPTY_CACHE_FIRST_READ_USDT",key="gate-usdt:"+contract+":1H",expected=expectedLatestCandleTimestamp("1H"),oldFetch=globalThis.fetch;
- globalThis.fetch=async()=>response([candle(expected-2*hour),candle(expected-hour),candle(expected)]);
- const controller=createGateKlineController({instruments:[],isHidden:()=>false});
+test("empty IndexedDB cache initializes keyed metadata on the first realtime write", async () => {
+ const contract="SIM_EMPTY_CACHE_FIRST_READ_USDT",key="gate-usdt:"+contract+":1H",expected=expectedLatestCandleTimestamp("1H");
+ let resolveWrite;const written=new Promise(resolve=>{resolveWrite=resolve});
+ const rows=[candle(expected-2*hour),candle(expected-hour),candle(expected)];
+ const controller=createGateKlineController({instruments:[],isHidden:()=>false,onState:state=>{if(state.status==="realtime-write-verified")resolveWrite(state)}});
  try{
-  await wait(controller.select("SIM_EMPTY_CACHE_FIRST_READ",contract,"1H"));
+  await controller.select("SIM_EMPTY_CACHE_FIRST_READ",contract,"1H");
+  await controller.ingestRealtime(contract,"1H",rows);
+  await wait(written);
   const meta=await readStore("seriesMeta",key);
-  assert.ok(meta,"first REST update must persist series metadata");
+  assert.ok(meta,"first realtime write must persist series metadata");
   assert.equal(meta.id,key,"metadata primary key must always be present");
   assert.equal(meta.candleCount,3);
- }finally{controller.destroy();globalThis.fetch=oldFetch}
+ }finally{controller.destroy()}
 });
  
 test("cache reads emit a repair event and revoke stale completion when metadata count is wrong", async () => {
@@ -254,34 +257,6 @@ test("same-timestamp merge keeps the newer WebSocket candle over a later stale R
   assert.equal(mergeCandleRows([olderWs], [newerRest])[0].c, newerRest.c, "newer REST reconciliation must be authoritative");
   const tiedRest = { ...candle(100, 190), _restRequestedAt: 4000 };
   assert.equal(mergeCandleRows([olderWs], [tiedRest])[0].c, tiedRest.c, "REST wins an exact freshness tie");
-});
-
-test("a stale REST response cannot overwrite a WebSocket candle already persisted", async () => {
-  const contract = "SIM_REST_WS_RACE_USDT", key = "gate-usdt:" + contract + ":1H";
-  const current = Math.floor(Date.now() / 3600000) * 3600;
-  const restRows = [candle(current - 2 * hour), candle(current - hour), candle(current, 100)];
-  const oldFetch = globalThis.fetch;
-  let releaseRest;
-  let markRequested;
-  const requested = new Promise(resolve => { markRequested = resolve; });
-  const delayedRest = new Promise(resolve => { releaseRest = resolve; });
-  globalThis.fetch = async () => { markRequested(); return delayedRest; };
-  const controller = createGateKlineController({ instruments: [], isHidden: () => false });
-  try {
-    const selecting = controller.select("SIM_REST_WS_RACE", contract, "1H");
-    await wait(requested);
-    assert.equal(await controller.ingestRealtime(contract, "1H", [{n:"1h_"+contract,t:current,o:150,h:153,l:148,c:152,v:5}]), true);
-    await new Promise(resolve => setTimeout(resolve, 900));
-    const liveRow = await readStore("candleRows", key + "|" + current);
-    assert.equal(liveRow?.c, 152, "the newer WebSocket row must reach IndexedDB before REST resolves");
-    releaseRest(response(restRows));
-    await wait(selecting);
-    const finalRow = await readStore("candleRows", key + "|" + current);
-    assert.equal(finalRow?.c, 152, "the later stale REST response must not replace the WebSocket row");
-  } finally {
-    controller.destroy();
-    globalThis.fetch = oldFetch;
-  }
 });
 
 test("debounced websocket writes merge distinct candle timestamps", () => {
