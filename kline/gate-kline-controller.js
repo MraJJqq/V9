@@ -1137,6 +1137,14 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
  }
  async function ingestRealtime(nextContract,tf,rawRows){
   if(stopped||!canWork()||!nextContract||!["1H","4H","8H","D"].includes(tf))return false;
+  // Gate WS exposes a native 1d feed without a timezone selector. Use its updates
+  // as a realtime trigger, then fetch the native UTC+8 daily candle via REST;
+  // never relabel a UTC0 daily OHLCV bar as a UTC+8 candle.
+  if(tf==="D"){
+   const token=contract===nextContract&&timeframe==="D"?selection:null;
+   void updateLatest(nextContract,"D",token,false).catch(error=>onState({contract:nextContract,timeframe:"D",status:"daily-native-refresh-failed",error:String(error?.message||error)}));
+   return true;
+  }
   const normalized=normalize(rawRows,tf);
   if(!normalized.length)return false;
   const receivedAt=sourceTimestamp(),incoming=normalized.map(row=>({...row,_wsReceivedAt:receivedAt}));
