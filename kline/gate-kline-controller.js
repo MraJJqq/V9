@@ -889,7 +889,15 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
      if(!hasLatestCoverage(persistedRows,tf)||findCandleGaps(persistedRows,tf).length||!areCandleSeriesEqual(persistedRows,repaired,tf)){
       throw new Error("Persisted latest K-line verification failed");
      }
-     const emaResult=await updateEmaCache(key,persistedRows);if(emaResult.status==="failed")throw new Error("Latest REST K-line EMA cache verification failed");const db=await getDB(),verifiedEma=emaResult.updated&&db?await verifyLatestEma(key,persistedRows,db):null;if(emaResult.updated&&!verifiedEma)throw new Error("Latest REST K-line EMA cache verification failed");latestCheckedAt.set(key,Date.now());failed.delete(key);retryAttempts.delete(key);retryDueAt.delete(key);try{await clearRepairTask(key)}catch(error){onState({status:"repair-task-cleanup-failed",key,error:String(error?.message||error)})}
+     const emaResult=await updateEmaCache(key,persistedRows);
+     if(emaResult.status==="failed"){
+      const fallback=await read(key);
+      if(fallback.cacheMode!=="memory")throw new Error("Latest K-line was saved but EMA persistence failed");
+      if(isActive(c,tf)&&current(token)){candles=retainActiveRows(c,tf,fallback.candles||persistedRows);loadedKey=key;render(candles,token,tf,null);}
+      onState({symbol,contract:c,timeframe:tf,count:persistedRows.length,status:"latest-gap-repaired",cacheMode:"memory",durable:false,emaVerified:false,repairPending:true});
+      return true;
+     }
+     const db=await getDB(),verifiedEma=emaResult.updated&&db?await verifyLatestEma(key,persistedRows,db):null;if(emaResult.updated&&!verifiedEma)throw new Error("Latest REST K-line EMA cache verification failed");latestCheckedAt.set(key,Date.now());failed.delete(key);retryAttempts.delete(key);retryDueAt.delete(key);try{await clearRepairTask(key)}catch(error){onState({status:"repair-task-cleanup-failed",key,error:String(error?.message||error)})}
      if(isActive(c,tf)&&current(token)){
       candles=retainActiveRows(c,tf,persistedRows);loadedKey=key;complete=isHistorySnapshotVerified(persisted,persistedRows,tf);
       render(candles,token,tf,verifiedEma||null);
@@ -902,7 +910,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
      await write(key,[],cached.historyBoundaryReached===true,"history-gap-pending",message);
      try{await persistRepairTask(key,message,attempt)}catch(persistError){onState({status:"repair-task-persist-failed",key,error:String(persistError?.message||persistError)})}
      scheduleLatestRepairRetry();
-     if(isActive(c,tf)&&current(token))onState({symbol,contract:c,timeframe:tf,status:"latest-refresh-failed",error:message});
+     if(isActive(c,tf)&&current(token))onState({symbol,contract:c,timeframe:tf,status:"history-gap-pending",error:message});
      return false;
     }
     onState({symbol,contract:c,timeframe:tf,count:merged.length,historyComplete:complete,status:"latest-data-updated"});
