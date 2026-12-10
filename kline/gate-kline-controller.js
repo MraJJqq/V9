@@ -896,7 +896,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     if(!current(token)||!canWork())return false;
     twoHourHourly=merge(oneSnapshot.candles||[]).slice(-12);
    }
-   if(tf==="D"&&displayDB)void restoreEmaRepairTasks().catch(error=>onState({status:"ema-repair-task-recovery-failed",error:String(error?.message||error)}));
+   void restoreEmaRepairTasks().catch(error=>onState({status:"ema-repair-task-recovery-failed",error:String(error?.message||error)}));
    if(!current(token)||!canWork())return false;
    return loadedKey===key&&candles.length>0;
   }catch(e){
