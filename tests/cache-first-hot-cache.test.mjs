@@ -1,0 +1,27 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+
+test("K-line series reads use a bounded LRU hot cache before IndexedDB", async () => {
+  const source = await readFile(new URL("../kline/gate-kline-controller.js", import.meta.url), "utf8");
+  assert.match(source, /const hotSeriesCache=new Map\(\),HOT_SERIES_LIMIT=8/);
+  assert.match(source, /const hot=getHotSeries\(key\);if\(hot\)return hot;/);
+  assert.match(source, /setHotSeries\(key,result\)/);
+  assert.match(source, /while\(hotSeriesCache\.size>HOT_SERIES_LIMIT\)/);
+});
+
+test("K-line writes refresh local hot rows and broadcast cross-tab invalidation", async () => {
+  const source = await readFile(new URL("../kline/gate-kline-controller.js", import.meta.url), "utf8");
+  assert.match(source, /const updatedRows=merge\(hot\.candles\|\|\[\],rows\)/);
+  assert.match(source, /hotCacheChannel\?\.postMessage\(\{key\}\)/);
+  assert.match(source, /hotCacheChannel\.onmessage=event=>\{const key=event\.data\?\.key;[\s\S]*?hotSeriesCache\.delete\(key\)/);
+});
+
+test("EMA display values are reused only for an unchanged source signature", async () => {
+  const source = await readFile(new URL("../kline/gate-kline-controller.js", import.meta.url), "utf8");
+  assert.match(source, /const EMA_DISPLAY_HOT_CACHE=new Map\(\)/);
+  assert.match(source, /entry\.signature!==emaSourceSignature\(rows\)/);
+  assert.match(source, /const hot=getHotEma\(key,rows\);if\(hot\)return hot;/);
+  assert.match(source, /setHotEma\(key,rows,values\)/);
+  assert.match(source, /EMA_DISPLAY_HOT_CACHE\.delete\(key\)/);
+});
