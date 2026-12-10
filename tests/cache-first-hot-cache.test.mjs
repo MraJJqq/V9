@@ -15,6 +15,8 @@ test("K-line writes refresh local hot rows and broadcast cross-tab invalidation"
   assert.match(source, /const updatedRows=merge\(hot\.candles\|\|\[\],rows\)/);
   assert.match(source, /hotCacheChannel\?\.postMessage\(\{key\}\)/);
   assert.match(source, /hotCacheChannel\.onmessage=event=>\{const key=event\.data\?\.key;[\s\S]*?hotSeriesCache\.delete\(key\)/);
+  assert.match(source, /function destroy\(\)[\s\S]*?hotCacheChannel\?\.close\(\)/, "controller teardown must close its BroadcastChannel");
+  assert.match(source, /function broadcastHotCacheInvalidation\(key\)\{try\{hotCacheChannel\?\.postMessage\(\{key\}\)\}catch\(_\)\{\}\}/);
 });
 
 test("EMA display values are reused only for an unchanged source signature", async () => {
