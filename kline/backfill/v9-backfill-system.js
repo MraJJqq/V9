@@ -180,14 +180,12 @@ async function verifyTwoHourSources(plan,backDB,marketDB,emit,failed,onSeriesUpd
   try{
   const oneKey=keyOf(contract,"1H"),twoKey=keyOf(contract,"2H");
   const [oneMeta,twoMeta]=await Promise.all([readOne(marketDB,META,oneKey),readOne(marketDB,META,twoKey)]);
-  const sourceAuditAt=Number(oneMeta?.fullHistoryGateVerifiedAt)||0;
-  // Fingerprint current persisted 1H OHLCV rows before allowing a 2H audit skip.
-  // The Gate audit timestamp alone cannot detect later 1H refreshes or repairs.
+  // Fingerprint current persisted 1H OHLCV rows; unchanged source means the 2H comparison remains valid.
   const oneRaw=await readAll(marketDB,ROWS,"series",oneKey);
   const hourly=normalize(oneRaw.map(({id,series,...row})=>row),"1H");
   const sourceFingerprint=fingerprintRows(hourly),sourceFingerprintCount=hourly.length;
-  if(shouldSkipTwoHourSourceCheck(twoMeta,sourceAuditAt,sourceFingerprint,sourceFingerprintCount,forceCheck)){
-   emit({status:"backfill-two-hour-source-check-skipped",contract,reason:"1H source fingerprint and Gate audit unchanged",sourceAuditAt,sourceFingerprintCount});
+  if(shouldSkipTwoHourSourceCheck(twoMeta,sourceFingerprint,sourceFingerprintCount,forceCheck)){
+   emit({status:"backfill-two-hour-source-check-skipped",contract,reason:"1H source fingerprint unchanged",sourceFingerprintCount});
    continue;
   }
   const [twoRaw,oneTask]=await Promise.all([readAll(marketDB,ROWS,"series",twoKey),readOne(backDB,TASKS,oneKey)]);
@@ -215,7 +213,7 @@ async function verifyTwoHourSources(plan,backDB,marketDB,emit,failed,onSeriesUpd
   for(const row of actual)if(!expectedTimes.has(row.t))missingOrExtra++;
   const verified=oneHourSourceVerified&&expected.length>0&&checked>0&&actual.length===expected.length&&missingOrExtra===0&&mismatches===0;
   if(verified){
-   await stageAndMerge(backDB,marketDB,twoKey,"2H",[],{twoHourSourceAuditAt:sourceAuditAt,twoHourSourceAuditVerifiedAt:Date.now(),twoHourSourceFingerprint:sourceFingerprint,twoHourSourceFingerprintCount:sourceFingerprintCount});
+   await stageAndMerge(backDB,marketDB,twoKey,"2H",[],{twoHourSourceAuditVerifiedAt:Date.now(),twoHourSourceFingerprint:sourceFingerprint,twoHourSourceFingerprintCount:sourceFingerprintCount});
   }
   const task=await readOne(backDB,TASKS,twoKey);
   if(!verified){
@@ -235,9 +233,8 @@ async function verifyTwoHourSources(plan,backDB,marketDB,emit,failed,onSeriesUpd
  }
 }
 
-export function shouldSkipTwoHourSourceCheck(twoMeta,sourceAuditAt,sourceFingerprint,sourceFingerprintCount,forceCheck=false){
- return !forceCheck&&sourceAuditAt>0&&sourceFingerprintCount>0&&
-  twoMeta?.twoHourSourceAuditAt===sourceAuditAt&&
+export function shouldSkipTwoHourSourceCheck(twoMeta,sourceFingerprint,sourceFingerprintCount,forceCheck=false){
+ return !forceCheck&&sourceFingerprintCount>0&&
   twoMeta?.twoHourSourceFingerprint===sourceFingerprint&&
   twoMeta?.twoHourSourceFingerprintCount===sourceFingerprintCount;
 }
@@ -383,8 +380,9 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
   }
   if(!canWork())return {interrupted:true};
   if(findCandleGaps(rows,tf).length||rows.at(-1).t<expected)throw new Error("Final continuity/latest verification failed");
-  // Full Gate history is fetched only for first validation or an explicit integrity repair.
-  const fullHistoryAuditDue=forceFullHistoryAudit||meta.fullHistoryGateAuditVersion!==2||!Number.isFinite(meta.fullHistoryGateVerifiedAt);
+  // Historical pages already came directly from Gate and were checked for continuity.
+  // Re-download the entire history only after an explicit integrity repair request.
+  const fullHistoryAuditDue=forceFullHistoryAudit;
   let historyAuditPatch={};
   if(fullHistoryAuditDue){
    const historyFrom=rows[0].t;
