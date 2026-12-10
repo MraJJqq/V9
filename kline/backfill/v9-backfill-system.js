@@ -1,5 +1,5 @@
 import { isValidHistoryBoundaryProof } from "../history-boundary-proof.js?v=v9-history-proof-20261206-1";
-import { aggregate2H, buildPatrolPlan, candleSourceWins, expectedLatestCandleTimestamp, findCandleGaps, findMissingRangeTimestamps, isValidCandle, twoHourRangeWindows } from "../gate-kline-controller.js?v=v9-cache-first-native-d-20261210-1";
+import { aggregate2H, buildSeriesPlan, candleSourceWins, expectedLatestCandleTimestamp, findCandleGaps, findMissingRangeTimestamps, isValidCandle, twoHourRangeWindows } from "../gate-kline-controller.js?v=v9-cache-first-native-d-20261210-1";
 import { withKlineSeriesLock } from "../series-coordinator.js";
 import { requestGateJSON } from "../gate-request-scheduler.js?v=v9-kline-coordination-20261206-8";
 
@@ -488,7 +488,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
      marketDB=await openMarketDB();
     lease=await acquireLease(backDB,owner);if(!lease){emit({status:"backfill-already-running"});scheduleRetry(30000);return {skipped:true,reason:"lease-unavailable",failed:0,interrupted:true}}
     leaseLost=false;lockTimer=setInterval(()=>{void renewLease(backDB,owner).then(ok=>{if(!ok){leaseLost=true;abort?.abort("lease-lost");emit({status:"backfill-lease-lost"})}}).catch(error=>{leaseLost=true;abort?.abort("lease-error");emit({status:"backfill-lease-error",error:String(error?.message||error)})})},20000);
-    const plan=buildPatrolPlan(instruments,"","4H"),existing=await readAll(backDB,TASKS,null);
+    const plan=buildSeriesPlan(instruments,"","4H"),existing=await readAll(backDB,TASKS,null);
     const old=new Map(existing.map(t=>[t.id,t])),selectedPlan=[];
     for(const task of plan){
      if(targetKey&&task.key!==targetKey)continue;
