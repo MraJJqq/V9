@@ -454,7 +454,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
  function markDBUnavailable(error){
   dbRetryAt=Date.now()+15000;const pending=dbp;dbp=null;
   if(pending)void pending.then(db=>db?.close()).catch(()=>{});
-  if(!cacheRetryTimer)cacheRetryTimer=setTimeout(()=>{cacheRetryTimer=0;if(contract&&timeframe&&canWork())void updateLatest(contract,timeframe,selection,true);void restoreEmaRepairTasks().then(()=>scheduleEmaRepair()).catch(error=>onState({status:"ema-repair-task-recovery-failed",error:String(error?.message||error)}));void restoreRepairTasks().then(()=>scheduleHistoryRetry()).catch(error=>onState({status:"repair-task-recovery-failed",error:String(error?.message||error)}))},15000);
+  if(!cacheRetryTimer)cacheRetryTimer=setTimeout(()=>{cacheRetryTimer=0;if(contract&&timeframe&&canWork())void updateLatest(contract,timeframe,selection,true);void restoreEmaRepairTasks().then(()=>scheduleEmaRepair()).catch(error=>onState({status:"ema-repair-task-recovery-failed",error:String(error?.message||error)}));void restoreRepairTasks().then(()=>scheduleLatestRepairRetry()).catch(error=>onState({status:"repair-task-recovery-failed",error:String(error?.message||error)}))},15000);
   onState({status:"cache-unavailable",mode:"memory-fallback",retryInMs:15000,error:String(error?.message||error)});
  }
  async function updateEmaCache(key,rows,full=false){
@@ -691,7 +691,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   })().finally(()=>{repairTasksLoading=null});
   return repairTasksLoading;
  }
- function scheduleHistoryRetry(){
+ function scheduleLatestRepairRetry(){
   const key=contract&&timeframe?keyOf(contract,timeframe):null;
   if(latestRepairTimer||stopped||paused||isHidden()||!key||!failed.has(key))return;
   const due=retryDueAt.get(key)||Date.now();
@@ -702,7 +702,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
  }
  async function writeUnlocked(key,rows,done,status="ok",error=null){
   const tf=key.slice(key.lastIndexOf(":")+1),volatile=memoryCache.get(key);rows=merge(normalize(volatile?.candles||[],tf),normalize(rows,tf));if(memoryCacheIncomplete.has(key))done=false;
-  const db=await getDB();if(!db){putMemory(key,volatile||{},rows,done,status,error);if(!cacheRetryTimer)cacheRetryTimer=setTimeout(()=>{cacheRetryTimer=0;void restoreRepairTasks().then(()=>scheduleHistoryRetry()).catch(error=>onState({status:"repair-task-recovery-failed",error:String(error?.message||error)}));if(contract&&timeframe&&canWork())void updateLatest(contract,timeframe,selection,true)},15000);onState({status:"cache-write-failed",key,mode:"memory-fallback",error:"IndexedDB unavailable; kept latest rows in memory"});return}
+  const db=await getDB();if(!db){putMemory(key,volatile||{},rows,done,status,error);if(!cacheRetryTimer)cacheRetryTimer=setTimeout(()=>{cacheRetryTimer=0;void restoreRepairTasks().then(()=>scheduleLatestRepairRetry()).catch(error=>onState({status:"repair-task-recovery-failed",error:String(error?.message||error)}));if(contract&&timeframe&&canWork())void updateLatest(contract,timeframe,selection,true)},15000);onState({status:"cache-write-failed",key,mode:"memory-fallback",error:"IndexedDB unavailable; kept latest rows in memory"});return}
   try{await new Promise((resolve,reject)=>{let tx;try{tx=db.transaction([LEGACY_STORE,STORE,META_STORE],"readwrite")}catch(e){reject(e);return}
    const legacyStore=tx.objectStore(LEGACY_STORE),rowsStore=tx.objectStore(STORE),metaStore=tx.objectStore(META_STORE),legacyReq=legacyStore.get(key),metaReq=metaStore.get(key);let lr=false,mr=false,failed=false,applied=false;
    const fail=e=>{if(failed)return;failed=true;try{tx.abort()}catch(_){}reject(e||new Error("IndexedDB cache write failed"))};
@@ -901,7 +901,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
      retryAttempts.set(key,attempt);retryDueAt.set(key,Date.now()+repairRetryDelay(attempt));failed.set(key,message);
      await write(key,[],cached.historyBoundaryReached===true,"history-gap-pending",message);
      try{await persistRepairTask(key,message,attempt)}catch(persistError){onState({status:"repair-task-persist-failed",key,error:String(persistError?.message||persistError)})}
-     scheduleHistoryRetry();
+     scheduleLatestRepairRetry();
      if(isActive(c,tf)&&current(token))onState({symbol,contract:c,timeframe:tf,status:"latest-refresh-failed",error:message});
      return false;
     }
@@ -913,7 +913,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    const attempt=(retryAttempts.get(key)||0)+1,nextRetryAt=Date.now()+repairRetryDelay(attempt);
    retryAttempts.set(key,attempt);retryDueAt.set(key,nextRetryAt);failed.set(key,message);
    try{await persistRepairTask(key,message,attempt)}catch(persistError){onState({status:"repair-task-persist-failed",key,error:String(persistError?.message||persistError)})}
-   scheduleHistoryRetry();
+   scheduleLatestRepairRetry();
    if(isActive(c,tf)&&current(token))onState({symbol,contract:c,timeframe:tf,status:"latest-refresh-failed",error:message});
    return false;
   }).finally(()=>latestJobs.delete(key));
@@ -1036,7 +1036,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     })();
    }
    // Latest-tail refresh starts only after the cached series has painted.
-   void restoreRepairTasks().then(()=>scheduleHistoryRetry()).catch(error=>onState({status:"repair-task-recovery-failed",error:String(error?.message||error)}));
+   void restoreRepairTasks().then(()=>scheduleLatestRepairRetry()).catch(error=>onState({status:"repair-task-recovery-failed",error:String(error?.message||error)}));
    try{await updateLatest(c,tf,token,true,cached)}catch(error){onState({symbol,contract:c,timeframe:tf,status:"latest-refresh-failed",error:String(error?.message||error)})}
    if(!current(token)||!canWork())return false;
    return loadedKey===key&&candles.length>0;
