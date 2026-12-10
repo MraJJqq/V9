@@ -446,7 +446,7 @@ test("backfill in-memory merges also preserve the freshest Gate/WebSocket source
 });
 
 
-test("cache integrity mismatches request a serialized full-history patrol", async () => {
+test("cache integrity mismatches request targeted serialized history repair", async () => {
   const runtime = await source("modules/v9-runtime.js");
   const backfill = await source("kline/backfill/v9-backfill-system.js");
   assert.match(runtime, /status==="cache-integrity-mismatch"\|\|s\.status==="realtime-write-verification-failed"\|\|s\.status==="ema-cache-write-failed"/);
@@ -470,7 +470,7 @@ test("five-minute timer refreshes card quotes only while K-line maintenance rema
   assert.match(backfill, /fullHistoryAuditDue=forceFullHistoryAudit/);
   assert.match(backfill, /latestCoveragePresent=rows\.length>0&&rows\.at\(-1\)\.t>=expectedLatestCandleTimestamp\(tf\)/);
   assert.match(backfill, /candleSourceWins\(row,localExpected\.find\(item=>item\.t===row\.t\)\)/);
-  assert.match(backfill, /fullHistoryAuditDue=forceFullHistoryAudit\|\|meta\.fullHistoryGateAuditVersion!==2\|\|!Number\.isFinite\(meta\.fullHistoryGateVerifiedAt\);/);
+  assert.match(backfill, /fullHistoryAuditDue=forceFullHistoryAudit;/);
   assert.doesNotMatch(backfill, /HISTORY_SOURCE_AUDIT_INTERVAL|Date\.now\(\)-meta\.fullHistoryGateVerifiedAt/);
   assert.match(backfill, /if\(expected<historyFrom\)/);
   assert.match(backfill, /full-history-audit-deferred/);
