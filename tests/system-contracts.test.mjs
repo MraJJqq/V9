@@ -342,7 +342,7 @@ test("EMA renders from available local history while backfill continues", async 
   assert.match(view, /persistViewport\(\)/);
   assert.doesNotMatch(controller, /getContracts|assertContract|contractsPromise/);
   const activeSelect = controller.slice(controller.indexOf("async function select("), controller.indexOf("function suspend()"));
-  const durableCacheRead=activeSelect.indexOf("const [cached,displayDB]=await Promise.all([read(key),getDB()])");
+  const durableCacheRead=activeSelect.indexOf("const cached=await read(key)");
   assert.ok(durableCacheRead >= 0, "selection must read the durable IndexedDB cache");
   assert.doesNotMatch(activeSelect, /updateLatest\s*\(|refreshNativeDaily\s*\(|request\(/, "selection must not launch any REST request");
   assert.doesNotMatch(activeSelect, /await restoreEmaRepairTasks\(\)/, "EMA repair recovery must not block cached K-line display");
