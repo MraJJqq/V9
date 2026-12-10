@@ -214,6 +214,36 @@ test("controller accepts realtime candles through the global subscription handof
   } finally { controller.destroy(); globalThis.fetch = oldFetch; }
 });
 
+test("realtime timestamp jumps hand missing intervals to historical backfill", async () => {
+  const contract = "SIM_REALTIME_GAP_USDT", current = Math.floor(Date.now() / 3600000) * 3600;
+  let resolveFirstWrite, resolveGap;
+  const firstWrite = new Promise(resolve => { resolveFirstWrite = resolve; });
+  const gapDetected = new Promise(resolve => { resolveGap = resolve; });
+  let firstWriteSeen = false;
+  const events = [];
+  const controller = createGateKlineController({ instruments: [], isHidden: () => false, onState: state => {
+    events.push(state);
+    if (state.status === "realtime-write-verified" && !firstWriteSeen) {
+      firstWriteSeen = true;
+      resolveFirstWrite(state);
+    }
+    if (state.status === "realtime-gap-detected") resolveGap(state);
+  }});
+  try {
+    await controller.select("SIM_REALTIME_GAP", contract, "1H");
+    await controller.ingestRealtime(contract, "1H", [candle(current - 2 * hour)]);
+    await wait(firstWrite);
+    await controller.ingestRealtime(contract, "1H", [candle(current)]);
+    const gap = await wait(gapDetected);
+    assert.equal(gap.key, "gate-usdt:" + contract + ":1H");
+    assert.equal(gap.missingFrom, current - hour);
+    assert.equal(gap.missingTo, current - hour);
+    assert.equal(events.filter(state => state.status === "realtime-gap-detected").length, 1);
+  } finally {
+    controller.destroy();
+  }
+});
+
 test("same-timestamp merge keeps the newer WebSocket candle over a later stale REST response", () => {
   const rest = candle(100, 100);
   const websocket = { ...candle(100, 150), _wsReceivedAt: 2000 };
