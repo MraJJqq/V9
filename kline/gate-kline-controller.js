@@ -312,7 +312,7 @@ async function readEmaSeries(key,rows,db,verifyCalculation=false){
     const independentlyCalculated=calculateEmaRows(rows,tf);
     for(const period of periods){const expected=independentlyCalculated.get(period),actual=values[String(period)];for(let i=0;i<rows.length;i++){const target=expected?.[i],value=actual[i];if(!Number.isFinite(target)?value!==null:(!Number.isFinite(value)||Math.abs(value-target)>Math.max(1e-10,Math.abs(target)*1e-10))){resolve(null);return}}}
    }
-   setHotEma(key,rows,values);
+   setHotEma(key,rows,values,meta.sourceSignature);
    resolve(values);
   };
   try{tx=db.transaction([EMA_STORE,META_STORE],"readonly")}catch(_){resolve(null);return}
@@ -325,7 +325,7 @@ async function readEmaSeries(key,rows,db,verifyCalculation=false){
 }
 const EMA_DISPLAY_HOT_CACHE=new Map();
 function getHotEma(key,rows){const entry=EMA_DISPLAY_HOT_CACHE.get(key),series=getHotSeries(key);if(!entry||!series||series.candles!==rows||series.emaSourceSignature!==entry.signature){EMA_DISPLAY_HOT_CACHE.delete(key);return null}EMA_DISPLAY_HOT_CACHE.delete(key);EMA_DISPLAY_HOT_CACHE.set(key,entry);return entry.values}
-function setHotEma(key,rows,values){const series=hotSeriesCache.get(key);if(!series||series.candles!==rows){EMA_DISPLAY_HOT_CACHE.delete(key);return}const signature=emaSourceSignature(rows);series.emaSourceSignature=signature;EMA_DISPLAY_HOT_CACHE.delete(key);EMA_DISPLAY_HOT_CACHE.set(key,{signature,values});while(EMA_DISPLAY_HOT_CACHE.size>8)EMA_DISPLAY_HOT_CACHE.delete(EMA_DISPLAY_HOT_CACHE.keys().next().value)}
+function setHotEma(key,rows,values,signature){const series=hotSeriesCache.get(key);if(!series||series.candles!==rows||typeof signature!=="string"||!signature){EMA_DISPLAY_HOT_CACHE.delete(key);return}series.emaSourceSignature=signature;EMA_DISPLAY_HOT_CACHE.delete(key);EMA_DISPLAY_HOT_CACHE.set(key,{signature,values});while(EMA_DISPLAY_HOT_CACHE.size>8)EMA_DISPLAY_HOT_CACHE.delete(EMA_DISPLAY_HOT_CACHE.keys().next().value)}
 async function readEmaDisplayCache(key,rows,db){
  if(!Array.isArray(rows)||!rows.length||!db)return null;
  const hot=getHotEma(key,rows);if(hot)return hot;
