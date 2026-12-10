@@ -448,15 +448,16 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
  async function updateEmaCache(key,rows,full=false){
   return withKlineSeriesLock(key,async()=>{
    if(!Array.isArray(rows)||!rows.length)return {status:"failed",updated:false,deferred:false,reason:"empty-source"};
+   let snapshot=null;
    try{
     const db=await getDB();
     if(!db)throw new Error("IndexedDB unavailable; EMA cannot be persisted");
-    const tf=key.slice(key.lastIndexOf(":")+1),snapshot=await read(key),sourceRows=normalize(snapshot.candles||[],tf);
+    const tf=key.slice(key.lastIndexOf(":")+1);snapshot=await read(key);const sourceRows=normalize(snapshot.candles||[],tf);
     if(snapshot.cacheMode!=="indexeddb"||!sourceRows.length)throw new Error("EMA rebuild requires the current persisted IndexedDB K-line series");
     const readiness=getEmaReadiness(snapshot,sourceRows,tf);
     if(!isEmaLocalSourceReady(snapshot,sourceRows,tf)){
      onState({status:"ema-deferred-local-source-incomplete",key,readiness,historyBoundaryReached:snapshot.historyBoundaryReached===true,candleCount:sourceRows.length});
-     return {status:"deferred",updated:false,deferred:true,reason:"local-source-not-ready",readiness};
+     return {status:"deferred",updated:false,deferred:true,reason:"local-source-not-ready",readiness,snapshot};
     }
     const result=full?await ensureEmaSeries(key,sourceRows,db,snapshot):await updateLatestEma(key,sourceRows,db,snapshot);
     if(result===false)throw new Error("EMA cache update was not persisted");
@@ -465,11 +466,11 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     const verified=full?await readEmaSeries(key,sourceRows,db):null;
     if(full&&!verified)throw new Error("EMA full-series rebuild verification failed");
     onState({status:"ema-cache-updated",key,readiness,candleCount:sourceRows.length,historyBoundaryReached:snapshot.historyBoundaryReached===true});
-    return {status:"updated",updated:true,deferred:false,readiness,values:verified};   }catch(error){
+    return {status:"updated",updated:true,deferred:false,readiness,values:verified,snapshot};   }catch(error){
     markDBUnavailable(error);
     onState({status:"ema-cache-write-failed",key,error:String(error?.message||error),repairRequired:true});
     void queueEmaRepair(key,error);
-    return {status:"failed",updated:false,deferred:false,error:String(error?.message||error)};
+    return {status:"failed",updated:false,deferred:false,error:String(error?.message||error),snapshot};
    }
   });
  }
@@ -658,7 +659,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   await Promise.all(jobs.map(async([key,p])=>{
    try{
     await write(key,p.rows,p.done,p.status,p.error,true);
-    const snapshot=await read(key),emaResult=await updateEmaCache(key,snapshot.candles);
+    const emaResult=await updateEmaCache(key,p.rows),snapshot=emaResult.snapshot||await read(key);
     if(emaResult.status==="failed")throw new Error("EMA persistence failed after K-line write");
     let emaValues=emaResult.values||null;
     if(isActive(contract,timeframe)&&key===keyOf(contract,timeframe)&&canWork()){
@@ -674,10 +675,10 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
      if(changed.length)await write(twoKey,changed,twoSnapshot.historyBoundaryReached===true,"websocket-hourly-aggregation");
      if(contract===sourceContract&&timeframe==="2H")twoHourHourly=hourlyRows.slice(-12);
      if(changed.length||contract===sourceContract&&timeframe==="2H"){
-      const persistedTwo=changed.length?await read(twoKey):twoSnapshot;
-      let twoEma=null;
+      let persistedTwo=twoSnapshot,twoEma=null;
       if(changed.length){
-       const twoResult=await updateEmaCache(twoKey,persistedTwo.candles);
+       const twoResult=await updateEmaCache(twoKey,changed);
+       persistedTwo=twoResult.snapshot||await read(twoKey);
        if(twoResult.status==="failed")throw new Error("2H EMA persistence failed after global 1H subscription update");
        twoEma=twoResult.values||null;
        if(twoResult.updated&&contract===sourceContract&&timeframe==="2H"&&!twoEma){const twoDB=await getDB();twoEma=twoDB?await readEmaSeries(twoKey,persistedTwo.candles,twoDB):null}
@@ -698,7 +699,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    }catch(error){
     const message=String(error?.message||error);
     onState({status:"realtime-write-verification-failed",key,error:message,repairRequired:true});
-    void queueEmaRepair(key,error);if(!cacheRetryTimer)markDBUnavailable(error);
+    if(!cacheRetryTimer)markDBUnavailable(error);
    }
   }));
  }
