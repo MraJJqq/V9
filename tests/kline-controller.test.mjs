@@ -1352,3 +1352,40 @@ test("backfill handoff verifies EMA before exchange-boundary confirmation", asyn
     globalThis.fetch = oldFetch;
   }
 });
+
+
+test("native daily websocket events refresh Gate UTC+8 native 1d candles through REST", async () => {
+ const contract="SIM_NATIVE_D_REALTIME_USDT",key="gate-usdt:"+contract+":D",expected=expectedLatestCandleTimestamp("D"),oldFetch=globalThis.fetch,calls=[];
+ const events=[];
+ const rows=[candle(expected-2*86400),candle(expected-86400),candle(expected)];
+ globalThis.fetch=async url=>{calls.push(String(url));return response(rows)};
+ let resolveDone;
+ const done=new Promise(resolve=>{resolveDone=resolve});
+ const controller=createGateKlineController({instruments:[],isHidden:()=>false,enableHistoryBackfill:false,onState:state=>{
+  events.push(state);
+  if(state.status==="latest-gap-repaired"&&state.timeframe==="D")resolveDone(state);
+ }});
+ try{
+  assert.equal(await controller.ingestRealtime(contract,"D",[candle(utc("2026-12-10T00:00:00Z"))]),true);
+  await wait(done,7000);
+  assert.ok(calls.some(url=>url.includes("interval=1d")&&url.includes("timezone=utc8")),
+   "a native 1d websocket update must trigger a native UTC+8 daily REST read");
+  const stored=await readSeries("candleRows",key);
+  assert.equal(stored.length,3);
+  assert.ok(stored.every(row=>(row.t-16*3600)%86400===0),
+   "UTC+8 native daily candles must remain aligned and must not be replaced by timezone-ambiguous websocket OHLCV");
+ }finally{controller.destroy();globalThis.fetch=oldFetch}
+});
+
+test("select retains the previous painted series until the selected IndexedDB cache read completes", async () => {
+ const source=await readFile(new URL("../kline/gate-kline-controller.js",import.meta.url),"utf8");
+ const start=source.indexOf("async function select(");
+ const end=source.indexOf("async function refresh()",start);
+ assert.ok(start>=0&&end>start,"controller select implementation must be present");
+ const body=source.slice(start,end),cacheRead=body.indexOf("await Promise.all([read(key),getDB()])");
+ const emptyPaint=body.indexOf("render([],token,tf,null,false,false)");
+ assert.ok(cacheRead>=0&&emptyPaint>cacheRead,
+  "an empty K-line paint may happen only after IndexedDB confirms the selected series is empty");
+ assert.doesNotMatch(body.slice(0,cacheRead),/candles=\[\]\s*;\s*loadedKey=/,
+  "selection must not clear the current chart while IndexedDB is still loading");
+});
