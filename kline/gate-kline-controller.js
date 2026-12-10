@@ -324,8 +324,8 @@ async function readEmaSeries(key,rows,db,verifyCalculation=false){
  });
 }
 const EMA_DISPLAY_HOT_CACHE=new Map();
-function getHotEma(key,rows){const entry=EMA_DISPLAY_HOT_CACHE.get(key);if(!entry||entry.signature!==emaSourceSignature(rows)){EMA_DISPLAY_HOT_CACHE.delete(key);return null}EMA_DISPLAY_HOT_CACHE.delete(key);EMA_DISPLAY_HOT_CACHE.set(key,entry);return entry.values}
-function setHotEma(key,rows,values){EMA_DISPLAY_HOT_CACHE.delete(key);EMA_DISPLAY_HOT_CACHE.set(key,{signature:emaSourceSignature(rows),values});while(EMA_DISPLAY_HOT_CACHE.size>8)EMA_DISPLAY_HOT_CACHE.delete(EMA_DISPLAY_HOT_CACHE.keys().next().value)}
+function getHotEma(key,rows){const entry=EMA_DISPLAY_HOT_CACHE.get(key),series=getHotSeries(key);if(!entry||!series||series.candles!==rows||series.emaSourceSignature!==entry.signature){EMA_DISPLAY_HOT_CACHE.delete(key);return null}EMA_DISPLAY_HOT_CACHE.delete(key);EMA_DISPLAY_HOT_CACHE.set(key,entry);return entry.values}
+function setHotEma(key,rows,values){const series=hotSeriesCache.get(key);if(!series||series.candles!==rows){EMA_DISPLAY_HOT_CACHE.delete(key);return}const signature=emaSourceSignature(rows);series.emaSourceSignature=signature;EMA_DISPLAY_HOT_CACHE.delete(key);EMA_DISPLAY_HOT_CACHE.set(key,{signature,values});while(EMA_DISPLAY_HOT_CACHE.size>8)EMA_DISPLAY_HOT_CACHE.delete(EMA_DISPLAY_HOT_CACHE.keys().next().value)}
 async function readEmaDisplayCache(key,rows,db){
  if(!Array.isArray(rows)||!rows.length||!db)return null;
  const hot=getHotEma(key,rows);if(hot)return hot;
@@ -432,7 +432,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
  const memoryCache=new Map(),memoryCacheIncomplete=new Set(),cacheMaintenancePending=new Set(),bySymbol=new Map(instruments.map(x=>[x.symbol,x]));
  const hotSeriesCache=new Map(),HOT_SERIES_LIMIT=8;
  function getHotSeries(key){const value=hotSeriesCache.get(key);if(!value)return null;hotSeriesCache.delete(key);hotSeriesCache.set(key,value);return value}
- function setHotSeries(key,value){hotSeriesCache.delete(key);hotSeriesCache.set(key,value);while(hotSeriesCache.size>HOT_SERIES_LIMIT)hotSeriesCache.delete(hotSeriesCache.keys().next().value)}
+ function setHotSeries(key,value){const stored={...value,emaSourceSignature:null};hotSeriesCache.delete(key);hotSeriesCache.set(key,stored);while(hotSeriesCache.size>HOT_SERIES_LIMIT)hotSeriesCache.delete(hotSeriesCache.keys().next().value);return stored}
  const hotCacheChannel=typeof BroadcastChannel!=="undefined"?new BroadcastChannel("vegas-v9-kline-cache-v1"):null;
  if(hotCacheChannel)hotCacheChannel.onmessage=event=>{const key=event.data?.key;if(typeof key==="string")hotSeriesCache.delete(key)};
  function broadcastHotCacheInvalidation(key){try{hotCacheChannel?.postMessage({key})}catch(_){}}
