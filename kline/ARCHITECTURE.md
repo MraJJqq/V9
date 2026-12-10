@@ -30,6 +30,7 @@ The D adapter must use the same normalization, validation, cache merge, display,
 - Existing IndexedDB rows are always loaded and painted before background work.
 - Duplicate timestamps are merged deterministically; stale data must not overwrite newer source data.
 - Socket heartbeat, subscribe acknowledgements, reconnect, resubscribe and disconnect-gap handoff are internal subscription responsibilities.
+- Incoming 1H/4H/8H timestamps are compared with the last cached/realtime timestamp; a detected missing interval is handed to Historical Backfill as a targeted task.
 - Reconnect does not trigger a full latest-data REST sweep. Any interval missed while disconnected is handed to Historical Backfill.
 
 ## Historical backfill system
