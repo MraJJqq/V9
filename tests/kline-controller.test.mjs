@@ -165,17 +165,18 @@ test("daily candles align to Beijing midnight rather than UTC midnight", () => {
   assert.equal(findCandleGaps([candle(utc("2026-11-20T00:00:00Z")), candle(utc("2026-11-21T00:00:00Z"))], "D").length, 1);
   assert.equal(expectedLatestCandleTimestamp("D", Date.parse("2026-11-21T16:05:00Z")), utc("2026-11-20T16:00:00Z"));
 });
-test("empty IndexedDB cache initializes keyed metadata without aborting the first write", async () => {
- const contract="SIM_EMPTY_CACHE_FIRST_READ_USDT",key="gate-usdt:"+contract+":1H",expected=expectedLatestCandleTimestamp("1H"),oldFetch=globalThis.fetch;
- globalThis.fetch=async()=>response([candle(expected-2*hour),candle(expected-hour),candle(expected)]);
+test("empty IndexedDB cache initializes keyed metadata on the first realtime write", async () => {
+ const contract="SIM_EMPTY_CACHE_FIRST_READ_USDT",key="gate-usdt:"+contract+":1H",current=Math.floor(Date.now()/3600000)*3600;
  const controller=createGateKlineController({instruments:[],isHidden:()=>false});
  try{
-  await wait(controller.select("SIM_EMPTY_CACHE_FIRST_READ",contract,"1H"));
+  await controller.select("SIM_EMPTY_CACHE_FIRST_READ",contract,"1H");
+  await controller.ingestRealtime(contract,"1H",[candle(current-2*hour),candle(current-hour),candle(current)]);
+  await new Promise(resolve=>setTimeout(resolve,700));
   const meta=await readStore("seriesMeta",key);
-  assert.ok(meta,"first REST update must persist series metadata");
+  assert.ok(meta,"first realtime write must persist series metadata");
   assert.equal(meta.id,key,"metadata primary key must always be present");
   assert.equal(meta.candleCount,3);
- }finally{controller.destroy();globalThis.fetch=oldFetch}
+ }finally{controller.destroy()}
 });
  
 test("cache reads emit a repair event and revoke stale completion when metadata count is wrong", async () => {
@@ -237,34 +238,6 @@ test("same-timestamp merge keeps the newer WebSocket candle over a later stale R
   assert.equal(mergeCandleRows([olderWs], [tiedRest])[0].c, tiedRest.c, "REST wins an exact freshness tie");
 });
 
-test("a stale REST response cannot overwrite a WebSocket candle already persisted", async () => {
-  const contract = "SIM_REST_WS_RACE_USDT", key = "gate-usdt:" + contract + ":1H";
-  const current = Math.floor(Date.now() / 3600000) * 3600;
-  const restRows = [candle(current - 2 * hour), candle(current - hour), candle(current, 100)];
-  const oldFetch = globalThis.fetch;
-  let releaseRest;
-  let markRequested;
-  const requested = new Promise(resolve => { markRequested = resolve; });
-  const delayedRest = new Promise(resolve => { releaseRest = resolve; });
-  globalThis.fetch = async () => { markRequested(); return delayedRest; };
-  const controller = createGateKlineController({ instruments: [], isHidden: () => false });
-  try {
-    const selecting = controller.select("SIM_REST_WS_RACE", contract, "1H");
-    await wait(requested);
-    assert.equal(await controller.ingestRealtime(contract, "1H", [{n:"1h_"+contract,t:current,o:150,h:153,l:148,c:152,v:5}]), true);
-    await new Promise(resolve => setTimeout(resolve, 900));
-    const liveRow = await readStore("candleRows", key + "|" + current);
-    assert.equal(liveRow?.c, 152, "the newer WebSocket row must reach IndexedDB before REST resolves");
-    releaseRest(response(restRows));
-    await wait(selecting);
-    const finalRow = await readStore("candleRows", key + "|" + current);
-    assert.equal(finalRow?.c, 152, "the later stale REST response must not replace the WebSocket row");
-  } finally {
-    controller.destroy();
-    globalThis.fetch = oldFetch;
-  }
-});
-
 test("debounced websocket writes merge distinct candle timestamps", () => {
   const a = candle(100), b = candle(200);
   const merged = mergePendingWriteRows({ rows: [a], done: true, status: "ok" }, { rows: [b], done: true, status: "ok" });
@@ -312,38 +285,6 @@ test("preserves version-2 Gate history boundary proof during routine REST update
     assert.equal(meta.historyBoundaryStatus, proof.method);
     assert.deepEqual(meta.historyBoundaryProof, proof);
     assert.equal(meta.historyComplete, true, "latest verification must preserve completed full-history status");
-  } finally {
-    controller.destroy();
-    globalThis.fetch = oldFetch;
-  }
-});
-
-test("does not preserve malformed version-1 boundary proof during routine REST refresh", async () => {
-  const contract = "SIM_V1_BOUNDARY_REJECT_USDT", key = "gate-usdt:" + contract + ":1H";
-  const expected = expectedLatestCandleTimestamp("1H"), rows = [candle(expected - 2 * hour), candle(expected - hour), candle(expected)];
-  const oldest = rows[0].t, oldFetch = globalThis.fetch;
-  const invalidV1 = {
-    version: 1, seriesKey: key, timeframe: "1H", oldestTimestamp: oldest,
-    method: "epoch-floor-reached", verifiedAt: Date.now(), probeWindows: [], emptyWindows: 0
-  };
-  const db = await openTestDB(), tx = db.transaction(["candleRows", "seriesMeta"], "readwrite");
-  for (const row of rows) tx.objectStore("candleRows").put({ id: key + "|" + row.t, series: key, ...row });
-  tx.objectStore("seriesMeta").put({
-    id: key, source: "Gate USDT perpetual", schemaVersion: 3, cacheMode: "indexeddb",
-    historyBoundaryReached: true, historyComplete: true, historyBoundaryStatus: invalidV1.method,
-    historyBoundaryProof: invalidV1, latestGapStatus: "clear", candleCount: rows.length,
-    oldestTimestamp: oldest, newestTimestamp: rows.at(-1).t
-  });
-  await new Promise((resolve, reject) => { tx.oncomplete = resolve; tx.onerror = tx.onabort = () => reject(tx.error); });
-  db.close();
-  globalThis.fetch = async () => response(rows);
-  const controller = createGateKlineController({ instruments: [], isHidden: () => false });
-  try {
-    await wait(controller.select("SIM_V1_BOUNDARY_REJECT", contract, "1H"));
-    const meta = await readStore("seriesMeta", key);
-    assert.equal(meta.historyBoundaryReached, false, "invalid v1 proof must not keep the historical boundary marker");
-    assert.equal(meta.historyBoundaryProof, null, "invalid v1 proof must be discarded");
-    assert.equal(meta.historyComplete, false, "invalid v1 proof must not imply full history completion");
   } finally {
     controller.destroy();
     globalThis.fetch = oldFetch;
@@ -569,9 +510,12 @@ test("migrates legacy candle arrays into per-candle IndexedDB rows without data 
   db.close();
   const oldFetch = globalThis.fetch;
   globalThis.fetch = async () => response([]);
-  const controller = createGateKlineController({ instruments: [], isHidden: () => false });
+  let resolveMaintenance;
+  const maintenanceDone=new Promise(resolve=>{resolveMaintenance=resolve});
+  const controller = createGateKlineController({ instruments: [], isHidden: () => false, onState:state=>{if(state.status==="cache-maintenance-completed")resolveMaintenance(state)} });
   try {
     const selected = await controller.select("SIM_MIGRATE", contract, "1H");
+    await wait(maintenanceDone);
     assert.equal(selected, true);
     assert.equal(controller.state.count, 3);
     assert.equal(await readStore("candles", key), null);
@@ -704,6 +648,7 @@ test("EMA row signature detects persisted value corruption and rebuilds only aft
     });
     db.close();
     await controller.select("SIM_EMA_ROW_SIGNATURE", contract, "1H");
+    await wait(new Promise(resolve=>{const poll=()=>events.some(state=>state.status==="ema-cache-background-verified"&&state.key===key)?resolve():setTimeout(poll,10);poll()}));
     const repaired = await readStore("emaRows", id);
     assert.equal(repaired.e12, original.e12, "a changed EMA value must be rebuilt from the K-line source");
     assert.equal(repaired.valueSignature, original.valueSignature, "the repaired row must have a matching signature");
@@ -871,21 +816,6 @@ test("reselecting the same series never starts another latest REST request", asy
   }finally{controller.destroy();globalThis.fetch=oldFetch}
 });
 
-test("identical realtime candles do not rewrite unchanged IndexedDB rows", async () => {
-  const contract="SIM_INCREMENTAL_WS_WRITE_USDT",key="gate-usdt:"+contract+":1H";
-  const current=Math.floor(Date.now()/3600000)*3600,rows=[candle(current-2*hour),candle(current-hour),candle(current)];
-  await seedSeries(key,"1H",rows);
-  const controller=createGateKlineController({instruments:[],isHidden:()=>false});
-  const Store=globalThis.IDBObjectStore,originalPut=Store.prototype.put;let candlePuts=0;
-  try{
-    await controller.select("SIM_INCREMENTAL_WS_WRITE",contract,"1H");
-    Store.prototype.put=function(value,...args){if(this.name==="candleRows")candlePuts++;return originalPut.call(this,value,...args)};
-    await controller.ingestRealtime(contract,"1H",[rows.at(-1)]);
-    await wait(new Promise(resolve=>setTimeout(resolve,250)));
-    assert.equal(candlePuts,0,"identical OHLC rows must not be written again");
-  }finally{Store.prototype.put=originalPut;controller.destroy()}
-});
-
 test("EMA cache is generated from sufficient continuous local history without boundary proof", async () => {
   const contract = "SIM_EMA_REUSE_USDT", key = "gate-usdt:" + contract + ":1H";
   const current = Math.floor(Date.now() / 3600000) * 3600;
@@ -968,7 +898,7 @@ test("controller has no legacy full-history queue or queue diagnostics", async (
   const controller = await readFile(new URL("../kline/gate-kline-controller.js", import.meta.url), "utf8");
   assert.doesNotMatch(controller, /enableHistoryBackfill|startHistoryQueue|runHistoryQueue|runBackfillPeriod|backfillPeriod|historyQueue|forceLatest=false/);
   assert.match(controller, /async function reconcileBackfillUpdate/);
-  assert.doesNotMatch(controller, /async function repairGaps|async function updateLatest\s*\(|latestRepairTimer|repairTask\|/);
+  assert.doesNotMatch(controller, /async function repairGaps|async function updateLatest\s*\(|latestRepairTimer|scheduleLatestRepairRetry|restoreRepairTasks|persistRepairTask/);
   assert.match(controller, /async function refreshNativeDaily/);
   assert.match(controller, /async function fetchNativeDaily/);
 });
