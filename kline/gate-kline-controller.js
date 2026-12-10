@@ -566,7 +566,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     const persistedRows=merge(normalize(rawRows.map(({id,series,...row})=>row),tf),normalize(legacyRows,tf)),volatile=memoryCache.get(key);
     const savedMeta={...baseMeta,id:key,schemaVersion:3,cacheMode:"indexeddb"};
     const metadataMismatch=rawRows.length>0&&(!meta||meta.candleCount!==persistedRows.length||meta.oldestTimestamp!==(persistedRows[0]?.t??null)||meta.newestTimestamp!==(persistedRows.at(-1)?.t??null));
-    const cacheMaintenancePending=!!legacy||rawRows.length!==persistedRows.length||metadataMismatch||meta?.cacheIntegrityStatus==="pending"||(!meta?.cacheIntegrityStatus&&meta?.structureVerified!==true&&rawRows.length>0);
+    const cacheMaintenancePending=!!legacy||rawRows.length!==persistedRows.length||metadataMismatch||(!meta?.cacheIntegrityStatus&&meta?.structureVerified!==true&&rawRows.length>0);
     result={...savedMeta,meta:savedMeta,rawRows:rawRows.slice(),candles:merge(persistedRows,normalize(volatile?.candles||[],tf)),historyBoundaryReached:savedMeta.historyBoundaryReached===true,latestGapStatus:savedMeta.latestGapStatus||"pending",latestVerified:savedMeta.latestGapStatus==="clear"&&savedMeta.requestStatus==="latest-verified",cacheMode:"indexeddb",integrityMismatch:false,integrityIssues:[],cacheMaintenancePending};
     setHotSeries(key,result);
    };
