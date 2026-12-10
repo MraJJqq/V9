@@ -218,29 +218,6 @@ export function aggregate2H(rows,now=Date.now()){
  }
  return out;
 }
-export function aggregateDaily(rows,now=Date.now()){
- const groups=new Map(),offset=timeframeOffsetSeconds("D"),currentHour=Math.floor(now/3600000)*3600;
- for(const candle of merge(rows)){
-  const start=Math.floor((candle.t-offset)/86400)*86400+offset;
-  if(!groups.has(start))groups.set(start,[]);
-  groups.get(start).push(candle);
- }
- const out=[];
- for(const [start,items] of groups){
-  items.sort((a,b)=>a.t-b.t);
-  if(start+86400>currentHour||items.length!==24||items.some((row,index)=>row.t!==start+index*3600))continue;
-  const wsReceivedAt=Math.max(...items.map(row=>Number(row._wsReceivedAt)||0)),restRequestedAt=Math.max(...items.map(row=>Number(row._restRequestedAt)||0));
-  out.push({t:start,o:items[0].o,h:Math.max(...items.map(row=>row.h)),l:Math.min(...items.map(row=>row.l)),c:items[23].c,v:items.reduce((sum,row)=>sum+row.v,0),...(wsReceivedAt?{_wsReceivedAt:wsReceivedAt}:{}),...(restRequestedAt?{_restRequestedAt:restRequestedAt}:{})});
- }
- return out;
-}
-export function aggregateDailyLive(rows,now=Date.now()){
- const offset=timeframeOffsetSeconds("D"),currentHour=Math.floor(now/3600000)*3600,start=Math.floor((currentHour-offset)/86400)*86400+offset;
- const items=merge(rows).filter(row=>row.t>=start&&row.t<=currentHour&&row.t<start+86400);
- if(!items.length||items[0].t!==start||items.some((row,index)=>row.t!==start+index*3600))return [];
- const wsReceivedAt=Math.max(...items.map(row=>Number(row._wsReceivedAt)||0)),restRequestedAt=Math.max(...items.map(row=>Number(row._restRequestedAt)||0));
- return [{t:start,o:items[0].o,h:Math.max(...items.map(row=>row.h)),l:Math.min(...items.map(row=>row.l)),c:items.at(-1).c,v:items.reduce((sum,row)=>sum+row.v,0),...(wsReceivedAt?{_wsReceivedAt:wsReceivedAt}:{}),...(restRequestedAt?{_restRequestedAt:restRequestedAt}:{})}];
-}
 export function aggregate2HLive(rows,now=Date.now()){
  const currentHour=Math.floor(now/3600000)*3600,start=Math.floor(currentHour/7200)*7200;
  const items=merge(rows).filter(row=>row.t>=start&&row.t<=currentHour&&row.t<start+7200);
