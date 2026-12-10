@@ -896,7 +896,10 @@ test("2H source mismatch prevents diagnostic series verification", () => {
 
 test("controller has no independent latest-refresh or patrol engine", async () => {
   const controller = await readFile(new URL("../kline/gate-kline-controller.js", import.meta.url), "utf8");
-  assert.doesNotMatch(controller, /enableHistoryBackfill|startHistoryQueue|runHistoryQueue|runBackfillPeriod|backfillPeriod|historyQueue|forceLatest=false|async function updateLatest\\(|async function refreshAll\\(|function createLocalInventory\\(|async function repairGaps\\(/);
+  assert.doesNotMatch(controller, /enableHistoryBackfill|startHistoryQueue|runHistoryQueue|runBackfillPeriod|backfillPeriod|historyQueue|forceLatest=false/);
+  for (const retired of ["async function updateLatest(", "async function refreshAll(", "function createLocalInventory(", "async function repairGaps("]) {
+    assert.equal(controller.includes(retired), false, retired + " must be removed");
+  }
   assert.match(controller, /async function reconcileBackfillUpdate/);
   assert.match(controller, /async function refreshDailyUtc8/);
 });
