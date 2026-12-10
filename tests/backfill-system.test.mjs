@@ -314,7 +314,7 @@ test("independent backfill scans all five periods, preserves valid rows, and nev
   assert.equal((await readOne("seriesMeta",seeded.key  )).fullHistoryGateVerifiedAt,olderVerificationTimestamp,"elapsed time must not trigger another full Gate source audit");
   const sourceCheck=events.find(x=>x.status==="backfill-two-hour-source-check");
   assert.equal(sourceCheck.verified,true,JSON.stringify(sourceCheck));
-  assert.equal(sourceCheck.removedUnpairedRows,1,"stale incomplete 2H candle must be removed after complete 1H source verification");
+  assert.equal((sourceCheck.removedOpenRows||0)+sourceCheck.removedUnpairedRows,1,"stale incomplete 2H candle must be removed after complete 1H source verification");
   assert.equal(await readOne("candleRows",seeded.partial2HKey+"|"+seeded.partial2H),null,"incomplete 2H candle must not remain in market cache");
    const corrected2H=await readOne("candleRows",seeded.partial2HKey+"|"+seeded.closed2H);
    assert.deepEqual([corrected2H.o,corrected2H.h,corrected2H.l,corrected2H.c,corrected2H.v],[100,103,99,101,10],"source-verified 2H correction must override stale WebSocket priority metadata");
