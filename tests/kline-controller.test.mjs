@@ -870,11 +870,11 @@ test("2H source mismatch prevents diagnostic series verification", () => {
   assert.equal(isTwoHourSourceCheckVerified(null), false);
 });
 
-test("controller has no legacy full-history queue or queue diagnostics", async () => {
+test("controller has no independent latest-refresh or patrol engine", async () => {
   const controller = await readFile(new URL("../kline/gate-kline-controller.js", import.meta.url), "utf8");
-  assert.doesNotMatch(controller, /enableHistoryBackfill|startHistoryQueue|runHistoryQueue|runBackfillPeriod|backfillPeriod|historyQueue|forceLatest=false/);
+  assert.doesNotMatch(controller, /enableHistoryBackfill|startHistoryQueue|runHistoryQueue|runBackfillPeriod|backfillPeriod|historyQueue|forceLatest=false|async function updateLatest\\(|async function refreshAll\\(|function createLocalInventory\\(|async function repairGaps\\(/);
   assert.match(controller, /async function reconcileBackfillUpdate/);
-  assert.match(controller, /async function repairGaps/);
+  assert.match(controller, /async function refreshDailyUtc8/);
 });
 
 test("backfill handoff verifies EMA before exchange-boundary confirmation", async () => {
@@ -890,15 +890,23 @@ test("backfill handoff verifies EMA before exchange-boundary confirmation", asyn
   const controller = createGateKlineController({
     instruments: [], isHidden: () => false
   });
+  let resolveDaily;
+  const dailyUpdated = new Promise(resolve => { resolveDaily = resolve; });
+  const controllerWithState = createGateKlineController({
+    instruments: [], isHidden: () => false,
+    onState: state => { if (state.status === "daily-utc8-updated") resolveDaily(state); }
+  });
   try {
-    await controller.select("SIM_BACKFILL_EMA_DEFERRED", contract, "D");
-    const result = await controller.reconcileBackfillUpdate(contract, "D");
+    await controllerWithState.select("SIM_BACKFILL_EMA_DEFERRED", contract, "D");
+    await controllerWithState.ingestRealtime(contract, "D", [candle(last)]);
+    await wait(dailyUpdated);
+    const result = await controllerWithState.reconcileBackfillUpdate(contract, "D");
     assert.equal(result.emaUpdated, false);
     assert.equal(result.emaVerified, false);
     assert.equal(result.emaDeferred, true);
     assert.equal(await readStore("seriesMeta", "ema|gate-usdt:" + contract + ":D"), null);
   } finally {
-    controller.destroy();
+    controllerWithState.destroy();
     globalThis.fetch = oldFetch;
   }
 });
@@ -913,7 +921,7 @@ test("native daily websocket events refresh Gate UTC+8 native 1d candles through
  const done=new Promise(resolve=>{resolveDone=resolve});
  const controller=createGateKlineController({instruments:[],isHidden:()=>false,onState:state=>{
   events.push(state);
-  if(state.status==="latest-gap-repaired"&&state.timeframe==="D")resolveDone(state);
+  if(state.status==="daily-utc8-updated"&&state.timeframe==="D")resolveDone(state);
  }});
  try{
   assert.equal(await controller.ingestRealtime(contract,"D",[candle(utc("2026-12-10T00:00:00Z"))]),true);
@@ -930,7 +938,7 @@ test("native daily websocket events refresh Gate UTC+8 native 1d candles through
 test("select retains the previous painted series until the selected IndexedDB cache read completes", async () => {
  const source=await readFile(new URL("../kline/gate-kline-controller.js",import.meta.url),"utf8");
  const start=source.indexOf("async function select(");
- const end=source.indexOf("async function refresh()",start);
+ const end=source.indexOf("function suspend()",start);
  assert.ok(start>=0&&end>start,"controller select implementation must be present");
  const body=source.slice(start,end),cacheRead=body.indexOf("await Promise.all([read(key),getDB()])");
  const emptyPaint=body.indexOf("render([],token,tf,null,false,false)");
