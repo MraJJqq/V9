@@ -338,8 +338,9 @@ test("EMA renders from available local history while backfill continues", async 
   const activeSelect = controller.slice(controller.indexOf("async function select("), controller.indexOf("async function refresh("));
   assert.ok(activeSelect.indexOf("render(candles,token,tf,null,false,false)") < activeSelect.indexOf("await updateLatest(c,tf,token,true,cached)"), "cached K-line must render before the latest REST refresh");
   assert.doesNotMatch(activeSelect, /await restoreEmaRepairTasks\(\)/, "EMA repair recovery must not block cached K-line display");
-  assert.ok(activeSelect.indexOf("const volatileRows=merge(memoryCache.get(key)?.candles||[])") < activeSelect.indexOf("const cached=await read(key)"), "volatile cache may paint before IndexedDB opens");
-  assert.ok(activeSelect.indexOf("const cached=await read(key)") < activeSelect.indexOf("if(cachedRows.length)render(candles,token,tf,null,false,false)"), "durable IndexedDB cache must paint before REST refresh");
+  const durableCacheRead=activeSelect.indexOf("const [cached,displayDB]=await Promise.all([read(key),getDB()])");
+  assert.ok(activeSelect.indexOf("const volatileRows=merge(memoryCache.get(key)?.candles||[])") < durableCacheRead, "volatile cache may paint before IndexedDB opens");
+  assert.ok(durableCacheRead < activeSelect.indexOf("if(cachedRows.length)render(candles,token,tf,null,false,false)"), "durable IndexedDB cache must paint before REST refresh");
   const cacheRead = controller.slice(controller.indexOf("async function read(key)"), controller.indexOf("function scheduleCacheMaintenance(key)"));
   assert.match(cacheRead, /transaction\(\[LEGACY_STORE,STORE,META_STORE\],"readonly"\)/, "cache read must use a readonly IndexedDB transaction");
   assert.doesNotMatch(cacheRead, /\.put\(|\.delete\(/, "cache read must not migrate or clean records inline");
