@@ -4,7 +4,7 @@ import { createPageLifecycle } from "./shared/page-lifecycle-v9.js";
 import { INSTRUMENTS, GATE_CONTRACTS, createSessionQueue } from "./shared/universe-v9.js";
 import { createV9KlineView } from "../kline/v9-kline-view.js?v=v9-local-kline-20261207-01";
 import { createGateKlineController } from "../kline/gate-kline-controller.js?v=v9-cache-first-native-d-20261210-1";
-import { createV9BackfillSystem } from "../kline/backfill/v9-backfill-system.js?v=v9-backfill-incremental-20261210-1";
+import { createV9BackfillSystem } from "../kline/backfill/v9-backfill-system.js?v=v9-backfill-native-d-20261210-1";
 import { createKlineMaintenanceCoordinator } from "../kline/maintenance-coordinator.js?v=v9-kline-coordination-20261210-1";
 import { createGateWebSocketSubscriptions } from "../kline/gate-websocket-subscriptions.js?v=v9-gate-ws-native-d-20261210-1";
 import { createKlineRotationPause } from "./kline-rotation-pause.js?v=v9-local-kline-20261207-01";
