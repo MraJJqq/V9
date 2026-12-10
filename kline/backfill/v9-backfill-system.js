@@ -443,7 +443,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
   // Local history is structurally complete through the latest candle. Persist
   // that state before asking the EMA controller to calculate and verify it.
   if(!boundary){
-   await stageAndMerge(backDB,marketDB,key,tf,[],{historyBoundaryReached:false,historyComplete:false,historyBoundaryStatus:meta.historyBoundaryStatus||"not-yet-confirmed",latestGapStatus:"clear",requestStatus:"history-page-saved",lastError:null,...historyAuditPatch});
+   await stageAndMerge(backDB,marketDB,key,tf,[],{historyBoundaryReached:false,historyComplete:false,historyBoundaryStatus:meta.historyBoundaryStatus||"not-yet-confirmed",latestGapStatus:"clear",requestStatus:"history-page-saved",cacheIntegrityStatus:"verified",structureVerified:true,cacheIntegrityIssues:[],cacheIntegrityCheckedAt:Date.now(),lastError:null,...historyAuditPatch});
    const emaCheck=(dataChanged||previousResult?.emaVerified!==true)?await verifySeries(task):{emaVerified:true,emaUpdated:true};
    const emaDeferred=emaCheck?.deferred===true||emaCheck?.emaDeferred===true||emaCheck?.status==="deferred";
    if(!emaDeferred&&(emaCheck===false||(emaCheck&&typeof emaCheck==="object"&&(emaCheck.emaVerified===false||emaCheck.emaUpdated===false))))throw new Error("EMA cache verification failed after local-history scan");
@@ -451,7 +451,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
    return {more:true,historyCursor:rows[0].t,symbol,contract,timeframe:tf,count:rows.length,emaVerified:emaCheck===true||emaCheck?.emaVerified===true||emaCheck?.emaUpdated===true};
   }
   if(!boundaryProof||boundaryProof.seriesKey!==key||boundaryProof.timeframe!==tf||boundaryProof.oldestTimestamp!==rows[0].t)throw new Error("Historical boundary proof does not match the persisted series");
-   const patch={historyBoundaryReached:true,historyBoundaryStatus:boundaryStatus,historyBoundaryProof:boundaryProof,historyBoundaryCandidate:null,historyComplete:true,latestGapStatus:"clear",requestStatus:"history-complete-verified",localHistoryFingerprint:fingerprintRows(persisted),localHistoryFingerprintCount:persisted.length,lastError:null,...historyAuditPatch};
+   const patch={historyBoundaryReached:true,historyBoundaryStatus:boundaryStatus,historyBoundaryProof:boundaryProof,historyBoundaryCandidate:null,historyComplete:true,latestGapStatus:"clear",requestStatus:"history-complete-verified",cacheIntegrityStatus:"verified",structureVerified:true,cacheIntegrityIssues:[],cacheIntegrityCheckedAt:Date.now(),localHistoryFingerprint:fingerprintRows(persisted),localHistoryFingerprintCount:persisted.length,lastError:null,...historyAuditPatch};
   await stageAndMerge(backDB,marketDB,key,tf,[],patch);
   const emaCheck=(dataChanged||!meta.historyComplete||previousResult?.emaVerified!==true)?await verifySeries(task):{emaVerified:true,emaUpdated:true};
   if(emaCheck===false||(emaCheck&&typeof emaCheck==="object"&&(emaCheck.emaVerified===false||emaCheck.emaUpdated===false)))throw new Error("EMA cache verification failed after verified history boundary");
