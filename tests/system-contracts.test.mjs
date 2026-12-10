@@ -306,7 +306,7 @@ test("EMA renders from available local history while backfill continues", async 
   assert.match(controller, /const cachedEmaPromise=readEmaDisplayCacheForSelection\(key\)/);
   assert.match(controller, /async function readEmaDisplayCacheForSelection\(key\)/);
   assert.match(controller, /const cached=await read\(key\)/);
-  assert.ok(controller.indexOf("const cachedEmaPromise=readEmaDisplayCacheForSelection(key)") < controller.indexOf("const cached=await read(key)"),
+  assert.ok(controller.indexOf("const cachedEmaPromise=readEmaDisplayCacheForSelection(key,{getDB,getHotSeries})") < controller.indexOf("const cached=await read(key)"),
     "EMA cache retrieval must start before awaiting K-line cache retrieval");
   assert.match(controller, /independent:true/);
   assert.match(controller, /const displayDBPromise=displayRows\.length\?getDB\(\):Promise\.resolve\(null\)/);
