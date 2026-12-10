@@ -454,7 +454,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
  function markDBUnavailable(error){
   dbRetryAt=Date.now()+15000;const pending=dbp;dbp=null;
   if(pending)void pending.then(db=>db?.close()).catch(()=>{});
-  if(!cacheRetryTimer)cacheRetryTimer=setTimeout(()=>{cacheRetryTimer=0;if(contract&&timeframe&&canWork())void updateLatest(contract,timeframe,selection,true);void restoreEmaRepairTasks().then(()=>scheduleEmaRepair()).catch(error=>onState({status:"ema-repair-task-recovery-failed",error:String(error?.message||error)}));startHistoryQueue(true)},15000);
+  if(!cacheRetryTimer)cacheRetryTimer=setTimeout(()=>{cacheRetryTimer=0;if(contract&&timeframe&&canWork())void updateLatest(contract,timeframe,selection,true);void restoreEmaRepairTasks().then(()=>scheduleEmaRepair()).catch(error=>onState({status:"ema-repair-task-recovery-failed",error:String(error?.message||error)}));void restoreRepairTasks().then(()=>scheduleHistoryRetry()).catch(error=>onState({status:"repair-task-recovery-failed",error:String(error?.message||error)}))},15000);
   onState({status:"cache-unavailable",mode:"memory-fallback",retryInMs:15000,error:String(error?.message||error)});
  }
  async function updateEmaCache(key,rows,full=false){
@@ -575,7 +575,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    const finish=()=>{
     if(++ready!==3)return;
     const tf=key.slice(key.lastIndexOf(":")+1),legacyRows=Array.isArray(legacy?.candles)?legacy.candles:[],{candles:discardedLegacyArray,...legacyMeta}=legacy||{},baseMeta={...legacyMeta,...(meta||{})};
-    const integrity=inspectCandleCacheIntegrity(rawRows,legacyRows,baseMeta,tf,key,!enableHistoryBackfill);
+    const integrity=inspectCandleCacheIntegrity(rawRows,legacyRows,baseMeta,tf,key,true);
     const persistedRows=integrity.rows,volatile=memoryCache.get(key);
     const savedMeta={...baseMeta,id:key,schemaVersion:3,cacheMode:"indexeddb"};
     result={...savedMeta,meta:savedMeta,rawRows:rawRows.slice(),candles:merge(persistedRows,normalize(volatile?.candles||[],tf)),historyBoundaryReached:savedMeta.historyBoundaryReached===true,latestGapStatus:savedMeta.latestGapStatus||"pending",latestVerified:savedMeta.latestGapStatus==="clear"&&savedMeta.requestStatus==="latest-verified",cacheMode:"indexeddb",integrityMismatch:integrity.mismatch,integrityIssues:integrity.issues,cacheMaintenancePending:!!legacy||integrity.invalidRows>0||integrity.rowKeyMismatches>0||integrity.missingMetadata||integrity.countMismatch||integrity.boundsMismatch||meta?.cacheIntegrityStatus==="pending"||(!meta?.cacheIntegrityStatus&&meta?.structureVerified!==true&&rawRows.length>0)};
@@ -651,22 +651,21 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   }).catch(error=>onState({status:"cache-maintenance-failed",key,error:String(error?.message||error)})).finally(()=>cacheMaintenancePending.delete(key))},0);
  }
  async function checkStorage(){if(storageCheckAt||!navigator.storage?.estimate)return;storageCheckAt=Date.now();try{const e=await navigator.storage.estimate(),usage=Number(e.usage)||0,quota=Number(e.quota)||0,ratio=quota?usage/quota:0;if(ratio>=.8)onState({status:"cache-storage-pressure",usageBytes:usage,quotaBytes:quota,usageRatio:ratio,level:ratio>=.9?"critical":"warning"})}catch(_){}}
- async function persistRepairTask(key,error,attempt,kind="history"){
+ async function persistRepairTask(key,error,attempt){
   const db=await getDB();if(!db)return false;
   return new Promise((resolve,reject)=>{
    let tx;try{tx=db.transaction([META_STORE],"readwrite")}catch(e){reject(e);return}
-   tx.objectStore(META_STORE).put({id:"repairTask|"+key,key,kind,status:"pending",error:String(error||""),attempt,nextRetryAt:Date.now()+historyRetryDelay(attempt),updatedAt:Date.now()});
-   tx.oncomplete=()=>resolve(true);tx.onerror=tx.onabort=()=>reject(tx.error||new Error("Repair task persistence failed"));
+   tx.objectStore(META_STORE).put({id:"repairTask|"+key,key,kind:"latest",status:"pending",error:String(error||""),attempt,nextRetryAt:Date.now()+historyRetryDelay(attempt),updatedAt:Date.now()});
+   tx.oncomplete=()=>resolve(true);tx.onerror=tx.onabort=()=>reject(tx.error||new Error("Latest repair task persistence failed"));
   });
  }
- async function clearRepairTask(key,kind=null){
+ async function clearRepairTask(key){
   const db=await getDB();if(!db)return false;
   return new Promise((resolve,reject)=>{
-   let tx,removed=false;try{tx=db.transaction([META_STORE],"readwrite")}catch(e){reject(e);return}
-   const store=tx.objectStore(META_STORE),req=store.get("repairTask|"+key);
-   req.onsuccess=()=>{if(req.result&&(!kind||req.result.kind===kind)){store.delete("repairTask|"+key);removed=true}};
-   req.onerror=()=>{try{tx.abort()}catch(_){}};
-   tx.oncomplete=()=>{if(removed)retryDueAt.delete(key);resolve(removed)};tx.onerror=tx.onabort=()=>reject(tx.error||new Error("Repair task cleanup failed"));
+   let tx;try{tx=db.transaction([META_STORE],"readwrite")}catch(e){reject(e);return}
+   tx.objectStore(META_STORE).delete("repairTask|"+key);
+   tx.oncomplete=()=>{retryDueAt.delete(key);resolve(true)};
+   tx.onerror=tx.onabort=()=>reject(tx.error||new Error("Latest repair task cleanup failed"));
   });
  }
  async function restoreRepairTasks(){
@@ -674,22 +673,37 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   if(repairTasksLoading)return repairTasksLoading;
   repairTasksLoading=(async()=>{
    const db=await getDB();if(!db)return;
-   const tasks=await new Promise((resolve,reject)=>{let tx;try{tx=db.transaction([META_STORE],"readonly")}catch(error){reject(error);return}const req=tx.objectStore(META_STORE).getAll();req.onsuccess=()=>resolve(req.result||[]);req.onerror=()=>reject(tx.error||new Error("Repair task recovery read failed"));tx.onerror=tx.onabort=()=>reject(tx.error||new Error("Repair task recovery transaction failed"))});
-   for(const task of tasks){if(!String(task?.id||"").startsWith("repairTask|")||!task.key)continue;failed.set(task.key,String(task.error||"Previous repair attempt failed"));retryAttempts.set(task.key,Math.max(0,Number(task.attempt)||0));retryDueAt.set(task.key,Math.max(Date.now(),Number(task.nextRetryAt)||Date.now()))}
+   await new Promise((resolve,reject)=>{
+    let tx;try{tx=db.transaction([META_STORE],"readwrite")}catch(error){reject(error);return}
+    const store=tx.objectStore(META_STORE),req=store.getAll();
+    req.onsuccess=()=>{for(const task of req.result||[]){
+     if(!String(task?.id||"").startsWith("repairTask|")||!task.key)continue;
+     if(task.kind==="latest"){
+      failed.set(task.key,String(task.error||"Previous latest repair failed"));
+      retryAttempts.set(task.key,Math.max(0,Number(task.attempt)||0));
+      retryDueAt.set(task.key,Math.max(Date.now(),Number(task.nextRetryAt)||Date.now()));
+     }else store.delete(task.id);
+    }};
+    tx.oncomplete=()=>resolve(true);req.onerror=()=>reject(req.error||tx.error||new Error("Latest repair task recovery read failed"));
+    tx.onerror=tx.onabort=()=>reject(tx.error||new Error("Latest repair task recovery transaction failed"));
+   });
    repairTasksLoaded=true;
    if(failed.size)onState({status:"repair-tasks-restored",count:failed.size,keys:[...failed.keys()]});
   })().finally(()=>{repairTasksLoading=null});
   return repairTasksLoading;
  }
  function scheduleHistoryRetry(){
-  if(historyRetryTimer||stopped||!failed.size)return;
-  const now=Date.now(),due=[...retryDueAt.values()].filter(Number.isFinite);
-  const delay=due.length?Math.max(1000,Math.min(...due)-now):historyRetryDelay(Math.max(0,...retryAttempts.values()));
-  historyRetryTimer=setTimeout(()=>{historyRetryTimer=0;if(enableHistoryBackfill)startHistoryQueue(true);else if(contract&&timeframe&&failed.has(keyOf(contract,timeframe)))void updateLatest(contract,timeframe,selection,true)},delay);
+  const key=contract&&timeframe?keyOf(contract,timeframe):null;
+  if(latestRepairTimer||stopped||paused||isHidden()||!key||!failed.has(key))return;
+  const due=retryDueAt.get(key)||Date.now();
+  latestRepairTimer=setTimeout(()=>{
+   latestRepairTimer=0;
+   if(canWork()&&contract&&timeframe&&failed.has(keyOf(contract,timeframe)))void updateLatest(contract,timeframe,selection,true);
+  },Math.max(1000,due-Date.now()));
  }
  async function writeUnlocked(key,rows,done,status="ok",error=null){
   const tf=key.slice(key.lastIndexOf(":")+1),volatile=memoryCache.get(key);rows=merge(normalize(volatile?.candles||[],tf),normalize(rows,tf));if(memoryCacheIncomplete.has(key))done=false;
-  const db=await getDB();if(!db){putMemory(key,volatile||{},rows,done,status,error);if(!cacheRetryTimer)cacheRetryTimer=setTimeout(()=>{cacheRetryTimer=0;startHistoryQueue(true)},15000);onState({status:"cache-write-failed",key,mode:"memory-fallback",error:"IndexedDB unavailable; kept latest rows in memory"});return}
+  const db=await getDB();if(!db){putMemory(key,volatile||{},rows,done,status,error);if(!cacheRetryTimer)cacheRetryTimer=setTimeout(()=>{cacheRetryTimer=0;void restoreRepairTasks().then(()=>scheduleHistoryRetry()).catch(error=>onState({status:"repair-task-recovery-failed",error:String(error?.message||error)}));if(contract&&timeframe&&canWork())void updateLatest(contract,timeframe,selection,true)},15000);onState({status:"cache-write-failed",key,mode:"memory-fallback",error:"IndexedDB unavailable; kept latest rows in memory"});return}
   try{await new Promise((resolve,reject)=>{let tx;try{tx=db.transaction([LEGACY_STORE,STORE,META_STORE],"readwrite")}catch(e){reject(e);return}
    const legacyStore=tx.objectStore(LEGACY_STORE),rowsStore=tx.objectStore(STORE),metaStore=tx.objectStore(META_STORE),legacyReq=legacyStore.get(key),metaReq=metaStore.get(key);let lr=false,mr=false,failed=false,applied=false;
    const fail=e=>{if(failed)return;failed=true;try{tx.abort()}catch(_){}reject(e||new Error("IndexedDB cache write failed"))};
@@ -698,7 +712,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     let pending=rows.length,metadataStarted=false;
     const finishRows=()=>{if(pending||metadataStarted||failed)return;metadataStarted=true;
      const idx=rowsStore.index("series"),cr=idx.count(key),fr=idx.openCursor(IDBKeyRange.only(key),"next"),rr=idx.openCursor(IDBKeyRange.only(key),"prev");let count,first,last,cd=false,fd=false,rd=false;
-     const save=()=>{if(!cd||!fd||!rd)return;const invalidateHistory=status==="history-verification-failed"||status==="cache-integrity-mismatch",priorProof=previous.historyBoundaryProof,proofWindows=priorProof?.probeWindows,sameBoundary=previous.historyBoundaryReached===true&&isValidHistoryBoundaryProof(priorProof,{key,timeframe:tf,oldestTimestamp:first?.value?.t??null,status:previous.historyBoundaryStatus})&&previous.oldestTimestamp===(first?.value?.t??null),boundary=!invalidateHistory&&(enableHistoryBackfill?(done===true||previous.historyBoundaryReached===true):sameBoundary),proof=boundary&&sameBoundary?previous.historyBoundaryProof:null,gap=status==="latest-verified"?"clear":(["latest-data-updated","history-gap-pending","failed","paused"].includes(status)?"pending":(previous.latestGapStatus||"pending"));metaStore.put({id:key,source:"Gate USDT perpetual",updatedAt:Date.now(),schemaVersion:3,historyComplete:boundary&&gap==="clear",historyBoundaryReached:boundary,historyBoundaryStatus:boundary?previous.historyBoundaryStatus:"not-yet-confirmed",historyBoundaryProof:proof,latestGapStatus:gap,requestStatus:status,lastError:error??(status==="failed"?previous.lastError:null),candleCount:count,oldestTimestamp:first?.value?.t??null,newestTimestamp:last?.value?.t??null,cacheMode:"indexeddb",cacheIntegrityStatus:"pending",structureVerified:false,cacheIntegrityIssues:[],cacheIntegrityCheckedAt:null})};
+     const save=()=>{if(!cd||!fd||!rd)return;const invalidateHistory=status==="history-verification-failed"||status==="cache-integrity-mismatch",priorProof=previous.historyBoundaryProof,proofWindows=priorProof?.probeWindows,sameBoundary=previous.historyBoundaryReached===true&&isValidHistoryBoundaryProof(priorProof,{key,timeframe:tf,oldestTimestamp:first?.value?.t??null,status:previous.historyBoundaryStatus})&&previous.oldestTimestamp===(first?.value?.t??null),boundary=!invalidateHistory&&sameBoundary,proof=boundary&&sameBoundary?previous.historyBoundaryProof:null,gap=status==="latest-verified"?"clear":(["latest-data-updated","history-gap-pending","failed","paused"].includes(status)?"pending":(previous.latestGapStatus||"pending"));metaStore.put({id:key,source:"Gate USDT perpetual",updatedAt:Date.now(),schemaVersion:3,historyComplete:boundary&&gap==="clear",historyBoundaryReached:boundary,historyBoundaryStatus:boundary?previous.historyBoundaryStatus:"not-yet-confirmed",historyBoundaryProof:proof,latestGapStatus:gap,requestStatus:status,lastError:error??(status==="failed"?previous.lastError:null),candleCount:count,oldestTimestamp:first?.value?.t??null,newestTimestamp:last?.value?.t??null,cacheMode:"indexeddb",cacheIntegrityStatus:"pending",structureVerified:false,cacheIntegrityIssues:[],cacheIntegrityCheckedAt:null})};
      cr.onsuccess=()=>{count=cr.result;cd=true;save()};fr.onsuccess=()=>{first=fr.result;fd=true;save()};rr.onsuccess=()=>{last=rr.result;rd=true;save()};cr.onerror=fr.onerror=rr.onerror=()=>fail(new Error("IndexedDB cache index update failed"));
     };
     if(!pending)finishRows();
@@ -769,7 +783,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   }finally{requestControllers.delete(controller)}
  }
  async function latest(c,n,tf){if(tf==="2H"){const count=Math.min(2000,Math.max(4,n*2+2)),u=API+"/candlesticks?contract="+encodeURIComponent(c)+"&interval=1h&limit="+count,source=await request(u,"1H","latest",keyOf(c,"1H"));return merge(aggregate2H(source),aggregate2HLive(source))}const timezone=tf==="D"?"&timezone=utc8":"";const u=API+"/candlesticks?contract="+encodeURIComponent(c)+"&interval="+INTERVALS[tf]+"&limit="+n+timezone;return merge(await request(u,tf,"latest",keyOf(c,tf)))}
- async function older(c,tf,oldest,confirmBoundary=false){if(tf==="2H"){const step=3600,from=confirmBoundary?0:Math.max(0,oldest-PAGE*step),to=Math.max(0,oldest-1);if(to<=from)return [];const u=API+"/candlesticks?contract="+encodeURIComponent(c)+"&interval=1h&from="+from+"&to="+to,hourly=await request(u,"1H","history",keyOf(c,"1H")),aggregated=aggregate2H(hourly);if(hourly.length&&!aggregated.length)throw new Error("Gate returned incomplete hourly pairs for 2H history");return aggregated}const step=MS[tf]/1000,from=confirmBoundary?0:Math.max(0,oldest-PAGE*step),to=Math.max(0,oldest-1),timezone=tf==="D"?"&timezone=utc8":"";if(to<=from)return [];const u=API+"/candlesticks?contract="+encodeURIComponent(c)+"&interval="+INTERVALS[tf]+"&from="+from+"&to="+to+timezone;return merge(await request(u,tf,"history",keyOf(c,tf)))}
+
  async function range(c,tf,from,to){
   let rows=[];
   if(tf==="2H"){
@@ -853,157 +867,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   if(!hasLatestCoverage(rows,tf))throw new Error("Gate latest candle coverage is stale or incomplete");
   return rows
  }
- async function verifyPersistedHistory(key,tf,expectedRows){
-  const db=await getDB();
-  if(!db)throw new Error("IndexedDB unavailable during history verification");
-  const snapshot=await read(key),rows=normalize(snapshot.candles,tf),expected=normalize(expectedRows,tf);
-  if(!isHistorySnapshotVerified(snapshot,rows,tf))throw new Error("Persisted K-line history verification failed");
-  if(!areCandleSeriesEqual(rows,expected,tf))throw new Error("Persisted K-line OHLC data differs from completed backfill");
-  if(isEmaHistoryReady(snapshot,rows,tf)){
-   const ema=await readEmaSeries(key,rows,db);
-   if(!ema)throw new Error("Persisted EMA cache verification failed");
-   const independentlyCalculated=calculateEmaRows(rows,tf);
-   for(const period of EMA_PERIODS){
-    const values=ema[String(period)],expected=independentlyCalculated.get(period);
-    if(!Array.isArray(values)||values.length!==rows.length||!expected||expected.length!==rows.length)throw new Error("EMA"+period+" cache length mismatch");
-    for(let i=0;i<values.length;i++){
-     const target=expected[i],actual=values[i];
-     if(!Number.isFinite(target)){if(actual!==null)throw new Error("EMA"+period+" unexpected seed value at "+i)}
-     else if(!Number.isFinite(actual)||Math.abs(actual-target)>Math.max(1e-10,Math.abs(target)*1e-10))throw new Error("EMA"+period+" independent recalculation mismatch at "+i);
-    }
-   }
-  }
-  return snapshot;
- }
  function current(token=selection){return !stopped&&token===selection}
- async function runBackfillPeriod(c,tf){
-  const key=keyOf(c,tf),cached=await read(key);
-  if(!canWork())return;
-  if(cached.historyBoundaryReached===true&&cached.latestGapStatus==="clear"){
-  const fresh=await latest(c,3,tf);
-  if(!canWork())return;
-  let verified=merge(isActive(c,tf)&&loadedKey===key?candles:[],cached.candles,fresh);
-  if(fresh.length)await write(key,fresh,true,"latest-data-updated");
-  verified=await repairGaps(c,tf,verified);
-  if(!canWork()){await write(key,[],true,"paused");return}
-  if(!hasLatestCoverage(verified,tf))throw new Error("Latest Gate candle coverage is stale or incomplete");
-  await write(key,[],true,"latest-verified");
-  const emaResult=await updateEmaCache(key,verified,true),emaValues=emaResult.updated?await readEmaSeries(key,verified,await getDB()):null;if(emaResult.status==="failed")throw new Error("EMA full rebuild failed");
-   try{await verifyPersistedHistory(key,tf,verified)}catch(error){await write(key,[],false,"history-verification-failed",String(error?.message||error));throw error}
-  if(isActive(c,tf)){candles=retainActiveRows(c,tf,verified);loadedKey=keyOf(c,tf);complete=true;render(candles,selection,tf,emaValues)}
-  completed.add(key);failed.delete(key);return;
- }
-  let rows=merge(isActive(c,tf)&&loadedKey===key?candles:[],cached.candles),done=cached.historyBoundaryReached===true;
-  const latestDue=!hasLatestCoverage(rows,tf)||Date.now()-(latestCheckedAt.get(key)||0)>=60000;
-  const fresh=latestDue?await latest(c,rows.length?3:PAGE,tf):[];
-  if(!canWork())return;
-  rows=merge(rows,fresh);
-  if(!rows.length)throw new Error("Gate returned no historical candles for "+c+" "+tf);
-  await write(key,fresh,done);if(dbRetryAt>Date.now())return;
-  const before=rows.length;
-  rows=await repairGaps(c,tf,rows);
-  if(!canWork()){await write(key,[],false,"paused");return}
-  if(!hasLatestCoverage(rows,tf))throw new Error("Latest Gate candle coverage is stale or incomplete");
-  if(rows.length!==before)done=false;
-  await write(key,[],done,done||fresh.length?"latest-verified":"history-backfill");if(dbRetryAt>Date.now())return;if(fresh.length)latestCheckedAt.set(key,Date.now());
-  if(isActive(c,tf)){candles=retainActiveRows(c,tf,rows);loadedKey=keyOf(c,tf);complete=done}
-  if(done){const emaResult=await updateEmaCache(key,rows,true),emaValues=emaResult.updated?await readEmaSeries(key,rows,await getDB()):null;if(emaResult.status==="failed")throw new Error("EMA full rebuild failed");try{await verifyPersistedHistory(key,tf,rows)}catch(error){await write(key,[],false,"history-verification-failed",String(error?.message||error));throw error}if(isActive(c,tf))render(candles,selection,tf,emaValues||undefined);completed.add(key);failed.delete(key);return}
-  if(!done&&rows.length){
-   let page=await older(c,tf,rows[0].t);
-   if(!canWork()){await write(key,rows,false,"paused");return}
-   if(!page.length){
-    // Probe the full earlier range; only a successful empty response confirms the true exchange boundary.
-    page=await older(c,tf,rows[0].t,true);
-    if(!canWork()){await write(key,rows,false,"paused");return}
-    if(!page.length){done=true;await write(key,[],true,"history-boundary-reached");if(dbRetryAt>Date.now())return}
-   }
-   if(page.length){
-    const old=rows[0].t,next=page[0].t;
-    if(next>=old)throw new Error("Gate history pagination did not move backward");
-    rows=merge(rows,page);await write(key,page,false);if(dbRetryAt>Date.now())return;
-    rows=await repairGaps(c,tf,rows);
-    if(!canWork()){await write(key,rows,false,"paused");return}
-    if(isActive(c,tf)){candles=retainActiveRows(c,tf,rows);loadedKey=keyOf(c,tf);complete=false}
-   }
-  }
-  if(done)await write(key,[],true,"latest-verified");
-  // Rebuild and independently verify EMA from the complete contiguous local
-  // series even while older Gate pages are still being audited.
-  const emaResult=await updateEmaCache(key,rows,true),emaValues=emaResult.updated?await readEmaSeries(key,rows,await getDB()):null;
-  if(emaResult.status==="failed")throw new Error("EMA full rebuild failed");
-  if(emaResult.updated&&!emaValues)throw new Error("EMA local-history read-back verification failed");
-  if(done){
-   try{await verifyPersistedHistory(key,tf,rows)}
-   catch(error){await write(key,[],false,"history-verification-failed",String(error?.message||error));throw error}
-   completed.add(key);failed.delete(key);
-  }
-  if(isActive(c,tf)){candles=retainActiveRows(c,tf,rows);loadedKey=keyOf(c,tf);complete=isHistorySnapshotVerified(await read(key),candles,tf);render(candles,selection,tf,emaValues);onState({symbol,contract:c,timeframe:tf,count:rows.length,historyComplete:complete,status:done?"history-boundary-reached":"history-page-saved",emaVerified:!!emaValues})}
- }
- async function backfillPeriod(c,tf){const key=keyOf(c,tf);if(backfillJobs.has(key))return;backfillJobs.add(key);try{return await runBackfillPeriod(c,tf)}finally{backfillJobs.delete(key)}}
- async function runHistoryQueue(){
-  if(!canWork())return;
-  let pendingHistory=false;
-  if(queueRunning){if(forceLatestSweep)queueRestartRequested=true;return;}
-  queueRunning=true;
-  try{
-   const persistentDB=await getDB();
-   if(!persistentDB){
-    if(!cacheRetryTimer)cacheRetryTimer=setTimeout(()=>{cacheRetryTimer=0;startHistoryQueue(true)},15000);
-    onState({status:"history-backfill-paused",reason:"indexeddb-unavailable"});
-    return;
-   }
-   const plan=buildPatrolPlan(instruments,symbol,timeframe),total=plan.length;
-   let checked=0,cursor=0,interrupted=false;
-   const concurrency=Math.min(2,total);
-   onState({status:"gap-patrol-started",total,concurrency,symbol,timeframe});
-   async function worker(){
-    while(true){
-     if(!canWork()||dbRetryAt>Date.now()){interrupted=true;return;}
-     const index=cursor++;
-     if(index>=total)return;
-     const task=plan[index],{symbol:taskSymbol,contract:c,timeframe:tf,key}=task;
-     if(completed.has(key)&&!forceLatestSweep){checked++;continue;}
-     if(failed.has(key)&&(retryDueAt.get(key)||0)>Date.now()&&!forceLatestSweep){checked++;continue;}
-     try{
-      const foregroundJob=latestJobs.get(key);
-      if(foregroundJob)await foregroundJob;
-      if(!canWork()||dbRetryAt>Date.now()){interrupted=true;return;}
-      await backfillPeriod(c,tf);
-      if(dbRetryAt>Date.now()){interrupted=true;return;}
-      if(completed.has(key)){
-       failed.delete(key);retryAttempts.delete(key);retryDueAt.delete(key);
-       try{await clearRepairTask(key)}catch(error){onState({status:"repair-task-cleanup-failed",key,error:String(error?.message||error)})}
-      }
-     }catch(error){
-      if(!canWork()){interrupted=true;return;}
-      const message=String(error?.message||error),attempt=(retryAttempts.get(key)||0)+1;
-      retryAttempts.set(key,attempt);failed.set(key,message);retryDueAt.set(key,Date.now()+historyRetryDelay(attempt));
-      try{
-       await write(key,[],false,"failed",message);
-       await persistRepairTask(key,message,attempt);
-      }catch(persistError){onState({status:"repair-task-persist-failed",key,error:String(persistError?.message||persistError)})}
-      if(isActive(c,tf))onState({symbol:taskSymbol,contract:c,timeframe:tf,status:"request-failed",error:message});
-     }
-     checked++;
-     if(canWork()&&dbRetryAt<=Date.now())await new Promise(resolve=>setTimeout(resolve,100));
-     else{interrupted=true;return;}
-    }
-   }
-   await Promise.all(Array.from({length:concurrency},()=>worker()));
-   pendingHistory=plan.some(task=>!completed.has(task.key)&&!failed.has(task.key));
-   onState({status:"gap-patrol-completed",checked,total,concurrency,completed:completed.size,failed:failed.size,failedSeries:[...failed.entries()].map(([key,error])=>({key,error})),interrupted:interrupted||!canWork()||dbRetryAt>Date.now()});
-  }finally{
-   queueRunning=false;
-   if(queueRestartRequested&&canWork()){queueRestartRequested=false;void runHistoryQueue()}
-   else if(canWork()){
-    forceLatestSweep=false;
-    if(pendingHistory){if(historyRoundTimer)clearTimeout(historyRoundTimer);historyRoundTimer=setTimeout(()=>{historyRoundTimer=0;startHistoryQueue(false)},250)}
-    else if(failed.size)scheduleHistoryRetry();
-    else if(historyRetryTimer){clearTimeout(historyRetryTimer);historyRetryTimer=0}
-   }
-  }
- }
- function startHistoryQueue(forceLatest=false){if(stopped||paused||isHidden())return;if(forceLatest){forceLatestSweep=true;if(historyRetryTimer){clearTimeout(historyRetryTimer);historyRetryTimer=0}}if(enableHistoryBackfill&&queueRunning){if(forceLatest)queueRestartRequested=true;return;}void restoreRepairTasks().catch(error=>onState({status:"repair-task-recovery-failed",error:String(error?.message||error)})).finally(()=>{if(stopped||paused||isHidden())return;if(enableHistoryBackfill)void runHistoryQueue();else scheduleHistoryRetry()})}
  async function updateLatest(c,tf,token,force=false,initialSnapshot=null){
   const key=keyOf(c,tf),last=latestCheckedAt.get(key)||0;
   // A full-history task owns this series; forced foreground refresh waits rather than racing it.
