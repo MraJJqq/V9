@@ -322,10 +322,10 @@ if "gate-request-scheduler.js?v=v9-kline-coordination-20261206-8" not in control
 series_coordinator = (ROOT / "kline/series-coordinator.js").read_text(encoding="utf-8")
 if "cross-tab-locks.js?v=v9-cross-tab-locks-20261206-3" not in series_coordinator or "cross-tab-locks.js?v=v9-cross-tab-locks-20261206-3" not in scheduler or "failClosed: false" not in series_coordinator:
     fail("K-line series mutations must use the current cross-tab lease coordinator with same-tab fallback when cross-tab storage is unavailable")
-if "persistRepairTask" not in controller or 'id:"repairTask|"+key' not in controller:
-    fail("failed repair tasks are not persisted in IndexedDB")
-if "scheduleLatestRepairRetry" not in controller or "latestRepairTimer" not in controller:
-    fail("latest-tail repair tasks do not retry automatically while the page remains active")
+if "function writeTask(db,task)" not in backfill or "const TASKS=" not in backfill or "writeTask(backDB" not in backfill:
+    fail("historical backfill tasks are not durably persisted in IndexedDB")
+if "scheduleRetry" not in backfill or "retryTimer" not in backfill or "nextRetryAt" not in backfill:
+    fail("failed historical backfill tasks do not retry automatically while the page remains active")
 
 # The shared timeframe system is fixed to five periods, including 2H aggregation.
 timeframe = (ROOT / "modules/timeframe-switch/index.html").read_text(encoding="utf-8")
@@ -348,7 +348,7 @@ if "function cancelInteractionPointers()" not in drawing or 'orientationchange",
     fail("drawing pointer lifecycle is not cancelled on viewport rotation")
 if "z-index:2500!important" not in full_screen_source or ".pd-btn{--b:clamp(44px," not in full_screen_source:
     fail("drawing toolbar layer or original button geometry is missing")
-if 'function aggregate2H' not in controller or 'INTERVALS=Object.freeze({"1H":"1h","2H":"1h"' not in controller:
+if 'function aggregate2H' not in controller or "v:first.v+second.v" not in controller or "aggregate2HLive" not in controller:
     fail("2H aggregation from Gate 1H candles is missing")
 
 # Card quote/order APIs are intentionally single-path; reject removed compatibility shims.
