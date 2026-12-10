@@ -458,7 +458,7 @@ test("five-minute timer refreshes card quotes only while K-line maintenance rema
   assert.match(html, /modules\/v9-runtime\.js\?v=v9-20261210-02/);
   const timer = runtime.slice(runtime.indexOf("function startForegroundTimers()"), runtime.indexOf("function stopForegroundTimers()"));
   assert.doesNotMatch(timer, /runKlineMaintenance\(\)/);
-  assert.match(runtime, /selectSymbol\(sessionQueue\[logoIndex\]\.symbol,true\);runKlineMaintenance\(\)/);
+  assert.match(runtime, /selectSymbol\(sessionQueue\[logoIndex\]\.symbol\);runKlineMaintenance\(\)/);
   assert.match(runtime, /maintenance\.resume\(\)/);
   const fullHistoryCheck = backfill.slice(backfill.indexOf("async function runTask("), backfill.indexOf("async function runTaskWithSeriesLease("));
   assert.match(fullHistoryCheck, /fetchRange\(contract,tf,historyFrom,expected,abort\.signal\)/);
@@ -505,7 +505,7 @@ test("all-series subscriptions replace the recurring latest REST patrol", async 
   assert.match(maintenance,/controller\.refreshAll\(inventory\)/);
   assert.match(maintenance,/backfill\.requestFullScan\(reason\)/);
   assert.match(runtime,/maintenance\.run\(\)/);
-  assert.match(runtime,/void selectSymbol\(sessionQueue\[logoIndex\]\.symbol,true\);runKlineMaintenance\(\)/);
+  assert.match(runtime,/void selectSymbol\(sessionQueue\[logoIndex\]\.symbol\);runKlineMaintenance\(\)/);
   assert.match(controller,/const TIMEFRAMES=Object\.freeze\(\["1H","2H","4H","8H","D"\]\)/);
   assert.match(runtime,/if\(INSTRUMENTS\.length!==22/);
 });
