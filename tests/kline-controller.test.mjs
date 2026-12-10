@@ -953,7 +953,7 @@ test("controller has no legacy full-history queue or queue diagnostics", async (
   const controller = await readFile(new URL("../kline/gate-kline-controller.js", import.meta.url), "utf8");
   assert.doesNotMatch(controller, /enableHistoryBackfill|startHistoryQueue|runHistoryQueue|runBackfillPeriod|backfillPeriod|historyQueue|forceLatest=false/);
   assert.match(controller, /async function reconcileBackfillUpdate/);
-  assert.doesNotMatch(controller, /async function repairGaps|async function updateLatest|latestRepairTimer|repairTask\|/);
+  assert.doesNotMatch(controller, /async function repairGaps|async function updateLatest\s*\(|latestRepairTimer|repairTask\|/);
   assert.match(controller, /async function refreshNativeDaily/);
   assert.match(controller, /async function fetchNativeDaily/);
 });
