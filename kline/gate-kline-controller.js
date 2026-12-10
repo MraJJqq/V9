@@ -352,7 +352,7 @@ async function readEmaDisplayCacheForSelection(key){
      values[String(period)].push(shouldExist?value:null);
     }
    }
-   setHotEma(key,rows,values);
+   setHotEma(key,rows,values,emaSourceSignature(rows));
    resolve({rows,values,source:"indexeddb"});
   };
   try{tx=db.transaction(hotRows?[EMA_STORE,META_STORE]:[STORE,EMA_STORE,META_STORE],"readonly")}catch(_){resolve(null);return}
