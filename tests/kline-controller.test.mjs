@@ -593,9 +593,13 @@ test("EMA cache builds from continuous local history before exchange-boundary pr
     assert.equal((await readSeries("emaRows", key)).length, initial.length);
     const historyMeta = await readStore("seriesMeta", key);
     assert.equal(historyMeta.historyBoundaryReached, false, "EMA cache validity must remain separate from exchange-history completion");
-    const newlyBackfilled = candle(current - 701 * hour);
-    rows = [newlyBackfilled, ...initial, candle(current)];
-    await wait(controller.refresh());
+    const newlyArrived = candle(current - 701 * hour);
+    rows = [newlyArrived, ...initial, candle(current)];
+    let resolveWrite;
+    const writeDone = new Promise(resolve => { resolveWrite = resolve; });
+    controllerOptions.onState = state => { if (state.status === "realtime-write-verified") resolveWrite(state); };
+    await controller.ingestRealtime(contract, "1H", [newlyArrived]);
+    await wait(writeDone);
     emaMeta = await readStore("seriesMeta", "ema|" + key);
     assert.equal(emaMeta?.valid, true, "local history extension must rebuild and preserve the EMA cache");
     assert.equal(emaMeta.candleCount, rows.length);
@@ -703,28 +707,14 @@ test("EMA row signature detects persisted value corruption and rebuilds only aft
 
 test("keeps multiple selected symbols in separate K-line cache series", async () => {
   const current = Math.floor(Date.now() / 3600000) * 3600;
-  const oldFetch = globalThis.fetch;
-  globalThis.fetch = async input => {
-    const contract = new URL(String(input)).searchParams.get("contract");
-    const close = contract === "SIM_SYMBOL_A_USDT" ? 110 : 220;
-    return response([candle(current - 2 * hour, close), candle(current - hour, close), candle(current, close)]);
-  };
-  let resolveA, resolveB;
-  const repairedA = new Promise(resolve => { resolveA = resolve; });
-  const repairedB = new Promise(resolve => { resolveB = resolve; });
-  const controller = createGateKlineController({
-    instruments: [], isHidden: () => false,
-    onState: state => {
-      if (state.status !== "latest-gap-repaired") return;
-      if (state.symbol === "SIM_SYMBOL_A") resolveA(state);
-      if (state.symbol === "SIM_SYMBOL_B") resolveB(state);
-    }
-  });
+  const controller = createGateKlineController({ instruments: [], isHidden: () => false });
   try {
     await controller.select("SIM_SYMBOL_A", "SIM_SYMBOL_A_USDT", "1H");
-    await wait(repairedA);
+    await controller.ingestRealtime("SIM_SYMBOL_A_USDT", "1H", [candle(current, 110)]);
+    await waitForState("realtime-write-verified");
     await controller.select("SIM_SYMBOL_B", "SIM_SYMBOL_B_USDT", "1H");
-    await wait(repairedB);
+    await controller.ingestRealtime("SIM_SYMBOL_B_USDT", "1H", [candle(current, 220)]);
+    await waitForState("realtime-write-verified");
     const a = await readStore("candleRows", "gate-usdt:SIM_SYMBOL_A_USDT:1H|" + current);
     const b = await readStore("candleRows", "gate-usdt:SIM_SYMBOL_B_USDT:1H|" + current);
     assert.equal(a.c, 111);
@@ -732,7 +722,6 @@ test("keeps multiple selected symbols in separate K-line cache series", async ()
     assert.notEqual(a.c, b.c);
   } finally {
     controller.destroy();
-    globalThis.fetch = oldFetch;
   }
 });
 
@@ -751,16 +740,11 @@ test("memory fallback preserves every returned candle row without declaring full
   const current = Math.floor(Date.now() / 3600000) * 3600;
   const rows = Array.from({ length: 12005 }, (_, index) => candle(current - (12004 - index) * hour));
   const oldFetch = globalThis.fetch;
-  let resolveRepaired;
-  const repaired = new Promise(resolve => { resolveRepaired = resolve; });
-  globalThis.fetch = async () => response(rows);
-  const controller = createGateKlineController({
-    instruments: [], isHidden: () => false,
-    onState: state => { if (state.status === "latest-gap-repaired") resolveRepaired(state); }
-  });
+  const controller = createGateKlineController({ instruments: [], isHidden: () => false });
   try {
     await controller.select("SIM_MEMORY_FULL", contract, "1H");
-    await wait(repaired, 15000);
+    await controller.ingestRealtime(contract, "1H", rows);
+    await new Promise(resolve => setTimeout(resolve, 150));
     assert.equal(controller.state.count, 12005);
     assert.equal(controller.state.historyComplete, false);
   } finally {
