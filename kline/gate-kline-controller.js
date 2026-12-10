@@ -435,7 +435,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
  function setHotSeries(key,value){hotSeriesCache.delete(key);hotSeriesCache.set(key,value);while(hotSeriesCache.size>HOT_SERIES_LIMIT)hotSeriesCache.delete(hotSeriesCache.keys().next().value)}
  const hotCacheChannel=typeof BroadcastChannel!=="undefined"?new BroadcastChannel("vegas-v9-kline-cache-v1"):null;
  if(hotCacheChannel)hotCacheChannel.onmessage=event=>{const key=event.data?.key;if(typeof key==="string")hotSeriesCache.delete(key)};
- function broadcastHotCacheInvalidation(key){try{broadcastHotCacheInvalidation(key)}catch(_){}}
+ function broadcastHotCacheInvalidation(key){try{hotCacheChannel?.postMessage({key})}catch(_){}}
  async function getDB(){
   if(dbp)return dbp;
   if(Date.now()<dbRetryAt)return null;
