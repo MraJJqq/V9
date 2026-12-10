@@ -13,7 +13,7 @@ test("rolling cards start paused by default", async () => {
   assert.match(cards, /var paused=true;/);
 });
 
-test("backfill patrol scans local history without recurring 24-hour Gate source audits", async () => {
+test("backfill skips completed history and performs source verification only when required", async () => {
   const backfill = await source("kline/backfill/v9-backfill-system.js");
   assert.match(backfill, /let forceFullHistoryAudit=forceSourceAudit;/);
   assert.match(backfill, /if\(invalidRawRows\.length\|\|structuralMismatch\)\{\s*forceFullHistoryAudit=true;/);
@@ -503,7 +503,8 @@ test("all-series subscriptions replace the recurring latest REST patrol", async 
   assert.match(controller,/EMA persistence failed independent read-back verification/);
   const maintenance=await source("kline/maintenance-coordinator.js");
   assert.match(maintenance,/controller\.refreshAll\(inventory\)/);
-  assert.match(maintenance,/backfill\.requestFullScan\(reason\)/);
+  assert.match(maintenance,/backfill\.requestFullScan\(reason,targetKey\)/);
+  assert.match(runtime,/maintenance\.run\("integrity-mismatch",s\.key\)/);
   assert.match(runtime,/maintenance\.run\(\)/);
   assert.match(runtime,/void selectSymbol\(sessionQueue\[logoIndex\]\.symbol\);runKlineMaintenance\(\)/);
   assert.match(controller,/const TIMEFRAMES=Object\.freeze\(\["1H","2H","4H","8H","D"\]\)/);
