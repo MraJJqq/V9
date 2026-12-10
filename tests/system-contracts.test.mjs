@@ -303,8 +303,8 @@ test("EMA renders from available local history while backfill continues", async 
     "valid cached EMA display must not depend on history-boundary proof");
   assert.match(controller, /export function isEmaLocalSourceReady\(snapshot,rows,tf,now=Date\.now\(\)\)/);
   assert.match(controller, /const localSourceReady=isEmaLocalSourceReady\(snapshot,sourceRows,tf\)/);
-  assert.match(controller, /const cachedEmaPromise=readEmaDisplayCacheForSelection\(key\)/);
-  assert.match(controller, /async function readEmaDisplayCacheForSelection\(key\)/);
+  assert.match(controller, /const cachedEmaPromise=readEmaDisplayCacheForSelection\(key,\{getDB,getHotSeries\}\)/);
+  assert.match(controller, /async function readEmaDisplayCacheForSelection\(key,\{getDB,getHotSeries\}\)/);
   assert.match(controller, /const cached=await read\(key\)/);
   assert.ok(controller.indexOf("const cachedEmaPromise=readEmaDisplayCacheForSelection(key,{getDB,getHotSeries})") < controller.indexOf("const cached=await read(key)"),
     "EMA cache retrieval must start before awaiting K-line cache retrieval");
