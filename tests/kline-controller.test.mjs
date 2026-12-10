@@ -986,10 +986,15 @@ test("select retains the previous painted series until the selected IndexedDB ca
  const start=source.indexOf("async function select(");
  const end=source.indexOf("function suspend()",start);
  assert.ok(start>=0&&end>start,"controller select implementation must be present");
- const body=source.slice(start,end),cacheRead=body.indexOf("await Promise.all([read(key),getDB()])");
+ const body=source.slice(start,end),cacheRead=body.indexOf("const cached=await read(key)");
  const emptyPaint=body.indexOf("render([],token,tf,null,false,false)");
+ const firstPaint=body.indexOf("render(candles,token,tf,null,false,false)");
+ const backgroundDbWait=body.indexOf("await displayDBPromise");
  assert.ok(cacheRead>=0&&emptyPaint>cacheRead,
-  "an empty K-line paint may happen only after IndexedDB confirms the selected series is empty");
+  "an empty K-line paint may happen only after the selected cache read confirms the series is empty");
+ assert.ok(firstPaint>cacheRead&&backgroundDbWait>firstPaint,
+  "K-line cache paint must complete before awaiting the independent EMA database read");
+ assert.match(body,/const cachedEmaPromise=displayRows\.length\?displayDBPromise\.then/);
  assert.doesNotMatch(body.slice(0,cacheRead),/candles=\[\]\s*;\s*loadedKey=/,
   "selection must not clear the current chart while IndexedDB is still loading");
  assert.doesNotMatch(source,/websocket-hourly-daily-aggregation|aggregateDaily\(hourlyRows/,
