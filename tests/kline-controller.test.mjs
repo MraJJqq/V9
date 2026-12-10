@@ -527,20 +527,22 @@ test("migrates legacy candle arrays into per-candle IndexedDB rows without data 
     tx.onerror = tx.onabort = () => reject(tx.error);
   });
   db.close();
-  const oldFetch = globalThis.fetch;
-  globalThis.fetch = async () => response([]);
-  const controller = createGateKlineController({ instruments: [], isHidden: () => false });
+  let resolveMaintenance;
+  const maintenanceDone = new Promise(resolve => { resolveMaintenance = resolve; });
+  const controller = createGateKlineController({ instruments: [], isHidden: () => false, onState: state => {
+    if (state.status === "cache-maintenance-completed" && state.key === key) resolveMaintenance(state);
+  }});
   try {
     const selected = await controller.select("SIM_MIGRATE", contract, "1H");
     assert.equal(selected, true);
     assert.equal(controller.state.count, 3);
+    await wait(maintenanceDone);
     assert.equal(await readStore("candles", key), null);
     for (const row of [existing, ...legacyRows]) {
       assert.ok(await readStore("candleRows", key + "|" + row.t), "migrated candle " + row.t);
     }
   } finally {
     controller.destroy();
-    globalThis.fetch = oldFetch;
   }
 });
 
