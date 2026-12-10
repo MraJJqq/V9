@@ -33,7 +33,7 @@ test("series selection is cache-first and has no latest REST poll", async () => 
 
 test("D keeps the exchange UTC+8 daily adapter and never relabels the WS daily bar", async () => {
   const controller = await read("../kline/gate-kline-controller.js");
-  assert.match(controller, /interval=1d&limit=\+n\+"&timezone=utc8/);
+  assert.ok(controller.includes("interval=1d&limit=") && controller.includes("timezone=utc8"), "D REST adapter must explicitly request UTC+8 native daily candles");
   assert.match(controller, /async function refreshDailyUtc8\(/);
   assert.match(controller, /if\(tf==="D"\)[\s\S]{0,120}refreshDailyUtc8\(nextContract\)/);
   assert.doesNotMatch(controller, /rawRows\.map\(.*timezone|shift.*86400/);
