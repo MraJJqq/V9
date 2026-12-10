@@ -140,7 +140,7 @@ async function seed(){
  for(const row of hourlyRows)tx.objectStore("candleRows").put({id:oneHourKey+"|"+row[0],series:oneHourKey,...{t:row[0],v:row[1],c:row[2],h:row[3],l:row[4],o:row[5]}});
  const oldestHour=hourlyRows[0][0],probeSpan=100*hour,probeFrom=Math.max(0,oldestHour-probeSpan),probe2To=probeFrom-1,probe2From=Math.max(0,probe2To-probeSpan+1);
  const boundaryProof={version:2,seriesKey:oneHourKey,timeframe:"1H",oldestTimestamp:oldestHour,method:"gate-api-empty-multi-window-confirmed",firstVerifiedAt:now-60000,verifiedAt:now,confirmationRounds:2,probeWindows:[{from:probeFrom,to:oldestHour-1},{from:probe2From,to:probe2To}],emptyWindows:2};
- tx.objectStore("seriesMeta").put({id:oneHourKey,historyBoundaryReached:true,historyBoundaryStatus:boundaryProof.method,historyBoundaryProof:boundaryProof,historyComplete:true,latestGapStatus:"clear",candleCount:hourlyRows.length,oldestTimestamp:oldestHour,newestTimestamp:hourlyRows.at(-1)[0],fullHistoryGateVerifiedAt:now,cacheMode:"indexeddb"});
+ tx.objectStore("seriesMeta").put({id:oneHourKey,historyBoundaryReached:true,historyBoundaryStatus:boundaryProof.method,historyBoundaryProof:boundaryProof,historyComplete:true,latestGapStatus:"clear",candleCount:hourlyRows.length,oldestTimestamp:oldestHour,newestTimestamp:hourlyRows.at(-1)[0],cacheMode:"indexeddb"});
  tx.objectStore("candleRows").put({id:key+"|"+t,series:key,t,o:776,h:779,l:775,c:777,v:1});
  tx.objectStore("candleRows").put({id:partial2HKey+"|"+partial2H,series:partial2HKey,t:partial2H,o:800,h:805,l:795,c:802,v:2});
   tx.objectStore("candleRows").put({id:partial2HKey+"|"+closed2H,series:partial2HKey,t:closed2H,o:900,h:905,l:895,c:902,v:50,_wsReceivedAt:Date.now()+60000});
