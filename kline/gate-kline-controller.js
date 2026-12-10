@@ -49,10 +49,6 @@ export function findMissingRangeTimestamps(rows,tf,from,to,sampleLimit=10){
  }
  return {missingCount,samples};
 }
-function assertRangeCoverage(rows,tf,from,to){
- const result=findMissingRangeTimestamps(rows,tf,from,to);
- if(result.missingCount)throw new Error("Gate range incomplete: "+result.missingCount+" candle(s) missing; first="+result.samples[0]);
-}
 export function findCandleGaps(rows,tf){
  const step=MS[tf]/1000,offset=timeframeOffsetSeconds(tf);if(!step||!Array.isArray(rows))throw new TypeError("Unsupported timeframe or candle rows");
  const gaps=[];for(let i=1;i<rows.length;i++){const previous=rows[i-1].t,current=rows[i].t,delta=current-previous,misaligned=(previous-offset)%step!==0||(current-offset)%step!==0||delta%step!==0;if(delta>step||misaligned)gaps.push({from:previous+step,to:current-step,missingCount:Math.max(0,Math.floor(delta/step)-1),misaligned})}return gaps;
