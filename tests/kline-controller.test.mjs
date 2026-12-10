@@ -582,13 +582,13 @@ test("keeps K-line updates available when IndexedDB read/write transactions fail
   const current = Math.floor(Date.now() / 3600000) * 3600;
   const rows = [candle(current - 2 * hour), candle(current - hour), candle(current)];
   const oldFetch = globalThis.fetch;
-  let cacheUnavailable = false, cacheWriteFailed = false, resolveWriteFailed;
+  let cacheReadFailed = false, cacheWriteFailed = false, resolveWriteFailed;
   const writeFailed = new Promise(resolve => { resolveWriteFailed = resolve; });
   globalThis.fetch = async () => response(rows);
   const controller = createGateKlineController({
     instruments: [], isHidden: () => false,
     onState: state => {
-      if (state.status === "cache-unavailable") cacheUnavailable = true;
+      if (state.status === "cache-read-failed") cacheReadFailed = true;
       if (state.status === "cache-write-failed" && state.mode === "memory-fallback") cacheWriteFailed = true;
       if (state.status === "realtime-write-verification-failed") resolveWriteFailed(state);
     }
@@ -597,7 +597,7 @@ test("keeps K-line updates available when IndexedDB read/write transactions fail
     await controller.select("SIM_IDB_WRITE_FALLBACK", contract, "1H");
     await controller.ingestRealtime(contract,"1H",[candle(current-2*hour),candle(current-hour),candle(current)]);
     await wait(writeFailed);
-    assert.equal(cacheUnavailable, true);
+    assert.equal(cacheReadFailed, true);
     assert.equal(cacheWriteFailed, true);
     assert.equal(controller.state.count, 3);
   } finally {
