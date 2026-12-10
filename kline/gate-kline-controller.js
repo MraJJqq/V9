@@ -642,6 +642,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     tx.oncomplete=()=>resolve(true);
     tx.onerror=tx.onabort=()=>fail(tx.error||new Error("Background cache maintenance transaction failed"));
    });
+   hotSeriesCache.delete(key);hotCacheChannel?.postMessage({key});
    onState({status:"cache-maintenance-completed",key,integrityMismatch:maintenanceIntegrityMismatch});
    if(maintenanceIntegrityMismatch)onState({status:"cache-integrity-mismatch",key,issues:maintenanceIntegrityIssues,repairRequired:true,source:"background-cache-maintenance"});
    return true;
