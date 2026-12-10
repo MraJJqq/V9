@@ -80,7 +80,7 @@ lifecycle.listen(document,"keydown",event=>{
  event.preventDefault();
  setUserRotationPaused(!userRotationPaused);
 },{capture:true,passive:false});
-let backfill=null,maintenance=null,subscriptionManager=null,suppressResumeResync=false;
+let backfill=null,maintenance=null,subscriptionManager=null,suppressResumeResync=false,fullScanStatus=null;
 const controller=createGateKlineController({frame:{contentWindow:view},instruments:GATE_INSTRUMENTS,isHidden:isRuntimeHidden,onState:s=>{if(s.status==="request-failed"||s.status==="cache-unavailable"||s.status==="cache-write-failed"||s.status==="cache-read-failed"||s.status==="ema-cache-write-failed"||s.status==="realtime-write-verification-failed")console.warn("[VEGAS V9 data]",s);if((s.status==="cache-integrity-mismatch"||s.status==="realtime-write-verification-failed")&&!destroyed&&!isRuntimeHidden())void (maintenance?maintenance.run("integrity-mismatch",s.key):backfill?.requestFullScan("integrity-mismatch",s.key));}});
 backfill=createV9BackfillSystem({instruments:GATE_INSTRUMENTS,isHidden:isRuntimeHidden,verifySeries:({contract,timeframe})=>controller.reconcileBackfillUpdate(contract,timeframe),onSeriesUpdated:({contract,timeframe})=>controller.reconcileBackfillUpdate(contract,timeframe),onState:s=>{if(s.status==="backfill-series-failed"||s.status==="backfill-engine-failed"){console.warn("[VEGAS V9 backfill]",s);if(typeof fullScanStatus!=="undefined"){fullScanStatus.style.display="block";fullScanStatus.textContent="历史补齐异常："+String(s.error||s.lastError||s.key||"请查看诊断");}}else if(s.status==="backfill-series-progress"){if(typeof fullScanStatus!=="undefined"){fullScanStatus.style.display="block";fullScanStatus.textContent=s.symbol+" · "+s.timeframe+"：已保存 "+(s.count||0)+" 根，继续向更早历史扫描";}}else if(s.status==="backfill-series-completed"){if(typeof fullScanStatus!=="undefined"){fullScanStatus.style.display="block";fullScanStatus.textContent=s.symbol+" · "+s.timeframe+"：历史边界已确认，共 "+(s.count||0)+" 根";}}else if(s.status==="backfill-finished"){console.info("[VEGAS V9 backfill]",s);if(typeof fullScanStatus!=="undefined"){fullScanStatus.style.display="block";fullScanStatus.textContent="扫描结束：任务 "+s.total+"，失败 "+s.failed+(s.interrupted?"，已中断":"");}}}});
 maintenance=createKlineMaintenanceCoordinator({controller,backfill,isHidden:isRuntimeHidden});
@@ -232,7 +232,7 @@ fullScanButton.type="button";
 fullScanButton.textContent="全历史扫描";
 fullScanButton.setAttribute("aria-label","扫描所有品种和周期的全部历史K线");
 Object.assign(fullScanButton.style,{position:"fixed",left:"max(12px,env(safe-area-inset-left))",bottom:"max(12px,env(safe-area-inset-bottom))",zIndex:"3000",padding:"9px 13px",border:"1px solid rgba(255,255,255,.2)",borderRadius:"18px",background:"rgba(8,13,20,.88)",color:"#dce7f2",font:"12px system-ui,sans-serif",letterSpacing:".04em",backdropFilter:"blur(10px)",WebkitBackdropFilter:"blur(10px)",touchAction:"manipulation"});
-const fullScanStatus=document.createElement("span");
+fullScanStatus=document.createElement("span");
 Object.assign(fullScanStatus.style,{position:"fixed",left:"max(12px,env(safe-area-inset-left))",bottom:"calc(max(12px,env(safe-area-inset-bottom)) + 42px)",zIndex:"3000",maxWidth:"min(78vw,360px)",padding:"5px 8px",borderRadius:"8px",background:"rgba(8,13,20,.82)",color:"#aebdca",font:"11px system-ui,sans-serif",pointerEvents:"none",display:"none"});
 app.append(fullScanButton,fullScanStatus);
 let fullScanActive=false;
