@@ -697,7 +697,8 @@ test("EMA cache builds from continuous local history before exchange-boundary pr
       tx.onerror = tx.onabort = () => reject(tx.error || new Error("EMA history metadata removal failed"));
     });
     proofMetaDB.close();
-    let restoredEma = null;
+    let restoredEma = null, resolveSecondBackground;
+    const secondBackground = new Promise(resolve => { resolveSecondBackground = resolve; });
     const second = createGateKlineController({
       frame: { contentWindow: {
         setCandles() {},
@@ -706,10 +707,12 @@ test("EMA cache builds from continuous local history before exchange-boundary pr
         migrateLegacyViewportKey() {},
         canReuseVegasEmaCandles() { return false; }
       } },
-      instruments: [], isHidden: () => false
+      instruments: [], isHidden: () => false,
+      onState: state => { if (state.status === "ema-cache-background-verified") resolveSecondBackground(state); }
     });
     try {
       await second.select("SIM_EMA_ROW_SIGNATURE", contract, "1H");
+      await wait(secondBackground);
       assert.ok(restoredEma, "self-consistent EMA cache must restore even when its boundary proof and current K-line history metadata are absent");
       for (const period of [12, 36, 43, 144, 169, 576, 676]) {
         assert.equal(restoredEma[String(period)].length, rows.length,
