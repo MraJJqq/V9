@@ -174,11 +174,30 @@ async function removeUnpairedTwoHourRowsUnlocked(marketDB,key,validTimes){
  return removed;
 }
 async function removeUnpairedTwoHourRows(marketDB,key,validTimes){return withKlineSeriesLock(key,()=>removeUnpairedTwoHourRowsUnlocked(marketDB,key,validTimes))}
+async function removeOpenTwoHourRowsUnlocked(marketDB,key){
+ const currentHour=Math.floor(Date.now()/3600000)*3600;
+ let removed=0;
+ await new Promise((resolve,reject)=>{let tx;try{tx=marketDB.transaction([ROWS,META],"readwrite")}catch(error){reject(error);return}
+  const store=tx.objectStore(ROWS),metaStore=tx.objectStore(META),rowsReq=store.index("series").getAll(key),metaReq=metaStore.get(key);
+  let rows=null,meta=null,ready=0,failed=false;
+  const finish=()=>{if(ready!==2||failed)return;const keep=[];for(const row of rows){if(!isValidCandle(row,"2H")||row.id!==key+"|"+Number(row.t)||row.series!==key||row.t+7200>currentHour){store.delete(row.id);removed++}else keep.push(row)}keep.sort((a,b)=>a.t-b.t);if(removed)metaStore.put({...meta,id:key,candleCount:keep.length,oldestTimestamp:keep[0]?.t??null,newestTimestamp:keep.at(-1)?.t??null,latestGapStatus:"pending",historyComplete:false,requestStatus:"two-hour-open-bucket-removed",updatedAt:Date.now()})};
+  rowsReq.onsuccess=()=>{rows=rowsReq.result||[];ready++;finish()};metaReq.onsuccess=()=>{meta=metaReq.result||{};ready++;finish()};
+  rowsReq.onerror=metaReq.onerror=()=>{failed=true;try{tx.abort()}catch(_){}};
+  tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error||new Error("2H open-bucket cleanup failed"));
+ });
+ return removed;
+}
+async function removeOpenTwoHourRows(marketDB,key){return withKlineSeriesLock(key,()=>removeOpenTwoHourRowsUnlocked(marketDB,key))}
 async function verifyTwoHourSources(plan,backDB,marketDB,emit,failed,onSeriesUpdated,forceCheck=false){
  const contracts=[...new Set(plan.map(task=>task.contract))];
  for(const contract of contracts){
   try{
   const oneKey=keyOf(contract,"1H"),twoKey=keyOf(contract,"2H");
+  const removedOpenRows=await removeOpenTwoHourRows(marketDB,twoKey);
+  if(removedOpenRows){
+   const handoff=await onSeriesUpdated({contract,timeframe:"2H",key:twoKey,reason:"two-hour-open-bucket-cleanup"});
+   if(handoff?.emaUpdated===false&&handoff?.emaDeferred!==true)throw new Error("2H EMA cache failed after open-bucket cleanup");
+  }
   const [oneMeta,twoMeta]=await Promise.all([readOne(marketDB,META,oneKey),readOne(marketDB,META,twoKey)]);
   const sourceAuditAt=Number(oneMeta?.fullHistoryGateVerifiedAt)||0;
   // Both sides of the derived series must be unchanged before reusing a prior audit.
