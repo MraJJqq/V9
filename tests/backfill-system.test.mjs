@@ -277,11 +277,11 @@ test("independent backfill scans all five periods, preserves valid rows, and nev
   const restartEventOffset=events.length;
   await system.start("open");
   firstFullHistoryAuditAt=(await readOne("seriesMeta",seeded.key)).fullHistoryGateVerifiedAt;
-  assert.equal(latestRequests,latestRequestsBeforeRestart,"backfill must not refetch latest OHLCV when the full local cache already contains the expected latest candle; the update engine owns that refresh");
+  assert.equal(latestRequests,latestRequestsBeforeRestart,"backfill must not refetch latest OHLCV when the full local cache already contains the expected latest candle");
   const restartSkipped=new Set(events.slice(restartEventOffset).filter(x=>x.status==="backfill-series-scan-skipped").map(x=>x.timeframe));
-  assert.equal(restartSkipped.size,5,"completed and verified history must be skipped on restart without a full local scan");
+  assert.equal(restartSkipped.size,0,"startup must inventory all completed series locally rather than trusting stale completion markers");
   const restartScanned=new Set(events.slice(restartEventOffset).filter(x=>x.status==="backfill-series-completed"||(x.status==="backfill-series-failed"&&x.retryPending===true)).map(x=>x.timeframe));
-  assert.equal(restartScanned.size,0,"restart must not rescan completed history");
+  assert.equal(restartScanned.size,5,"startup must recheck all five timeframe series for local gaps and stale tails");
   const delayedCleanup=updated.slice(callbacksAfterFirstRun);
   assert.ok(delayedCleanup.length<=1&&delayedCleanup.every(item=>item.reason==="two-hour-unpaired-cleanup"),
     "only a final 2H orphan-row cleanup may be emitted when the 1H boundary becomes verifiable: "+JSON.stringify(delayedCleanup));
