@@ -8,6 +8,10 @@ test("K-line series reads use a bounded LRU hot cache before IndexedDB", async (
   assert.match(source, /const hot=getHotSeries\(key\);if\(hot\)return hot;/);
   assert.match(source, /setHotSeries\(key,result\)/);
   assert.match(source, /while\(hotSeriesCache\.size>HOT_SERIES_LIMIT\)/);
+  const volatileFallback = source.match(/function putMemory\(key,previous,rows,done,status,error\)\{[\s\S]*?\n \}/);
+  assert.ok(volatileFallback, "volatile fallback must remain a distinct cache path");
+  assert.match(volatileFallback[0], /hotSeriesCache\.delete\(key\);broadcastHotCacheInvalidation\(key\)/,
+    "volatile writes must invalidate stale persisted hot rows before subsequent reads");
 });
 
 test("K-line writes refresh local hot rows and broadcast cross-tab invalidation", async () => {
