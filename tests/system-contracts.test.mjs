@@ -306,7 +306,7 @@ test("EMA renders from available local history while backfill continues", async 
   assert.match(controller, /const \[cached,displayDB\]=await Promise\.all\(\[read\(key\),getDB\(\)\]\)/);
   assert.match(controller, /async function readEmaDisplayCache\(key,rows,db\)/);
   assert.match(controller, /displayDB\?await readEmaDisplayCache\(key,displayRows,displayDB\):null/);
-  assert.match(controller, /const verifiedEma=await loadOrRebuildEmaSeries\\(key,displayRows,cached,displayDB,cachedEma,true\\)/);
+  assert.match(controller, /const verifiedEma=await loadOrRebuildEmaSeries\(key,displayRows,cached,displayDB,cachedEma,true\)/);
   assert.match(controller, /Full signatures, source compatibility and rebuilds run only after cached EMA is painted/);
   assert.match(controller, /sameEmaSourceRows\(candles,displayRows,tf\)/);
   assert.match(controller, /timezone=utc8/);
