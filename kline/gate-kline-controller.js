@@ -321,6 +321,7 @@ async function readEmaSeries(key,rows,db,verifyCalculation=false){
     const independentlyCalculated=calculateEmaRows(rows,tf);
     for(const period of periods){const expected=independentlyCalculated.get(period),actual=values[String(period)];for(let i=0;i<rows.length;i++){const target=expected?.[i],value=actual[i];if(!Number.isFinite(target)?value!==null:(!Number.isFinite(value)||Math.abs(value-target)>Math.max(1e-10,Math.abs(target)*1e-10))){resolve(null);return}}}
    }
+   setHotEma(key,rows,values);
    resolve(values);
   };
   try{tx=db.transaction([EMA_STORE,META_STORE],"readonly")}catch(_){resolve(null);return}
@@ -331,8 +332,12 @@ async function readEmaSeries(key,rows,db,verifyCalculation=false){
   tx.onabort=tx.onerror=()=>{if(!finished){finished=true;resolve(null)}};
  });
 }
+const EMA_DISPLAY_HOT_CACHE=new Map();
+function getHotEma(key,rows){const entry=EMA_DISPLAY_HOT_CACHE.get(key);if(!entry||entry.signature!==emaSourceSignature(rows)){EMA_DISPLAY_HOT_CACHE.delete(key);return null}EMA_DISPLAY_HOT_CACHE.delete(key);EMA_DISPLAY_HOT_CACHE.set(key,entry);return entry.values}
+function setHotEma(key,rows,values){EMA_DISPLAY_HOT_CACHE.delete(key);EMA_DISPLAY_HOT_CACHE.set(key,{signature:emaSourceSignature(rows),values});while(EMA_DISPLAY_HOT_CACHE.size>8)EMA_DISPLAY_HOT_CACHE.delete(EMA_DISPLAY_HOT_CACHE.keys().next().value)}
 async function readEmaDisplayCache(key,rows,db){
  if(!Array.isArray(rows)||!rows.length||!db)return null;
+ const hot=getHotEma(key,rows);if(hot)return hot;
  const tf=key.slice(key.lastIndexOf(":")+1);
  return new Promise(resolve=>{
   let tx,meta=null,records=null,ready=0,finished=false;
@@ -433,6 +438,11 @@ async function updateLatestEma(key,rows,db,snapshot=null){
 export function createGateKlineController({frame,instruments=[],onState=()=>{},isHidden=()=>document.hidden,requestTimeoutMs=GATE_REQUEST_TIMEOUT_MS}={}){
  let dbp=null,dbRetryAt=0,cacheRetryTimer=0;
  const memoryCache=new Map(),memoryCacheIncomplete=new Set(),cacheMaintenancePending=new Set(),bySymbol=new Map(instruments.map(x=>[x.symbol,x]));
+ const hotSeriesCache=new Map(),HOT_SERIES_LIMIT=8;
+ function getHotSeries(key){const value=hotSeriesCache.get(key);if(!value)return null;hotSeriesCache.delete(key);hotSeriesCache.set(key,value);return value}
+ function setHotSeries(key,value){hotSeriesCache.delete(key);hotSeriesCache.set(key,value);while(hotSeriesCache.size>HOT_SERIES_LIMIT)hotSeriesCache.delete(hotSeriesCache.keys().next().value)}
+ const hotCacheChannel=typeof BroadcastChannel!=="undefined"?new BroadcastChannel("vegas-v9-kline-cache-v1"):null;
+ if(hotCacheChannel)hotCacheChannel.onmessage=event=>{const key=event.data?.key;if(typeof key==="string")hotSeriesCache.delete(key)};
  async function getDB(){
   if(dbp)return dbp;
   if(Date.now()<dbRetryAt)return null;
@@ -465,6 +475,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     // verification is reserved for explicit rebuilds and targeted repair.
     const verified=full?await readEmaSeries(key,sourceRows,db):null;
     if(full&&!verified)throw new Error("EMA full-series rebuild verification failed");
+    EMA_DISPLAY_HOT_CACHE.delete(key);
     onState({status:"ema-cache-updated",key,readiness,candleCount:sourceRows.length,historyBoundaryReached:snapshot.historyBoundaryReached===true});
     return {status:"updated",updated:true,deferred:false,readiness,values:verified,snapshot};   }catch(error){
     markDBUnavailable(error);
@@ -545,6 +556,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   trimMemoryCache();
  }
  async function read(key){
+  const hot=getHotSeries(key);if(hot)return hot;
   const db=await getDB();
   if(!db)return memoryCache.get(key)||{candles:[],historyBoundaryReached:false,latestGapStatus:"pending",cacheMode:"memory"};
   return new Promise((resolve,reject)=>{
@@ -563,6 +575,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     const metadataMismatch=rawRows.length>0&&(!meta||meta.candleCount!==persistedRows.length||meta.oldestTimestamp!==(persistedRows[0]?.t??null)||meta.newestTimestamp!==(persistedRows.at(-1)?.t??null));
     const cacheMaintenancePending=!!legacy||rawRows.length!==persistedRows.length||metadataMismatch||meta?.cacheIntegrityStatus==="pending"||(!meta?.cacheIntegrityStatus&&meta?.structureVerified!==true&&rawRows.length>0);
     result={...savedMeta,meta:savedMeta,rawRows:rawRows.slice(),candles:merge(persistedRows,normalize(volatile?.candles||[],tf)),historyBoundaryReached:savedMeta.historyBoundaryReached===true,latestGapStatus:savedMeta.latestGapStatus||"pending",latestVerified:savedMeta.latestGapStatus==="clear"&&savedMeta.requestStatus==="latest-verified",cacheMode:"indexeddb",integrityMismatch:false,integrityIssues:[],cacheMaintenancePending};
+    setHotSeries(key,result);
    };
    legacyReq.onsuccess=()=>{legacy=legacyReq.result||null;finish()};
    rowsReq.onsuccess=()=>{rawRows=rowsReq.result||[];finish()};
@@ -651,7 +664,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     if(!pending)finishRows();
     for(const row of rows){const id=key+"|"+row.t,req=rowsStore.get(id);req.onsuccess=()=>{const old=req.result,wins=!old||candleSourceWins(row,old);if(!old||(wins&&(old.o!==row.o||old.h!==row.h||old.l!==row.l||old.c!==row.c||old.v!==row.v)))rowsStore.put({id,series:key,...row});pending--;finishRows()};req.onerror=()=>fail(req.error||tx.error)}
    };
-   legacyReq.onsuccess=()=>{lr=true;apply()};metaReq.onsuccess=()=>{mr=true;apply()};legacyReq.onerror=metaReq.onerror=()=>fail(tx.error);tx.oncomplete=()=>{memoryCache.delete(key);memoryCacheIncomplete.delete(key);resolve()};tx.onerror=tx.onabort=()=>fail(tx.error||new Error("IndexedDB write transaction failed"))
+   legacyReq.onsuccess=()=>{lr=true;apply()};metaReq.onsuccess=()=>{mr=true;apply()};legacyReq.onerror=metaReq.onerror=()=>fail(tx.error);tx.oncomplete=()=>{memoryCache.delete(key);memoryCacheIncomplete.delete(key);const hot=getHotSeries(key);if(hot){const updatedRows=merge(hot.candles||[],rows);setHotSeries(key,{...hot,candles:updatedRows,candleCount:updatedRows.length,oldestTimestamp:updatedRows[0]?.t??null,newestTimestamp:updatedRows.at(-1)?.t??null,updatedAt:Date.now()});}hotCacheChannel?.postMessage({key});resolve()};tx.onerror=tx.onabort=()=>fail(tx.error||new Error("IndexedDB write transaction failed"))
   })}catch(error){putMemory(key,memoryCache.get(key)||{},rows,done,status,String(error?.message||error));markDBUnavailable(error);onState({status:"cache-write-failed",key,mode:"memory-fallback",error:String(error?.message||error)});return}
  }
  async function write(key,rows,done,status="ok",error=null){return withKlineSeriesLock(key,()=>writeUnlocked(key,rows,done,status,error))}
