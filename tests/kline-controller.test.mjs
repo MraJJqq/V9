@@ -588,49 +588,50 @@ test("keeps K-line updates available when IndexedDB read/write transactions fail
 test("EMA cache builds from continuous local history before exchange-boundary proof", async () => {
   const contract = "SIM_EMA_RECOVERY_USDT", key = "gate-usdt:" + contract + ":1H";
   const current = Math.floor(Date.now() / 3600000) * 3600;
-  const initial = Array.from({ length: 700 }, (_, index) => candle(current - (700 - index) * hour));
-  let rows = initial;
-  const oldFetch = globalThis.fetch;
-  globalThis.fetch = async () => response(rows);
-  let resolveWrite;
-  const writeDone = new Promise(resolve => { resolveWrite = resolve; });
+  const initial = Array.from({ length: 700 }, (_, index) => candle(current - (699 - index) * hour));
+  const newlyArrived = candle(current - 700 * hour), rows = [newlyArrived, ...initial];
+  let writeCount = 0, resolveFirst, resolveSecond;
+  const firstWrite = new Promise(resolve => { resolveFirst = resolve; });
+  const secondWrite = new Promise(resolve => { resolveSecond = resolve; });
   const controller = createGateKlineController({
     instruments: [], isHidden: () => false,
-    onState: state => { if (state.status === "realtime-write-verified") resolveWrite(state); }
+    onState: state => {
+      if (state.status !== "realtime-write-verified") return;
+      if (++writeCount === 1) resolveFirst(state);
+      if (writeCount === 2) resolveSecond(state);
+    }
   });
   try {
     await controller.select("SIM_EMA_RECOVERY", contract, "1H");
+    await controller.ingestRealtime(contract, "1H", initial);
+    await wait(firstWrite);
     let emaMeta = await readStore("seriesMeta", "ema|" + key);
     assert.equal(emaMeta?.valid, true, "continuous local history must create a valid EMA cache before boundary proof");
     assert.equal((await readSeries("emaRows", key)).length, initial.length);
     const historyMeta = await readStore("seriesMeta", key);
     assert.equal(historyMeta.historyBoundaryReached, false, "EMA cache validity must remain separate from exchange-history completion");
-    const newlyArrived = candle(current - 701 * hour);
-    rows = [newlyArrived, ...initial, candle(current)];
     await controller.ingestRealtime(contract, "1H", [newlyArrived]);
-    await wait(writeDone);
+    await wait(secondWrite);
     emaMeta = await readStore("seriesMeta", "ema|" + key);
     assert.equal(emaMeta?.valid, true, "local history extension must rebuild and preserve the EMA cache");
     assert.equal(emaMeta.candleCount, rows.length);
     assert.equal((await readSeries("emaRows", key)).length, rows.length);
   } finally {
     controller.destroy();
-    globalThis.fetch = oldFetch;
   }
-});
-
-test("EMA row signature detects persisted value corruption and rebuilds only after boundary proof", async () => {
+});test("EMA row signature detects persisted value corruption and rebuilds only after boundary proof", async () => {
   const contract = "SIM_EMA_ROW_SIGNATURE_USDT", key = "gate-usdt:" + contract + ":1H";
   const current = Math.floor(Date.now() / 3600000) * 3600;
   const rows = Array.from({ length: 700 }, (_, index) => candle(current - (700 - index) * hour));
   const oldFetch = globalThis.fetch;
   globalThis.fetch = async () => response(rows);
   const events = [];
-  let resolveInitialWrite;
+  let resolveInitialWrite, resolveBackground;
   const initialWrite = new Promise(resolve => { resolveInitialWrite = resolve; });
   const controller = createGateKlineController({ instruments: [], isHidden: () => false, onState: state => {
     events.push(state);
     if (state.status === "realtime-write-verified") resolveInitialWrite(state);
+    if (state.status === "ema-cache-background-verified" && resolveBackground) resolveBackground(state);
   }});
   try {
     await controller.select("SIM_EMA_ROW_SIGNATURE", contract, "1H");
@@ -673,7 +674,9 @@ test("EMA row signature detects persisted value corruption and rebuilds only aft
       tx.onerror = tx.onabort = () => reject(tx.error || new Error("EMA corruption fixture write failed"));
     });
     db.close();
+    const backgroundVerified = new Promise(resolve => { resolveBackground = resolve; });
     await controller.select("SIM_EMA_ROW_SIGNATURE", contract, "1H");
+    await wait(backgroundVerified);
     const repaired = await readStore("emaRows", id);
     assert.equal(repaired.e12, original.e12, "a changed EMA value must be rebuilt from the K-line source");
     assert.equal(repaired.valueSignature, original.valueSignature, "the repaired row must have a matching signature");
@@ -805,14 +808,17 @@ test("EMA cache is generated from sufficient continuous local history without bo
   const contract = "SIM_EMA_REUSE_USDT", key = "gate-usdt:" + contract + ":1H";
   const current = Math.floor(Date.now() / 3600000) * 3600;
   const rows = Array.from({ length: 700 }, (_, index) => candle(current - (699 - index) * hour));
+  let resolveWrite;
+  const written = new Promise(resolve => { resolveWrite = resolve; });
   const controller = createGateKlineController({
     instruments: [{ symbol: "SIM_EMA_REUSE", gateContract: contract }],
-    isHidden: () => false
+    isHidden: () => false,
+    onState: state => { if (state.status === "realtime-write-verified") resolveWrite(state); }
   });
   try {
     await controller.select("SIM_EMA_REUSE", contract, "1H");
     await controller.ingestRealtime(contract, "1H", rows);
-    await waitForState("realtime-write-verified");
+    await wait(written);
     const meta = await readStore("seriesMeta", "ema|" + key);
     assert.equal(meta?.valid, true, "sufficient continuous IndexedDB history must authorize a provisional EMA cache");
     const historyMeta = await readStore("seriesMeta", key);
@@ -823,9 +829,7 @@ test("EMA cache is generated from sufficient continuous local history without bo
   } finally {
     controller.destroy();
   }
-});
-
-test("history completion requires persisted IndexedDB range, continuity and latest coverage", () => {
+});test("history completion requires persisted IndexedDB range, continuity and latest coverage", () => {
   const now = Date.now();
   const current = Math.floor(now / 3600000) * 3600;
   const rows = [candle(current - 2 * hour), candle(current - hour), candle(current)];
