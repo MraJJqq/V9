@@ -183,18 +183,18 @@ async function verifyTwoHourSources(plan,backDB,marketDB,emit,failed,onSeriesUpd
   // Fingerprint current persisted 1H OHLCV rows; unchanged source means the 2H comparison remains valid.
   const oneRaw=await readAll(marketDB,ROWS,"series",oneKey);
   const hourly=normalize(oneRaw.map(({id,series,...row})=>row),"1H");
-  const sourceFingerprint=fingerprintRows(hourly),sourceFingerprintCount=hourly.length;
-  if(shouldSkipTwoHourSourceCheck(twoMeta,sourceFingerprint,sourceFingerprintCount,forceCheck)){
-   emit({status:"backfill-two-hour-source-check-skipped",contract,reason:"1H source fingerprint unchanged",sourceFingerprintCount});
-   continue;
-  }
-  const [twoRaw,oneTask]=await Promise.all([readAll(marketDB,ROWS,"series",twoKey),readOne(backDB,TASKS,oneKey)]);
-  const expected=normalize(aggregateComplete2H(hourly),"2H"),expectedTimes=new Set(expected.map(row=>row.t));
+  const sourceFingerprint=fingerprintRows(hourly),sourceFingerprintCount=hourly.length,oneTask=await readOne(backDB,TASKS,oneKey);
   const oneHourSourceVerified=oneTask?.status==="completed"&&oneMeta?.historyComplete===true&&oneMeta?.historyBoundaryReached===true&&
    oneMeta.latestGapStatus==="clear"&&isVerifiedHistoryBoundary(oneMeta,oneKey,hourly,"1H")&&
    oneMeta.candleCount===hourly.length&&oneMeta.oldestTimestamp===(hourly[0]?.t??null)&&
    oneMeta.newestTimestamp===(hourly.at(-1)?.t??null)&&hourly.length>0&&
    hourly.at(-1).t>=expectedLatestCandleTimestamp("1H")&&findCandleGaps(hourly,"1H").length===0;
+  if(oneHourSourceVerified&&twoMeta?.twoHourSourceVerified===true&&shouldSkipTwoHourSourceCheck(twoMeta,sourceFingerprint,sourceFingerprintCount,forceCheck)){
+   emit({status:"backfill-two-hour-source-check-skipped",contract,reason:"verified 1H boundary and source fingerprint unchanged",sourceFingerprintCount});
+   continue;
+  }
+  const twoRaw=await readAll(marketDB,ROWS,"series",twoKey);
+  const expected=normalize(aggregateComplete2H(hourly),"2H"),expectedTimes=new Set(expected.map(row=>row.t));
   let actual=normalize(twoRaw.map(({id,series,...row})=>row),"2H"),removedUnpairedRows=0;
   let byTime=new Map(actual.map(row=>[row.t,row]));
   const corrections=expected.filter(row=>!sameOHLCV(byTime.get(row.t),row));
@@ -213,7 +213,7 @@ async function verifyTwoHourSources(plan,backDB,marketDB,emit,failed,onSeriesUpd
   for(const row of actual)if(!expectedTimes.has(row.t))missingOrExtra++;
   const verified=oneHourSourceVerified&&expected.length>0&&checked>0&&actual.length===expected.length&&missingOrExtra===0&&mismatches===0;
   if(verified){
-   await stageAndMerge(backDB,marketDB,twoKey,"2H",[],{twoHourSourceAuditVerifiedAt:Date.now(),twoHourSourceFingerprint:sourceFingerprint,twoHourSourceFingerprintCount:sourceFingerprintCount});
+   await stageAndMerge(backDB,marketDB,twoKey,"2H",[],{twoHourSourceAuditVerifiedAt:Date.now(),twoHourSourceFingerprint:sourceFingerprint,twoHourSourceFingerprintCount:sourceFingerprintCount,twoHourSourceVerified:true});
   }
   const task=await readOne(backDB,TASKS,twoKey);
   if(!verified){
@@ -221,7 +221,7 @@ async function verifyTwoHourSources(plan,backDB,marketDB,emit,failed,onSeriesUpd
    const message=sourceIncomplete?"2H verification deferred: complete 1H source is not yet available":"2H/1H source mismatch: missingOrExtra="+missingOrExtra+", OHLCV="+mismatches;
    await writeTask(backDB,{id:twoKey,key:twoKey,contract,timeframe:"2H",symbol:plan.find(item=>item.contract===contract)?.symbol||task?.symbol||contract,status:sourceIncomplete?"pending":"failed",historyCursor:task?.historyCursor??null,attempt,nextRetryAt:Date.now()+retryDelay(Math.max(0,attempt)),lastError:message,updatedAt:Date.now()});
    if(!sourceIncomplete)failed.push(twoKey);
-   await stageAndMerge(backDB,marketDB,twoKey,"2H",[],{historyComplete:false,latestGapStatus:"pending",requestStatus:sourceIncomplete?"two-hour-source-verification-deferred":"two-hour-source-verification-failed",lastError:message});
+   await stageAndMerge(backDB,marketDB,twoKey,"2H",[],{historyComplete:false,latestGapStatus:"pending",twoHourSourceVerified:false,requestStatus:sourceIncomplete?"two-hour-source-verification-deferred":"two-hour-source-verification-failed",lastError:message});
   }
   emit({status:"backfill-two-hour-source-check",contract,verified,verificationStatus:!oneHourSourceVerified||!expected.length?"source-incomplete":(verified?"verified":"mismatch"),oneHourSourceVerified,oneHourRows:hourly.length,twoHourRows:actual.length,expectedRows:expected.length,correctedRows:corrections.length,removedUnpairedRows,checkedRows:checked,missingOrExtra,mismatches});
   }catch(error){
