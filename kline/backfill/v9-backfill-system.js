@@ -181,16 +181,20 @@ async function verifyTwoHourSources(plan,backDB,marketDB,emit,failed,onSeriesUpd
   const oneKey=keyOf(contract,"1H"),twoKey=keyOf(contract,"2H");
   const [oneMeta,twoMeta]=await Promise.all([readOne(marketDB,META,oneKey),readOne(marketDB,META,twoKey)]);
   const sourceAuditAt=Number(oneMeta?.fullHistoryGateVerifiedAt)||0;
-  // Fingerprint current persisted 1H OHLCV rows before allowing a 2H audit skip.
-  // The Gate audit timestamp alone cannot detect later 1H refreshes or repairs.
-  const oneRaw=await readAll(marketDB,ROWS,"series",oneKey);
+  // Both sides of the derived series must be unchanged before reusing a prior audit.
+  const [oneRaw,twoRaw,oneTask]=await Promise.all([
+   readAll(marketDB,ROWS,"series",oneKey),
+   readAll(marketDB,ROWS,"series",twoKey),
+   readOne(backDB,TASKS,oneKey)
+  ]);
   const hourly=normalize(oneRaw.map(({id,series,...row})=>row),"1H");
+  const actualCached=normalize(twoRaw.map(({id,series,...row})=>row),"2H");
   const sourceFingerprint=fingerprintRows(hourly),sourceFingerprintCount=hourly.length;
-  if(shouldSkipTwoHourSourceCheck(twoMeta,sourceAuditAt,sourceFingerprint,sourceFingerprintCount,forceCheck)){
-   emit({status:"backfill-two-hour-source-check-skipped",contract,reason:"1H source fingerprint and Gate audit unchanged",sourceAuditAt,sourceFingerprintCount});
+  const twoHourCacheFingerprint=fingerprintRows(actualCached),twoHourCacheFingerprintCount=actualCached.length;
+  if(shouldSkipTwoHourSourceCheck(twoMeta,sourceAuditAt,sourceFingerprint,sourceFingerprintCount,forceCheck,twoHourCacheFingerprint,twoHourCacheFingerprintCount)){
+   emit({status:"backfill-two-hour-source-check-skipped",contract,reason:"1H source and 2H cache fingerprints unchanged",sourceAuditAt,sourceFingerprintCount,twoHourCacheFingerprintCount});
    continue;
   }
-  const [twoRaw,oneTask]=await Promise.all([readAll(marketDB,ROWS,"series",twoKey),readOne(backDB,TASKS,oneKey)]);
   const expected=normalize(aggregateComplete2H(hourly),"2H"),expectedTimes=new Set(expected.map(row=>row.t));
   const oneHourSourceVerified=oneTask?.status==="completed"&&oneMeta?.historyComplete===true&&oneMeta?.historyBoundaryReached===true&&
    oneMeta.latestGapStatus==="clear"&&isVerifiedHistoryBoundary(oneMeta,oneKey,hourly,"1H")&&
@@ -215,7 +219,7 @@ async function verifyTwoHourSources(plan,backDB,marketDB,emit,failed,onSeriesUpd
   for(const row of actual)if(!expectedTimes.has(row.t))missingOrExtra++;
   const verified=oneHourSourceVerified&&expected.length>0&&checked>0&&actual.length===expected.length&&missingOrExtra===0&&mismatches===0;
   if(verified){
-   await stageAndMerge(backDB,marketDB,twoKey,"2H",[],{twoHourSourceAuditAt:sourceAuditAt,twoHourSourceAuditVerifiedAt:Date.now(),twoHourSourceFingerprint:sourceFingerprint,twoHourSourceFingerprintCount:sourceFingerprintCount});
+   await stageAndMerge(backDB,marketDB,twoKey,"2H",[],{twoHourSourceAuditAt:sourceAuditAt,twoHourSourceAuditVerifiedAt:Date.now(),twoHourSourceFingerprint:sourceFingerprint,twoHourSourceFingerprintCount:sourceFingerprintCount,twoHourCacheFingerprint:fingerprintRows(actual),twoHourCacheFingerprintCount:actual.length});
   }
   const task=await readOne(backDB,TASKS,twoKey);
   if(!verified){
@@ -235,11 +239,13 @@ async function verifyTwoHourSources(plan,backDB,marketDB,emit,failed,onSeriesUpd
  }
 }
 
-export function shouldSkipTwoHourSourceCheck(twoMeta,sourceAuditAt,sourceFingerprint,sourceFingerprintCount,forceCheck=false){
- return !forceCheck&&sourceAuditAt>0&&sourceFingerprintCount>0&&
+export function shouldSkipTwoHourSourceCheck(twoMeta,sourceAuditAt,sourceFingerprint,sourceFingerprintCount,forceCheck=false,twoHourCacheFingerprint="",twoHourCacheFingerprintCount=0){
+ return !forceCheck&&sourceAuditAt>0&&sourceFingerprintCount>0&&twoHourCacheFingerprintCount>0&&
   twoMeta?.twoHourSourceAuditAt===sourceAuditAt&&
   twoMeta?.twoHourSourceFingerprint===sourceFingerprint&&
-  twoMeta?.twoHourSourceFingerprintCount===sourceFingerprintCount;
+  twoMeta?.twoHourSourceFingerprintCount===sourceFingerprintCount&&
+  twoMeta?.twoHourCacheFingerprint===twoHourCacheFingerprint&&
+  twoMeta?.twoHourCacheFingerprintCount===twoHourCacheFingerprintCount;
 }
 function sameOHLCV(a,b){return !!a&&!!b&&a.t===b.t&&a.o===b.o&&a.h===b.h&&a.l===b.l&&a.c===b.c&&a.v===b.v}
 function lockRequest(db,mode,work){return new Promise((resolve,reject)=>{let tx;try{tx=db.transaction([LOCKS],mode)}catch(e){reject(e);return}work(tx.objectStore(LOCKS));tx.oncomplete=()=>resolve(true);tx.onerror=tx.onabort=()=>reject(tx.error||new Error("Backfill lease transaction failed"))})}
