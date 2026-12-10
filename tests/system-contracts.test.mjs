@@ -323,7 +323,9 @@ test("EMA renders from available local history while backfill continues", async 
   assert.match(controller, /if\(cachedRows\.length\)render\(candles,token,tf,null,false,false\)/);
   assert.match(controller, /render\(candles,token,tf,cachedEma,false,false\)/);
   assert.doesNotMatch(controller, /if\(!latestEma\)frame\?\.contentWindow\?\.setVegasEmaCandles/);
-  assert.match(controller, /render\(candles,token,tf,null,false,false\);[\s\S]*?await updateLatest\(c,tf,token,true,cached\)/);
+  assert.match(controller, /render\(candles,token,tf,null,false,false\)/);
+  assert.doesNotMatch(controller, /async function updateLatest\(|async function repairGaps\(/);
+  assert.match(controller, /async function refreshNativeDaily\(nextContract\)/);
   assert.match(backfill, /if\(!boundary\)\{[\s\S]*?stageAndMerge\([\s\S]*?verifySeries\(task\)[\s\S]*?boundaryCandidatePending/);
   assert.match(controller, /function isClosedCandle\(/);
   assert.match(controller, /function calculateEmaRows\(/);
@@ -486,7 +488,8 @@ test("all-series realtime subscriptions and historical backfill are the only K-l
   assert.match(backfill,/export function createV9BackfillSystem/, "the independent backfill engine remains the sole owner of full-history pagination");
   assert.match(controller,/async function ingestRealtime\(nextContract,tf,rawRows\)/);
   assert.match(manager,/\[\["1h","1H"\],\["4h","4H"\],\["8h","8H"\],\["1d","D"\]\]/);
-  assert.match(controller,/if\(tf==="D"\)[\s\S]*?updateLatest\(nextContract,"D",token,false\)/);
+  assert.match(controller,/if\(tf==="D"\)[\s\S]*?refreshNativeDaily\(nextContract\)/);
+  assert.doesNotMatch(controller,/async function updateLatest\(|async function repairGaps\(/);
   assert.match(controller,/aggregate2HLive|twoHourHourly/);
   assert.match(manager,/buildGateSubscriptionPlan/);
   assert.match(manager,/payload:\[sub\.interval,sub\.contract\]/);
