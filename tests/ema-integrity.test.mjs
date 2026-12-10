@@ -154,8 +154,10 @@ test("renderer preserves the current EMA overlay when an update has no verified 
   assert.ok(render, "controller renderer must exist");
   assert.doesNotMatch(render[0], /setVegasEmaCandles\?\.\(\[\],\{\}\)/,
     "routine renders must not clear an existing EMA overlay");
-  assert.match(source, /if\(cachedRows\.length\)render\(candles,token,tf,null,false,false\)/,
-    "K-line and EMA cache results paint independently when each is ready");
+  assert.match(source, /if\(candles\.length\)render\(candles,token,tf,matchingCachedEma\?\.values\|\|null,false,false\)/,
+    "K-line and matching EMA cache results are paired before the first display");
+  assert.doesNotMatch(source, /cachedEmaPromise\.then\(payload=>[\\s\\S]*?setVegasEmaCandles/,
+    "EMA cache completion must not paint independently ahead of its matching K-line series");
   assert.match(render[0], /displayedEmaKey===seriesKey/,
     "last-known-good EMA may only be reused for the same symbol/timeframe identity");
   assert.match(render[0], /if\(!sameEmaSeries\)\{w\.setVegasEmaCandles\?\.\(\[\],\{\},false\)/,
