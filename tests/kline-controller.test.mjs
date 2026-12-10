@@ -988,12 +988,12 @@ test("select retains the previous painted series until the selected IndexedDB ca
  assert.ok(start>=0&&end>start,"controller select implementation must be present");
  const body=source.slice(start,end),cacheRead=body.indexOf("const cached=await read(key)");
  const emptyPaint=body.indexOf("render([],token,tf,null,false,false)");
- const cachedPaint=body.indexOf("if(cachedRows.length)render(candles,token,tf,null,false,false)",cacheRead);
+ const cachedPaint=body.indexOf("if(candles.length)render(candles,token,tf,matchingCachedEma?.values||null,false,false)",cacheRead);
  const backgroundDbWait=body.indexOf("await displayDBPromise");
  assert.ok(cacheRead>=0&&emptyPaint>cacheRead,
   "an empty K-line paint may happen only after the selected cache read confirms the series is empty");
  assert.ok(cachedPaint>cacheRead&&backgroundDbWait>cachedPaint,
-  "selected K-line cache paint must complete before awaiting the independent EMA database read");
+  "selected K-line and matching EMA cache must be paired before background verification waits for IndexedDB");
   assert.match(body,/const cachedEmaPromise=readEmaDisplayCacheForSelection\(key,\{getDB,getHotSeries\}\)/);
   assert.ok(body.indexOf("const cachedEmaPromise=")<cacheRead, "EMA cache retrieval must start before awaiting the selected K-line cache");
   assert.ok(body.indexOf("const cachedEmaPayload=await cachedEmaPromise")<body.indexOf("const displayDB=await displayDBPromise"), "cached EMA must be available before background verification waits for IndexedDB");
