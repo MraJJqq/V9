@@ -293,7 +293,7 @@ controller = (ROOT / "kline/gate-kline-controller.js").read_text(encoding="utf-8
 backfill = (ROOT / "kline/backfill/v9-backfill-system.js").read_text(encoding="utf-8")
 if "start+7200<=currentHour" not in controller or "items.length===2" not in controller:
     fail("historical 2H buckets must require both aligned 1H candles")
-if "twoHourRangeWindows" not in controller or "twoHourRangeWindows(from,to)" not in controller:
+if "twoHourRangeWindows" not in controller or "twoHourRangeWindows(from,to,pageSize=PAGE)" not in controller:
     fail("2H historical gap repair must use paired, aligned hourly request windows")
 kline_tests = (ROOT / "tests/kline-controller.test.mjs").read_text(encoding="utf-8")
 if '2H historical gap windows include the second 1H candle' not in kline_tests:
