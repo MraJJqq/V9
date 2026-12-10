@@ -504,7 +504,7 @@ test("all-series subscriptions replace the recurring latest REST patrol", async 
   assert.match(controller,/EMA persistence failed independent read-back verification/);
   const maintenance=await source("kline/maintenance-coordinator.js");
   assert.match(maintenance,/controller\.refreshAll\(inventory\)/);
-  assert.match(maintenance,/backfill\.requestFullScan\(reason,targetKey\)/);
+  assert.match(maintenance,/backfill\.requestFullScan\(reason,targetKey\|\|undefined\)/);
   assert.match(runtime,/maintenance\.run\("integrity-mismatch",s\.key\)/);
   assert.match(runtime,/maintenance\.run\(\)/);
   assert.match(runtime,/void selectSymbol\(sessionQueue\[logoIndex\]\.symbol\);runKlineMaintenance\(\)/);
