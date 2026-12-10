@@ -348,12 +348,12 @@ test("EMA renders from available local history while backfill continues", async 
   assert.match(view, /persistViewport\(\)/);
   assert.doesNotMatch(controller, /getContracts|assertContract|contractsPromise/);
   const activeSelect = controller.slice(controller.indexOf("async function select("), controller.indexOf("function suspend()"));
-  const durableCacheRead=activeSelect.indexOf("const cached=await read(key)");
-  assert.ok(durableCacheRead >= 0, "selection must read the durable IndexedDB cache");
+  const pairedCacheRead=activeSelect.indexOf("const [cached,cachedEmaPayload]=await Promise.all([read(key),cachedEmaPromise])");
+  assert.ok(pairedCacheRead >= 0, "selection must read the durable K-line and EMA caches together");
   assert.doesNotMatch(activeSelect, /updateLatest\s*\(|refreshNativeDaily\s*\(|request\(/, "selection must not launch any REST request");
   assert.doesNotMatch(activeSelect, /await restoreEmaRepairTasks\(\)/, "EMA repair recovery must not block cached K-line display");
-  assert.ok(activeSelect.indexOf("const volatileRows=merge(memoryCache.get(key)?.candles||[])") < durableCacheRead, "volatile cache may paint before IndexedDB opens");
-  assert.ok(durableCacheRead < activeSelect.indexOf("if(cachedRows.length)render(candles,token,tf,null,false,false)"), "durable IndexedDB cache must paint before background EMA verification");
+  assert.ok(activeSelect.indexOf("const volatileRows=merge(memoryCache.get(key)?.candles||[])") < pairedCacheRead, "volatile cache rows must be available while durable cache reads run");
+  assert.ok(pairedCacheRead < activeSelect.indexOf("render(candles,token,tf,displayEma,false,false)"), "durable K-line and matching EMA cache must be paired before first paint");
   const cacheRead = controller.slice(controller.indexOf("async function read(key)"), controller.indexOf("function scheduleCacheMaintenance(key)"));
   assert.match(cacheRead, /transaction\(\[LEGACY_STORE,STORE,META_STORE\],"readonly"\)/, "cache read must use a readonly IndexedDB transaction");
   assert.doesNotMatch(cacheRead, /\.put\(|\.delete\(/, "cache read must not migrate or clean records inline");
