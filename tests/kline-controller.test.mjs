@@ -674,7 +674,7 @@ test("EMA row signature detects persisted value corruption and rebuilds only aft
     const second = createGateKlineController({
       frame: { contentWindow: {
         setCandles() {},
-        setVegasEmaCandles(_rows, values) { if (values && typeof values === "object") restoredEma = values; },
+        setVegasEmaCandles(_rows, values) { if (values && typeof values === "object" && Object.keys(values).length) restoredEma = values; },
         setHistoryStatus() {},
         migrateLegacyViewportKey() {},
         canReuseVegasEmaCandles() { return false; }
