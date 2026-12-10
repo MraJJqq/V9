@@ -16,7 +16,7 @@ test("rolling cards start paused by default", async () => {
 test("backfill skips completed history and performs source verification only when required", async () => {
   const backfill = await source("kline/backfill/v9-backfill-system.js");
   assert.match(backfill, /let forceFullHistoryAudit=forceSourceAudit;/);
-  assert.match(backfill, /if\(invalidRawRows\.length\|\|structuralMismatch\)\{\s*forceFullHistoryAudit=true;/);
+  assert.match(backfill, /shouldRunFullHistoryAudit\(\{invalidRowCount:invalidRawRows\.length,rowKeyMismatch,metadataBoundsMismatch,metadataCountMismatch,internalGapCount\}\)/);
   assert.doesNotMatch(backfill, /HISTORY_SOURCE_AUDIT_INTERVAL|Date\.now\(\)-meta\.fullHistoryGateVerifiedAt/);
   assert.match(backfill, /hasVerifiedCompletedHistory/);
   assert.match(backfill, /backfill-series-scan-skipped/);
@@ -294,7 +294,7 @@ test("EMA renders from available local history while backfill continues", async 
   const view = await readFile(new URL("../kline/v9-kline-view.js", import.meta.url), "utf8");
   assert.doesNotMatch(controller, /cloudDataBase|syncCloudSnapshot|cloudLoaded|cloudDataReady|market-data/);
   assert.match(controller, /async function readEmaSeries\(key,rows,db,verifyCalculation=false\)/);
-  assert.match(controller, /function isEmaSourceReady\(snapshot,rows,tf,now=Date\.now\(\)\)/);
+  assert.match(controller, /export function isEmaLocalSourceReady\(snapshot,rows,tf,now=Date\.now\(\)\)/);
   assert.match(controller, /isEmaCacheReadSourceReady\(rows,tf\)/);
   const cachedReader = controller.match(/async function readEmaSeries\(key,rows,db,verifyCalculation=false\)\{[\s\S]*?\n\}/);
   assert.ok(cachedReader, "EMA cache reader must exist");
