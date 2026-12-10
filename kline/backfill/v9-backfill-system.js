@@ -277,7 +277,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
  const owner=globalThis.crypto?.randomUUID?.()||("v9-backfill-"+Date.now()+"-"+Math.random().toString(36).slice(2));
  const emit=s=>{try{onState(s)}catch(_){}};
  const canWork=()=>canSchedule()&&!leaseLost;
-  async function runTask(task,backDB,marketDB,forceFullScan=false,forceSourceAudit=false){
+  async function runTask(task,backDB,marketDB,forceSourceAudit=false){
   const {symbol,contract,timeframe:tf,key}=task;
   const [quickMeta,quickTask]=await Promise.all([readOne(marketDB,META,key),readOne(backDB,TASKS,key)]);
   const previousResult=quickTask?.result||null,sourceAuditAt=Number(quickMeta?.fullHistoryGateVerifiedAt)||0;
@@ -452,13 +452,13 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
   if(emaCheck===false||(emaCheck&&typeof emaCheck==="object"&&(emaCheck.emaVerified===false||emaCheck.emaUpdated===false)))throw new Error("EMA cache verification failed after verified history boundary");
   return {symbol,contract,timeframe:tf,count:persisted.length,boundaryReached:true,cacheFingerprint:fingerprintRows(persisted),emaVerified:emaCheck===true||emaCheck?.emaVerified===true||emaCheck?.emaUpdated===true};
  }
- async function runTaskWithSeriesLease(task,backDB,marketDB,forceFullScan=false,forceSourceAudit=false){
+ async function runTaskWithSeriesLease(task,backDB,marketDB,forceSourceAudit=false){
   const seriesOwner=owner+"|"+task.key;
   while(canWork()){
    const acquired=await acquireLease(backDB,seriesOwner,task.key);
    if(acquired){
     const timer=setInterval(()=>{void renewLease(backDB,seriesOwner,task.key).then(ok=>{if(!ok){leaseLost=true;abort?.abort("series-lease-lost");emit({status:"backfill-series-lease-lost",key:task.key})}}).catch(error=>{leaseLost=true;abort?.abort("series-lease-error");emit({status:"backfill-series-lease-error",key:task.key,error:String(error?.message||error)})})},25000);
-    try{return await runTask(task,backDB,marketDB,forceFullScan,forceSourceAudit)}
+    try{return await runTask(task,backDB,marketDB,forceSourceAudit)}
     finally{clearInterval(timer);try{await releaseLease(backDB,seriesOwner,task.key)}catch(_){}}
    }
    await new Promise(resolve=>setTimeout(resolve,200));
@@ -493,11 +493,11 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
     async function worker(){while(canWork()){
       const task=queue.shift();if(!task)return;
       const prior=old.get(task.key);
-      // Scheduled patrols reuse a recent verified completion proof; open, resume, integrity,
-      // incomplete, and stale-audit paths still inspect the full local series.
+      // Only unfinished, failed, or explicitly damaged series reach this worker.
+      // Completed series with a valid boundary proof are omitted before queue creation.
       await writeTask(backDB,{id:task.key,...task,status:"running",historyCursor:task.historyCursor??prior?.historyCursor??null,result:prior?.result??null,previousStatus:prior?.status??null,updatedAt:Date.now()});
       try{
-       const result=await runTaskWithSeriesLease(task,backDB,marketDB,false,reason==="integrity-mismatch");
+       const result=await runTaskWithSeriesLease(task,backDB,marketDB,reason==="integrity-mismatch");
        if(result?.interrupted){await writeTask(backDB,{id:task.key,...task,status:"pending",historyCursor:task.historyCursor??prior?.historyCursor??null,updatedAt:Date.now()});return}
        if(result?.boundaryPending){
         const attempt=(prior?.attempt||0)+1,nextRetryAt=Date.now()+retryDelay(attempt);
