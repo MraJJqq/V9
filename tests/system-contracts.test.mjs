@@ -268,7 +268,7 @@ test("host, cards, timeframe and Logo retain their message integration contracts
   assert.match(logo, /VEGAS_LOGO_SET_TIMEFRAME/);
 });
 
-test("WebSocket reconnect performs throttled REST reconciliation only after the first ready connection", async () => {
+test("WebSocket reconnect delegates gap recovery to the backfill queue only after the first ready connection", async () => {
   const manager=await source("kline/gate-websocket-subscriptions.js"),runtime=await source("modules/v9-runtime.js");
   assert.match(manager,/websocket-subscriptions-ready/);
   assert.match(manager,/const reconnected=hasReachedReady;hasReachedReady=true/);
@@ -456,7 +456,7 @@ test("five-minute timer refreshes card quotes only while K-line maintenance rema
   const runtime = await source("modules/v9-runtime.js");
   const backfill = await source("kline/backfill/v9-backfill-system.js");
   const html = await source("index.html");
-  assert.match(html, /modules\/v9-runtime\.js\?v=v9-20261210-02/);
+  assert.match(html, /modules\/v9-runtime\.js\?v=v9-20261210-03/);
   const timer = runtime.slice(runtime.indexOf("function startForegroundTimers()"), runtime.indexOf("function stopForegroundTimers()"));
   assert.doesNotMatch(timer, /runKlineMaintenance\(\)/);
   assert.match(runtime, /selectSymbol\(sessionQueue\[logoIndex\]\.symbol\);runKlineMaintenance\(\)/);
