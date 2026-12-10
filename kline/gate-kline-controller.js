@@ -442,7 +442,7 @@ async function updateLatestEma(key,rows,db,snapshot=null){
   tx.onerror=()=>{if(!needsFull)fail(tx.error)};
  });
 }
-export function createGateKlineController({frame,instruments=[],onState=()=>{},isHidden=()=>document.hidden,requestTimeoutMs=GATE_REQUEST_TIMEOUT_MS,enableHistoryBackfill=true}={}){
+export function createGateKlineController({frame,instruments=[],onState=()=>{},isHidden=()=>document.hidden,requestTimeoutMs=GATE_REQUEST_TIMEOUT_MS,enableHistoryBackfill=false}={}){
  let dbp=null,dbRetryAt=0,cacheRetryTimer=0;
  const memoryCache=new Map(),memoryCacheIncomplete=new Set(),cacheMaintenancePending=new Set(),bySymbol=new Map(instruments.map(x=>[x.symbol,x]));
  async function getDB(){
