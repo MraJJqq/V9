@@ -253,7 +253,7 @@ test("host, cards, timeframe and Logo retain their message integration contracts
   assert.match(runtime, /event\.source===timeframeFrame\?\.contentWindow/);
   assert.match(runtime, /localStorage\.setItem\(STORAGE,next\)/);
   assert.match(runtime, /if\(symbolChanged\)sendLogoSymbol\(next\.symbolIndex\)/);
-  assert.match(runtime, /const selectionReady=.*controller\.select\(item\.symbol,GATE_CONTRACTS\[item\.symbol\],timeframe\)/);
+  assert.match(runtime, /const selectionReady=[\s\S]*?controller\.select\(item\.symbol,GATE_CONTRACTS\[item\.symbol\],timeframe\)/);
   assert.match(runtime, /Promise\.resolve\(selectionReady\)[\s\S]*?app\.classList\.remove\("is-symbol-transitioning"\)/);
   assert.match(runtime, /VEGAS_TIMEFRAME_CHANGE/);
   assert.match(runtime, /VEGAS_TIMEFRAME_INTERACTION/);
