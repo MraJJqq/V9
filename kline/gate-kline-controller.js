@@ -837,6 +837,8 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     render([],token,tf,null,false,false);
    }
    complete=cachedRows.length?isHistorySnapshotVerified(cached,cachedRows,tf):(sameSelectedSeries?previousComplete:false);
+   const displayRows=cachedRows;
+   const cachedEmaPromise=displayRows.length&&displayDB?readEmaDisplayCache(key,displayRows,displayDB):Promise.resolve(null);
    onState({symbol,contract,timeframe,count:cachedRows.length,historyComplete:complete,status:"cache-loaded"});
    if(cachedRows.length)render(candles,token,tf,null,false,false);
 
@@ -846,8 +848,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    if(cachedRows.length){
     void (async()=>{
      try{
-      const displayRows=cachedRows;
-      let cachedEma=displayDB?await readEmaDisplayCache(key,displayRows,displayDB):null;
+      const cachedEma=await cachedEmaPromise;
       if(cachedEma&&current(token)&&canWork()&&loadedKey===key&&sameEmaSourceRows(candles,displayRows,tf)){
        onState({status:"ema-cache-display-ready",key,candleCount:displayRows.length,source:"indexeddb",verified:"metadata-and-shape"});
        render(candles,token,tf,cachedEma,false,false);
