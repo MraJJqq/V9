@@ -621,6 +621,8 @@ test("EMA row signature detects persisted value corruption and rebuilds only aft
   const controller = createGateKlineController({ instruments: [], isHidden: () => false, onState: state => events.push(state) });
   try {
     await controller.select("SIM_EMA_ROW_SIGNATURE", contract, "1H");
+    await controller.ingestRealtime(contract, "1H", rows);
+    await waitForState("realtime-write-verified");
     const now = Date.now(), oldest = rows[0].t, probeSpan = 100 * hour, probeFrom = Math.max(0, oldest - probeSpan);
     const proof = {
       version: 2, seriesKey: key, timeframe: "1H", oldestTimestamp: oldest,
@@ -782,19 +784,15 @@ test("2H historical gap windows include the second 1H candle and preserve aligne
 test("EMA cache is generated from sufficient continuous local history without boundary proof", async () => {
   const contract = "SIM_EMA_REUSE_USDT", key = "gate-usdt:" + contract + ":1H";
   const current = Math.floor(Date.now() / 3600000) * 3600;
-  const rows = Array.from({ length: 700 }, (_, index) => candle(current - (700 - index) * hour));
-  const oldFetch = globalThis.fetch;
-  globalThis.fetch = async input => {
-    const url = new URL(String(input));
-    if (url.searchParams.has("from")) return response([]);
-    return response(rows);
-  };
+  const rows = Array.from({ length: 700 }, (_, index) => candle(current - (699 - index) * hour));
   const controller = createGateKlineController({
     instruments: [{ symbol: "SIM_EMA_REUSE", gateContract: contract }],
     isHidden: () => false
   });
   try {
     await controller.select("SIM_EMA_REUSE", contract, "1H");
+    await controller.ingestRealtime(contract, "1H", rows);
+    await waitForState("realtime-write-verified");
     const meta = await readStore("seriesMeta", "ema|" + key);
     assert.equal(meta?.valid, true, "sufficient continuous IndexedDB history must authorize a provisional EMA cache");
     const historyMeta = await readStore("seriesMeta", key);
