@@ -445,7 +445,7 @@ test("cache and realtime gaps are serialized through historical backfill", async
   const runtime = await source("modules/v9-runtime.js");
   const backfill = await source("kline/backfill/v9-backfill-system.js");
   const html = await source("index.html");
-  assert.match(html, /modules\/v9-runtime\.js\?v=v9-20261210-03/);
+  assert.match(html, /modules\/v9-runtime\.js\?v=v9-20261210-04/);
   const timer = runtime.slice(runtime.indexOf("function startForegroundTimers()"), runtime.indexOf("function stopForegroundTimers()"));
   assert.doesNotMatch(timer, /backfill|requestFullScan|refreshAll/);
   assert.match(runtime, /selectSymbol\(sessionQueue\[logoIndex\]\.symbol\);void backfill\.start\(\)/);
