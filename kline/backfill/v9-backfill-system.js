@@ -259,15 +259,19 @@ export function isVerifiedHistoryBoundary(meta,key=null,rows=null,tf=null){
  if(Array.isArray(rows)){const valid=normalize(rows,proof.timeframe);if(!valid.length||valid[0].t!==proof.oldestTimestamp)return false}
  return isValidHistoryBoundaryProof(proof,{key,timeframe:tf,oldestTimestamp:Array.isArray(rows)?proof.oldestTimestamp:null,status:meta?.historyBoundaryStatus});
 }
-function hasVerifiedCompletedHistory(task,meta,key,tf){
+function hasVerifiedCompletedHistory(task,meta,key,tf,rawRows=[]){
+ const rows=normalize((rawRows||[]).map(({id,series,...row})=>row),tf);
+ const cacheRowsValid=rawRows.length===rows.length&&rawRows.every(row=>isValidCandle(row,tf)&&row.id===key+"|"+Number(row.t)&&row.series===key);
  return task?.status==="completed"&&task.result?.boundaryReached===true&&
   meta?.historyComplete===true&&meta.latestGapStatus==="clear"&&
   meta?.historyBoundaryReached===true&&meta.historyBoundaryStatus!=="cache-integrity-mismatch"&&
-  meta.requestStatus!=="cache-integrity-mismatch"&&Number.isFinite(meta.candleCount)&&meta.candleCount>0&&
+  meta.requestStatus!=="cache-integrity-mismatch"&&Number.isFinite(meta.candleCount)&&meta.candleCount===rows.length&&rows.length>0&&
+  cacheRowsValid&&findCandleGaps(rows,tf).length===0&&
+  rows[0]?.t===meta.oldestTimestamp&&rows.at(-1)?.t===meta.newestTimestamp&&
   Number.isFinite(meta.oldestTimestamp)&&Number.isFinite(meta.newestTimestamp)&&
   meta.newestTimestamp>=expectedLatestCandleTimestamp(tf)&&
   meta.historyBoundaryProof?.oldestTimestamp===meta.oldestTimestamp&&
-  isVerifiedHistoryBoundary(meta,key,null,tf);
+  isVerifiedHistoryBoundary(meta,key,rows,tf);
 }
 
 export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUpdated=()=>{},verifySeries=async()=>true,isHidden=()=>document.hidden}={}){
@@ -489,7 +493,8 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
     for(const task of plan){
      if(targetKey&&task.key!==targetKey)continue;
      const prev=old.get(task.key),meta=await readOne(marketDB,META,task.key);
-     if(reason!=="integrity-mismatch"&&hasVerifiedCompletedHistory(prev,meta,task.key,task.timeframe)){
+     const cachedRows=prev?.status==="completed"?await readAll(marketDB,ROWS,"series",task.key):[];
+     if(reason!=="integrity-mismatch"&&hasVerifiedCompletedHistory(prev,meta,task.key,task.timeframe,cachedRows)){
       emit({status:"backfill-series-scan-skipped",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,key:task.key,reason:"completed-history-proof-valid"});
       continue;
      }
@@ -539,7 +544,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
     }}
     emit({status:"backfill-started",total:selectedPlan.length,concurrency:CONCURRENCY});
     await Promise.all(Array.from({length:CONCURRENCY},worker));
-    const sourcePlan=selectedPlan.filter(task=>task.timeframe==="1H"||task.timeframe==="2H");
+    const sourcePlan=plan.filter(task=>task.timeframe==="1H"||task.timeframe==="2H");
     if(canWork()&&sourcePlan.length)await verifyTwoHourSources(sourcePlan,backDB,marketDB,emit,failed,onSeriesUpdated,reason==="integrity-mismatch");
     const summary={total:selectedPlan.length,failed:failed.length,failedKeys:[...failed],interrupted:!canWork()};
     emit({status:"backfill-finished",...summary});
