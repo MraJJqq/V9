@@ -183,7 +183,7 @@ if ("createV9BackfillSystem" not in runtime or "enableHistoryBackfill" in runtim
         'function runKlineMaintenance(){if(destroyed||isRuntimeHidden())return;void maintenance.run("open")}' not in runtime or
         "void selectSymbol(sessionQueue[logoIndex].symbol);runKlineMaintenance()" not in runtime or
         "void maintenance.resume()" not in runtime or
-        'maintenance.run("websocket-reconnect")' not in runtime or
+        'maintenance?.run("websocket-reconnect")' not in runtime or
         "refreshCardQuotes();runKlineMaintenance()" in runtime):
     fail("runtime must coordinate startup, resume and reconnect inventory through the independent backfill engine without a periodic K-line patrol")
 if "maintenance.suspend()" not in runtime or "void maintenance.resume()" not in runtime:
