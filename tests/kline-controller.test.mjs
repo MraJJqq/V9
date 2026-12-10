@@ -134,7 +134,7 @@ test("full cache inspection detects duplicate conflicts, gaps, invalid rows and 
  assert.ok(missingProof.issues.includes("history-boundary-proof-mismatch"));
 });
  
-test("builds a unique full-universe patrol plan for all 22 instruments and five timeframes", () => {
+test("builds a unique all-series plan for all 22 instruments and five timeframes", () => {
   const instruments = Array.from({ length: 22 }, (_, index) => ({
     symbol: "SIM" + index, gateContract: "SIM" + index + "_USDT"
   }));
@@ -271,7 +271,7 @@ test("invalidates a completed-history marker when persisted candle count or boun
   assert.equal(isHistoryCacheConsistent({ ...meta, historyBoundaryReached: false }, rows, "1H"), true);
 });
 
-test("preserves version-2 Gate history boundary proof during routine REST updates", async () => {
+test("preserves version-2 Gate history boundary proof during cache-first selection", async () => {
   const contract = "SIM_V2_BOUNDARY_PRESERVE_USDT", key = "gate-usdt:" + contract + ":1H";
   const expected = expectedLatestCandleTimestamp("1H"), rows = [candle(expected - 2 * hour), candle(expected - hour), candle(expected)];
   const now = Date.now(), oldest = rows[0].t, oldFetch = globalThis.fetch;
@@ -307,7 +307,7 @@ test("preserves version-2 Gate history boundary proof during routine REST update
   }
 });
 
-test("does not preserve malformed version-1 boundary proof during routine REST refresh", async () => {
+test("does not preserve malformed version-1 boundary proof during cache-first selection", async () => {
   const contract = "SIM_V1_BOUNDARY_REJECT_USDT", key = "gate-usdt:" + contract + ":1H";
   const expected = expectedLatestCandleTimestamp("1H"), rows = [candle(expected - 2 * hour), candle(expected - hour), candle(expected)];
   const oldest = rows[0].t, oldFetch = globalThis.fetch;
@@ -881,9 +881,6 @@ test("backfill handoff verifies EMA before exchange-boundary confirmation", asyn
     assert.equal(url.searchParams.get("interval"), "1d");
     return response(rows);
   };
-  const controller = createGateKlineController({
-    instruments: [], isHidden: () => false
-  });
   let resolveDaily;
   const dailyUpdated = new Promise(resolve => { resolveDaily = resolve; });
   const controllerWithState = createGateKlineController({
