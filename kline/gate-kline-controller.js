@@ -978,7 +978,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   }
   return {key,count:rows.length,emaUpdated:!!verifiedEma,emaVerified:!!verifiedEma};
  }
- async function select(nextSymbol,nextContract,tf=timeframe,forceLatest=false){
+ async function select(nextSymbol,nextContract,tf=timeframe){
   if(stopped)return false;
   if(!TIMEFRAMES.includes(tf))throw new Error("Unsupported timeframe: "+tf);
   const item=bySymbol.get(nextSymbol),c=nextContract||item?.gateContract||item?.contract;
@@ -1103,8 +1103,8 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   if(contract){
    const resumeSymbol=symbol,resumeContract=contract,resumeTimeframe=timeframe;
    const pending=latestJobs.get(keyOf(resumeContract,resumeTimeframe));
-   if(pending)return pending.finally(()=>canWork()&&contract===resumeContract&&timeframe===resumeTimeframe?select(resumeSymbol,resumeContract,resumeTimeframe,true):false);
-   return select(resumeSymbol,resumeContract,resumeTimeframe,true);
+   if(pending)return pending.finally(()=>canWork()&&contract===resumeContract&&timeframe===resumeTimeframe?select(resumeSymbol,resumeContract,resumeTimeframe):false);
+   return select(resumeSymbol,resumeContract,resumeTimeframe);
   }
   return false;
  }
