@@ -304,7 +304,7 @@ if "gate-request-scheduler.js?v=v9-kline-coordination-20261206-8" not in control
 series_coordinator = (ROOT / "kline/series-coordinator.js").read_text(encoding="utf-8")
 if "cross-tab-locks.js?v=v9-cross-tab-locks-20261206-3" not in series_coordinator or "cross-tab-locks.js?v=v9-cross-tab-locks-20261206-3" not in scheduler or "failClosed: false" not in series_coordinator:
     fail("K-line series mutations must use the current cross-tab lease coordinator with same-tab fallback when cross-tab storage is unavailable")
-if "const TASKS=" not in backfill or "function writeTask(db,task)" not in backfill or 'status:"failed"' not in backfill or "nextRetryAt" not in backfill:
+if 'TASKS="tasks"' not in backfill or "function writeTask(db,task)" not in backfill or 'status:"failed"' not in backfill or "nextRetryAt" not in backfill:
     fail("failed historical gap tasks must persist in the independent backfill IndexedDB")
 if "scheduleRetry" not in backfill or "retryTimer" not in backfill or "latestCoveragePresent" not in backfill:
     fail("failed historical and stale latest-tail tasks must retry through the backfill queue")
