@@ -193,6 +193,9 @@ if 'DB_VERSION=3' not in controller or 'META_STORE="seriesMeta"' not in controll
     fail("V9 persistent EMA cache schema version 3 is missing")
 if "ensureEmaSeries" not in controller or "updateLatestEma" not in controller:
     fail("V9 full-history and incremental EMA cache handling is missing")
+ema_overlay_source = (ROOT / "kline/v9-vegas-ema.js").read_text(encoding="utf-8")
+if "preserveExisting&&candles.length" not in ema_overlay_source or "const oldPositions=new Map(candles.map((row,index)=>[row.t,index]))" not in ema_overlay_source:
+    fail("same-series EMA values must remain visible by timestamp while background revalidation runs")
 if "memoryCacheIncomplete" not in controller or "while(memoryCache.size>8)" not in controller or "const data=merge(previous.candles,rows)" not in controller:
     fail("V9 volatile fallback must preserve each retained series in full and mark evicted series incomplete")
 if "truncated:" in controller or "cache-memory-limit" in controller:
