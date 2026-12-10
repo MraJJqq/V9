@@ -491,6 +491,8 @@ test("all-series realtime subscriptions and historical backfill are the only K-l
   assert.match(backfill,/meta\.cacheIntegrityStatus==="verified"&&meta\.structureVerified===true/);
   assert.match(backfill,/meta\.newestTimestamp>=expectedLatestCandleTimestamp\(tf\)/,
     "a completed-history task with a stale latest candle must be rechecked by backfill");
+  assert.match(backfill,/const fullInventoryPass=reason==="open"\|\|reason==="resume"\|\|reason==="websocket-reconnect"\|\|reason==="integrity-mismatch"/,
+    "startup, resume and reconnect must inventory every symbol/timeframe for missing ranges");
   assert.match(controller,/async function ingestRealtime\(nextContract,tf,rawRows\)/);
   assert.match(manager,/\[\["1h","1H"\],\["4h","4H"\],\["8h","8H"\],\["1d","D"\]\]/);
   assert.match(controller,/if\(tf==="D"\)[\s\S]*?refreshNativeDaily\(nextContract\)/);
