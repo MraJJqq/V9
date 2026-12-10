@@ -491,7 +491,7 @@ test("all-series realtime subscriptions and historical backfill are the only K-l
   assert.match(backfill,/meta\.cacheIntegrityStatus==="verified"&&meta\.structureVerified===true/);
   assert.match(backfill,/meta\.newestTimestamp>=expectedLatestCandleTimestamp\(tf\)/,
     "a completed-history task with a stale latest candle must be rechecked by backfill");
-  assert.match(backfill,/const fullInventoryPass=reason==="open"\|\|reason==="resume"\|\|reason==="websocket-reconnect"\|\|reason==="integrity-mismatch"/,
+  assert.match(backfill,/const fullInventoryPass=reason==="open"\|\|reason==="resume"\|\|reason==="websocket-reconnect"\|\|reason==="integrity-mismatch"\|\|reason==="manual-refresh"/,
     "startup, resume and reconnect must inventory every symbol/timeframe for missing ranges");
   assert.match(controller,/async function ingestRealtime\(nextContract,tf,rawRows\)/);
   assert.match(manager,/\[\["1h","1H"\],\["4h","4H"\],\["8h","8H"\],\["1d","D"\]\]/);
@@ -514,6 +514,7 @@ test("all-series realtime subscriptions and historical backfill are the only K-l
   assert.match(maintenance,/backfill\.requestFullScan\(reason,targetKey\|\|undefined\)/);
   assert.match(maintenance,/reason==="websocket-reconnect"/);
   assert.match(runtime,/maintenance\.run\("integrity-mismatch",s\.key\)/);
+  assert.match(runtime,/maintenance\.run\("manual-refresh","gate-usdt:"\+state\.contract\+":"\+state\.timeframe\)/);
   assert.match(runtime,/maintenance\.run\(\)/);
   assert.match(runtime,/void selectSymbol\(sessionQueue\[logoIndex\]\.symbol\);runKlineMaintenance\(\)/);
   assert.match(controller,/const TIMEFRAMES=Object\.freeze\(\["1H","2H","4H","8H","D"\]\)/);
