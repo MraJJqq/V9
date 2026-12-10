@@ -191,7 +191,8 @@ async function verifyTwoHourSources(plan,backDB,marketDB,emit,failed,onSeriesUpd
   const actualCached=normalize(twoRaw.map(({id,series,...row})=>row),"2H");
   const sourceFingerprint=fingerprintRows(hourly),sourceFingerprintCount=hourly.length;
   const twoHourCacheFingerprint=fingerprintRows(actualCached),twoHourCacheFingerprintCount=actualCached.length;
-  if(shouldSkipTwoHourSourceCheck(twoMeta,sourceAuditAt,sourceFingerprint,sourceFingerprintCount,forceCheck,twoHourCacheFingerprint,twoHourCacheFingerprintCount)){
+  const twoHourCacheStructurallyValid=twoRaw.length===actualCached.length&&twoRaw.every(row=>isValidCandle(row,"2H")&&row.id===twoKey+"|"+Number(row.t)&&row.series===twoKey);
+  if(twoHourCacheStructurallyValid&&shouldSkipTwoHourSourceCheck(twoMeta,sourceAuditAt,sourceFingerprint,sourceFingerprintCount,forceCheck,twoHourCacheFingerprint,twoHourCacheFingerprintCount)){
    emit({status:"backfill-two-hour-source-check-skipped",contract,reason:"1H source and 2H cache fingerprints unchanged",sourceAuditAt,sourceFingerprintCount,twoHourCacheFingerprintCount});
    continue;
   }
