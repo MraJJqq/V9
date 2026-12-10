@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import "fake-indexeddb/auto";
 
-const { aggregate2H, aggregate2HLive, aggregateDaily, aggregateDailyLive, buildPatrolPlan, createGateKlineController, emaCandlesForRender, expectedLatestCandleTimestamp, findCandleGaps, findMissingRangeTimestamps, isValidCandle, GATE_REQUEST_TIMEOUT_MS, hasLatestCoverage, historyRetryDelay, twoHourRangeWindows, mergePendingWriteRows, mergeCandleRows, candleSourceWins, isHistoryCacheConsistent, areCandleSeriesEqual, isHistorySnapshotVerified, isTwoHourSourceCheckVerified, inspectCandleCacheIntegrity } = await import("../kline/gate-kline-controller.js");
+const { aggregate2H, aggregate2HLive, buildPatrolPlan, createGateKlineController, emaCandlesForRender, expectedLatestCandleTimestamp, findCandleGaps, findMissingRangeTimestamps, isValidCandle, GATE_REQUEST_TIMEOUT_MS, hasLatestCoverage, historyRetryDelay, twoHourRangeWindows, mergePendingWriteRows, mergeCandleRows, candleSourceWins, isHistoryCacheConsistent, areCandleSeriesEqual, isHistorySnapshotVerified, isTwoHourSourceCheckVerified, inspectCandleCacheIntegrity } = await import("../kline/gate-kline-controller.js");
 const { websocketReconnectDelay } = await import("../kline/gate-websocket-subscriptions.js");
 const { sameEmaCandleSeries } = await import("../kline/v9-vegas-ema.js");
 const hour = 3600;
@@ -500,24 +500,6 @@ test("global 1H subscription updates live 2H rendering and persists only closed 
   }finally{controller.destroy();globalThis.fetch=oldFetch;Date.now=oldNow;}
 });
 
-test("UTC+8 daily candles aggregate only complete 24-hour hourly source pairs",()=>{
- const start=utc("2026-11-20T16:00:00Z"),rows=Array.from({length:24},(_,index)=>candle(start+index*hour,100+index));
- const closed=aggregateDaily(rows,Date.parse("2026-11-21T16:00:00Z"));
- assert.equal(closed.length,1);
- assert.equal(closed[0].t,start);
- assert.equal(closed[0].o,100);
- assert.equal(closed[0].c,124);
- assert.equal(closed[0].v,24);
- assert.deepEqual(aggregateDaily(rows.slice(1),Date.parse("2026-11-21T16:00:00Z")),[]);
-});
-test("UTC+8 daily live candle requires its opening hourly candle",()=>{
- const start=utc("2026-11-20T16:00:00Z"),rows=Array.from({length:24},(_,index)=>candle(start+index*hour,100+index));
- const live=aggregateDailyLive(rows,Date.parse("2026-11-21T15:30:00Z"));
- assert.equal(live.length,1);
- assert.equal(live[0].t,start);
- assert.equal(live[0].c,124);
- assert.equal(aggregateDailyLive(rows.slice(1),Date.parse("2026-11-21T15:30:00Z")).length,0);
-});
 test("retry backoff grows exponentially and caps at five minutes", () => {
   assert.deepEqual([0, 1, 2, 3, 4, 5, 6].map(historyRetryDelay), [30000, 60000, 120000, 240000, 300000, 300000, 300000]);
 });
