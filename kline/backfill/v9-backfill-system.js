@@ -189,13 +189,15 @@ async function verifyTwoHourSources(plan,backDB,marketDB,emit,failed,onSeriesUpd
    oneMeta.candleCount===hourly.length&&oneMeta.oldestTimestamp===(hourly[0]?.t??null)&&
    oneMeta.newestTimestamp===(hourly.at(-1)?.t??null)&&hourly.length>0&&
    hourly.at(-1).t>=expectedLatestCandleTimestamp("1H")&&findCandleGaps(hourly,"1H").length===0;
-  if(oneHourSourceVerified&&twoMeta?.twoHourSourceVerified===true&&shouldSkipTwoHourSourceCheck(twoMeta,sourceFingerprint,sourceFingerprintCount,forceCheck)){
-   emit({status:"backfill-two-hour-source-check-skipped",contract,reason:"verified 1H boundary and source fingerprint unchanged",sourceFingerprintCount});
+  const twoRaw=await readAll(marketDB,ROWS,"series",twoKey);
+  let actual=normalize(twoRaw.map(({id,series,...row})=>row),"2H");
+  const twoFingerprint=fingerprintRows(actual),twoFingerprintCount=actual.length;
+  if(oneHourSourceVerified&&twoMeta?.twoHourSourceVerified===true&&shouldSkipTwoHourSourceCheck(twoMeta,sourceFingerprint,sourceFingerprintCount,twoFingerprint,twoFingerprintCount,forceCheck)){
+   emit({status:"backfill-two-hour-source-check-skipped",contract,reason:"verified 1H source and 2H output fingerprints unchanged",sourceFingerprintCount,twoFingerprintCount});
    continue;
   }
-  const twoRaw=await readAll(marketDB,ROWS,"series",twoKey);
   const expected=normalize(aggregateComplete2H(hourly),"2H"),expectedTimes=new Set(expected.map(row=>row.t));
-  let actual=normalize(twoRaw.map(({id,series,...row})=>row),"2H"),removedUnpairedRows=0;
+  let removedUnpairedRows=0;
   let byTime=new Map(actual.map(row=>[row.t,row]));
   const corrections=expected.filter(row=>!sameOHLCV(byTime.get(row.t),row));
   if(oneHourSourceVerified&&expected.length&&corrections.length){
@@ -213,7 +215,7 @@ async function verifyTwoHourSources(plan,backDB,marketDB,emit,failed,onSeriesUpd
   for(const row of actual)if(!expectedTimes.has(row.t))missingOrExtra++;
   const verified=oneHourSourceVerified&&expected.length>0&&checked>0&&actual.length===expected.length&&missingOrExtra===0&&mismatches===0;
   if(verified){
-   await stageAndMerge(backDB,marketDB,twoKey,"2H",[],{twoHourSourceAuditVerifiedAt:Date.now(),twoHourSourceFingerprint:sourceFingerprint,twoHourSourceFingerprintCount:sourceFingerprintCount,twoHourSourceVerified:true});
+   await stageAndMerge(backDB,marketDB,twoKey,"2H",[],{twoHourSourceAuditVerifiedAt:Date.now(),twoHourSourceFingerprint:sourceFingerprint,twoHourSourceFingerprintCount:sourceFingerprintCount,twoHourDataFingerprint:fingerprintRows(actual),twoHourDataFingerprintCount:actual.length,twoHourSourceVerified:true});
   }
   const task=await readOne(backDB,TASKS,twoKey);
   if(!verified){
@@ -233,10 +235,12 @@ async function verifyTwoHourSources(plan,backDB,marketDB,emit,failed,onSeriesUpd
  }
 }
 
-export function shouldSkipTwoHourSourceCheck(twoMeta,sourceFingerprint,sourceFingerprintCount,forceCheck=false){
- return !forceCheck&&sourceFingerprintCount>0&&
+export function shouldSkipTwoHourSourceCheck(twoMeta,sourceFingerprint,sourceFingerprintCount,twoFingerprint,twoFingerprintCount,forceCheck=false){
+ return !forceCheck&&sourceFingerprintCount>0&&twoFingerprintCount>0&&
   twoMeta?.twoHourSourceFingerprint===sourceFingerprint&&
-  twoMeta?.twoHourSourceFingerprintCount===sourceFingerprintCount;
+  twoMeta?.twoHourSourceFingerprintCount===sourceFingerprintCount&&
+  twoMeta?.twoHourDataFingerprint===twoFingerprint&&
+  twoMeta?.twoHourDataFingerprintCount===twoFingerprintCount;
 }
 function sameOHLCV(a,b){return !!a&&!!b&&a.t===b.t&&a.o===b.o&&a.h===b.h&&a.l===b.l&&a.c===b.c&&a.v===b.v}
 function lockRequest(db,mode,work){return new Promise((resolve,reject)=>{let tx;try{tx=db.transaction([LOCKS],mode)}catch(e){reject(e);return}work(tx.objectStore(LOCKS));tx.oncomplete=()=>resolve(true);tx.onerror=tx.onabort=()=>reject(tx.error||new Error("Backfill lease transaction failed"))})}
