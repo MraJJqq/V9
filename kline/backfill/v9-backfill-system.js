@@ -266,7 +266,7 @@ function hasVerifiedCompletedHistory(task,meta,key,tf){
 }
 
 export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUpdated=()=>{},verifySeries=async()=>true,isHidden=()=>document.hidden}={}){
- let stopped=false,running=false,paused=false,runPromise=null,abort=null,retryTimer=0,retryAt=0,lockTimer=0,leaseLost=false,engineAttempt=0,rerunRequested=false,rerunTargetKey=null;
+ let stopped=false,running=false,paused=false,runPromise=null,abort=null,retryTimer=0,retryAt=0,lockTimer=0,leaseLost=false,engineAttempt=0,rerunRequested=false,rerunTargetKey=null,rerunReason="manual-refresh";
  const canSchedule=()=>!stopped&&!paused&&!isHidden();
  function clearRetry(){if(retryTimer){clearTimeout(retryTimer);retryTimer=0}retryAt=0}
  function scheduleRetry(delay){
@@ -557,12 +557,26 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
       if(lockTimer){clearInterval(lockTimer);lockTimer=0}
       if(lease&&backDB)try{await releaseLease(backDB,owner)}catch(_){}
       backDB?.close();marketDB?.close();running=false;abort=null;runPromise=null;
-      if(rerunRequested&&canSchedule()){const rerunKey=rerunTargetKey;rerunRequested=false;rerunTargetKey=null;queueMicrotask(()=>{if(canSchedule())void start("integrity-mismatch",rerunKey)})}
+      if(rerunRequested&&canSchedule()){const rerunKey=rerunTargetKey,nextReason=rerunReason;rerunRequested=false;rerunTargetKey=null;rerunReason="manual-refresh";queueMicrotask(()=>{if(canSchedule())void start(nextReason,rerunKey)})}
       if(leaseLost&&canSchedule())scheduleRetry(30000);
      }
   })();return runPromise;
  }
- function requestFullScan(reason="scheduled",targetKey=null){if(!canSchedule())return runPromise;if(running){if(reason==="integrity-mismatch"){rerunRequested=true;rerunTargetKey=targetKey||rerunTargetKey}return runPromise}return start(reason,targetKey)}
+ function requestFullScan(reason="scheduled",targetKey=null){
+  if(!canSchedule())return runPromise;
+  if(running){
+   if(reason==="integrity-mismatch"||reason==="websocket-reconnect"||reason==="manual-refresh"){
+    const priority=value=>value==="integrity-mismatch"?3:value==="websocket-reconnect"?2:1;
+    if(!rerunRequested){rerunRequested=true;rerunReason=reason;rerunTargetKey=targetKey}
+    else{
+     if(priority(reason)>priority(rerunReason))rerunReason=reason;
+     if(targetKey===null||rerunTargetKey===null||targetKey!==rerunTargetKey)rerunTargetKey=null;
+    }
+   }
+   return runPromise;
+  }
+  return start(reason,targetKey);
+ }
  async function exportDiagnostics(){
   const db=await openBackfillDB();try{
    const [tasks,staged,lease]=await Promise.all([readAll(db,TASKS,null),readAll(db,STAGING,null),readOne(db,LOCKS,"global")]);
