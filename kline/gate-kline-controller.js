@@ -570,7 +570,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   }
   scheduleEmaRepair();
  }
- let symbol="",contract="",timeframe="4H",candles=[],twoHourHourly=[],dailyHourly=[],complete=false,stopped=false,selection=0,writeTimer=0,loadedKey="";
+ let symbol="",contract="",timeframe="4H",candles=[],twoHourHourly=[],complete=false,stopped=false,selection=0,writeTimer=0,loadedKey="";
  const pendingWrites=new Map(),requestControllers=new Set(),latestJobs=new Map(),latestCheckedAt=new Map(),backfillJobs=new Set(),emaRepairTasks=new Map();
  let emaRepairTimer=0,emaRepairTimerDue=0,emaRepairRestorePromise=null,emaRepairTasksLoaded=false;
  let queueRunning=false,queueRestartRequested=false,paused=false,historyRetryTimer=0,historyRoundTimer=0;
@@ -770,27 +770,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
        render(candles,selection,"2H",twoEma||null);
       }
      }
-    if(contract===sourceContract&&timeframe==="D")dailyHourly=hourlyRows.slice(-48);
-    const dailyClosed=aggregateDaily(hourlyRows.slice(-48)),dailyKey=keyOf(sourceContract,"D");
-    let dailyChanged=false;
-    if(dailyClosed.length){
-     const dailySnapshot=await read(dailyKey),dailyByTime=new Map((dailySnapshot.candles||[]).map(row=>[row.t,row]));
-     const dailyChangedRows=dailyClosed.filter(row=>{const old=dailyByTime.get(row.t);return !old||old.o!==row.o||old.h!==row.h||old.l!==row.l||old.c!==row.c||old.v!==row.v});
-     dailyChanged=dailyChangedRows.length>0;
-     if(dailyChanged){
-      await write(dailyKey,dailyChangedRows,dailySnapshot.historyBoundaryReached===true,"websocket-hourly-daily-aggregation");
-      const persistedDaily=await read(dailyKey),dailyResult=await updateEmaCache(dailyKey,persistedDaily.candles);
-      if(dailyResult.status==="failed")throw new Error("Daily EMA persistence failed after global 1H subscription update");
-      const dailyDB=await getDB(),dailyEma=dailyResult.updated&&dailyDB?await readEmaSeries(dailyKey,persistedDaily.candles,dailyDB):null;
-      if(dailyResult.updated&&!dailyEma)throw new Error("Daily EMA read-back verification failed");
-      if(contract===sourceContract&&timeframe==="D"){
-       candles=retainActiveRows(sourceContract,"D",persistedDaily.candles);loadedKey=dailyKey;
-       complete=isHistorySnapshotVerified(persistedDaily,candles,"D");
-       render(candles,selection,"D",dailyEma||null);
-      }
-     }
-    }
-    if(contract===sourceContract&&timeframe==="D"&&!dailyChanged)render(candles,selection,"D",null);
+
     }
     onState({status:"realtime-write-verified",key,candleCount:snapshot.candles.length,
      emaVerified:emaResult.updated,emaDeferred:emaResult.deferred,renderedFromIndexedDB:true});
@@ -1192,7 +1172,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   const item=bySymbol.get(nextSymbol),c=nextContract||item?.gateContract||item?.contract;
   if(!c)throw new Error("A Gate USDT perpetual contract is required");
   const key=keyOf(c,tf),sameSelectedSeries=loadedKey===key,previousComplete=complete;
-  selection++;const token=selection;twoHourHourly=[];dailyHourly=[];symbol=nextSymbol;contract=c;timeframe=tf;complete=sameSelectedSeries?previousComplete:false;
+  selection++;const token=selection;twoHourHourly=[];symbol=nextSymbol;contract=c;timeframe=tf;complete=sameSelectedSeries?previousComplete:false;
   frame?.contentWindow?.migrateLegacyViewportKey?.(key);
   try{
    // Paint volatile device-local cache before opening IndexedDB.
