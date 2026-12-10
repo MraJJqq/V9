@@ -13,7 +13,6 @@ function emaRecordSignature(record){
 }
 function hasCurrentEmaPeriods(meta){return Array.isArray(meta?.periods)&&meta.periods.length===EMA_PERIODS.length&&EMA_PERIODS.every((period,index)=>meta.periods[index]===period)}
 let storageCheckAt=0;
-const INTERVALS=Object.freeze({"1H":"1h","2H":"1h","4H":"4h","8H":"8h","D":"1d"});
 const TIMEFRAMES=Object.freeze(["1H","2H","4H","8H","D"]);
 const MS=Object.freeze({"1H":3600000,"2H":7200000,"4H":14400000,"8H":28800000,"D":86400000});
 export const GATE_REQUEST_TIMEOUT_MS=15000;
@@ -84,7 +83,7 @@ export function areCandleSeriesEqual(actualRows,expectedRows,tf){
 export function historyRetryDelay(attempt){return Math.min(300000,30000*2**Math.min(Math.max(0,Number(attempt)||0),4));}
 export function isTwoHourSourceCheckVerified(check){return !!check&&check.hourlyHistoryComplete===true&&Number(check.hourlySourceRows)>0&&Number(check.checkedRows)>0&&check.missingOrExtraPairs===0&&check.ohlcvMismatches===0&&check.volumeVerification==="verified";}
 const keyOf=(contract,tf)=>"gate-usdt:"+contract+":"+tf;
-export function buildPatrolPlan(instruments=[],activeSymbol="",activeTimeframe="4H"){
+export function buildSeriesPlan(instruments=[],activeSymbol="",activeTimeframe="4H"){
  const active=instruments.find(item=>item.symbol===activeSymbol);
  const ordered=active?[active,...instruments.filter(item=>item!==active)]:instruments;
  const periods=[activeTimeframe,...TIMEFRAMES.filter(tf=>tf!==activeTimeframe)];
@@ -920,7 +919,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
  async function exportDiagnostics(){
   const db=await getDB();
   if(!db)throw new Error("IndexedDB unavailable; local cache diagnostics cannot be read");
-  const plan=buildPatrolPlan(instruments,symbol,timeframe),series=[];
+  const plan=buildSeriesPlan(instruments,symbol,timeframe),series=[];
   const hourlyByContract=new Map(),hourlyCompleteByContract=new Map();
   for(const task of plan){
    const result=await new Promise((resolve,reject)=>{
