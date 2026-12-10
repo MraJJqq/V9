@@ -325,7 +325,8 @@ test("EMA renders from available local history while backfill continues", async 
   assert.doesNotMatch(controller, /else if\(deferEma\)w\.setVegasEmaCandles\?\.\(\[\],\{\}\)/);
   assert.match(controller, /preserveExisting=!hasEma&&sameEmaSeries/);
   assert.match(controller, /if\(cachedRows\.length\)render\(candles,token,tf,null,false,false\)/);
-  assert.match(controller, /render\(candles,token,tf,cachedEma,false,false\)/);
+  assert.match(controller, /setVegasEmaCandles\\?\\.\\(payload\.rows,payload\.values,false\\)/);
+  assert.match(controller, /independent:true/);
   assert.doesNotMatch(controller, /if\(!latestEma\)frame\?\.contentWindow\?\.setVegasEmaCandles/);
   assert.match(controller, /render\(candles,token,tf,null,false,false\)/);
   assert.doesNotMatch(controller, /async function updateLatest\(|async function repairGaps\(/);
