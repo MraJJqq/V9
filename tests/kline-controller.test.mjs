@@ -538,6 +538,21 @@ test("native daily Gate REST request is abortable and retries a timed-out reques
   }finally{controller.destroy();globalThis.fetch=oldFetch}
 });
 
+test("opening the unified cache deletes obsolete controller latest-repair task records", async () => {
+  const db=await openTestDB();
+  await new Promise((resolve,reject)=>{
+    const tx=db.transaction(["seriesMeta"],"readwrite");
+    tx.objectStore("seriesMeta").put({id:"repairTask|gate-usdt:OLD_USDT:1H",kind:"latest",status:"pending"});
+    tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error);
+  });
+  db.close();
+  const controller=createGateKlineController({instruments:[],isHidden:()=>false});
+  try{
+    await controller.select("SIM_LEGACY_TASK_CLEANUP","SIM_LEGACY_TASK_CLEANUP_USDT","1H");
+    assert.equal(await readStore("seriesMeta","repairTask|gate-usdt:OLD_USDT:1H"),null);
+  }finally{controller.destroy()}
+});
+
 test("migrates legacy candle arrays into per-candle IndexedDB rows without data loss", async () => {
   const contract = "SIM_MIGRATE_USDT", key = "gate-usdt:" + contract + ":1H";
   const current = Math.floor(Date.now() / 3600000) * 3600;
