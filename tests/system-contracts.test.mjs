@@ -487,6 +487,10 @@ test("all-series realtime subscriptions and historical backfill are the only K-l
   assert.doesNotMatch(controller,/enableHistoryBackfill|startHistoryQueue|runHistoryQueue|runBackfillPeriod|backfillPeriod|historyQueue/,
     "the controller must not contain a second historical queue");
   assert.match(backfill,/export function createV9BackfillSystem/, "the independent backfill engine remains the sole owner of full-history pagination");
+  assert.match(backfill,/meta\.latestGapStatus==="clear"/);
+  assert.match(backfill,/meta\.cacheIntegrityStatus==="verified"&&meta\.structureVerified===true/);
+  assert.match(backfill,/meta\.newestTimestamp>=expectedLatestCandleTimestamp\(tf\)/,
+    "a completed-history task with a stale latest candle must be rechecked by backfill");
   assert.match(controller,/async function ingestRealtime\(nextContract,tf,rawRows\)/);
   assert.match(manager,/\[\["1h","1H"\],\["4h","4H"\],\["8h","8H"\],\["1d","D"\]\]/);
   assert.match(controller,/if\(tf==="D"\)[\s\S]*?refreshNativeDaily\(nextContract\)/);
