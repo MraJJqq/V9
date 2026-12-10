@@ -831,8 +831,9 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    const cached=await read(key);if(!current(token)||!canWork())return false;
    const cachedRows=Array.isArray(cached.candles)?cached.candles:[];
    const displayRows=cachedRows;
+   const hotEma=displayRows.length?getHotEma(key,displayRows):null;
    const displayDBPromise=displayRows.length?getDB():Promise.resolve(null);
-   const cachedEmaPromise=displayRows.length?displayDBPromise.then(db=>db?readEmaDisplayCache(key,displayRows,db):null):Promise.resolve(null);
+   const cachedEmaPromise=displayRows.length?(hotEma?Promise.resolve(hotEma):displayDBPromise.then(db=>db?readEmaDisplayCache(key,displayRows,db):null)):Promise.resolve(null);
    if(cachedRows.length){
     candles=sameSelectedSeries?candles:cachedRows;
     loadedKey=key;
@@ -850,13 +851,13 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    if(cachedRows.length){
     void (async()=>{
      try{
-      const displayDB=await displayDBPromise;
       const cachedEma=await cachedEmaPromise;
       if(cachedEma&&current(token)&&canWork()&&loadedKey===key&&sameEmaSourceRows(candles,displayRows,tf)){
-       onState({status:"ema-cache-display-ready",key,candleCount:displayRows.length,source:"indexeddb",verified:"metadata-and-shape"});
+       onState({status:"ema-cache-display-ready",key,candleCount:displayRows.length,source:hotEma?"memory":"indexeddb",verified:hotEma?"source-signature":"metadata-and-shape"});
        render(candles,token,tf,cachedEma,false,false);
       }
       // Full signatures, source compatibility and rebuilds run only after cached EMA is painted.
+      const displayDB=await displayDBPromise;
       const verifiedEma=await loadOrRebuildEmaSeries(key,displayRows,cached,displayDB,cachedEma,true);
       if(!current(token)||!canWork()||loadedKey!==key||!sameEmaSourceRows(candles,displayRows,tf)||!verifiedEma)return;
       onState({status:"ema-cache-background-verified",key,candleCount:displayRows.length,source:"indexeddb"});
