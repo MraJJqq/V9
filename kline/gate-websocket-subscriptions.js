@@ -27,7 +27,7 @@ export function createGateWebSocketSubscriptions({
  const plan=buildGateSubscriptionPlan(instruments),byKey=new Map(plan.map(item=>[item.interval+"|"+item.contract,item]));
  let socket=null,started=false,destroyed=false,attempt=0,nextId=1,lastPongAt=0,connectedAt=0;
  let reconnectTimer=0,pingTimer=0,watchdogTimer=0,ackTimer=0,sendTimer=0;
- let pendingAcks=new Map(),acknowledged=0,connectionGeneration=0;
+ let pendingAcks=new Map(),acknowledged=0,connectionGeneration=0,hasReachedReady=false;
  function clearTimers(){
   if(reconnectTimer)clearTimeoutImpl(reconnectTimer);
   if(ackTimer)clearTimeoutImpl(ackTimer);
@@ -89,7 +89,8 @@ export function createGateWebSocketSubscriptions({
     if(acknowledged===plan.length&&pendingAcks.size===0){
      if(ackTimer){clearTimeoutImpl(ackTimer);ackTimer=0}
      onState({status:"websocket-subscriptions-ready",subscriptions:acknowledged,total:plan.length});
-     onResync();
+     const reconnected=hasReachedReady;hasReachedReady=true;
+     if(reconnected)onResync({reconnected:true});
     }
     return;
    }

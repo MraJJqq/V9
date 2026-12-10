@@ -267,12 +267,14 @@ test("host, cards, timeframe and Logo retain their message integration contracts
   assert.match(logo, /VEGAS_LOGO_SET_TIMEFRAME/);
 });
 
-test("global WebSocket reconnect triggers REST reconciliation after all subscriptions are acknowledged", async () => {
+test("WebSocket reconnect performs throttled REST reconciliation only after the first ready connection", async () => {
   const manager=await source("kline/gate-websocket-subscriptions.js"),runtime=await source("modules/v9-runtime.js");
   assert.match(manager,/websocket-subscriptions-ready/);
-  assert.match(manager,/onResync\(\)/);
+  assert.match(manager,/const reconnected=hasReachedReady;hasReachedReady=true/);
+  assert.match(manager,/if\(reconnected\)onResync\(\{reconnected:true\}\)/);
   assert.match(manager,/websocket-reconnect-scheduled/);
-  assert.match(runtime,/onResync:\(\)=>\{if\(!destroyed&&!isRuntimeHidden\(\)\)void controller\.refreshAll\(null,\{force:true\}\)\}/);
+  assert.match(runtime,/onResync:\(\{reconnected\}={}\)=>\{if\(reconnected&&!destroyed&&!isRuntimeHidden\(\)\)void controller\.refreshAll\(\)\}/);
+  assert.doesNotMatch(runtime,/onResync:[^\n]*refreshAll\(null,\{force:true\}\)/);
 });
 
 test("Gate quotes retain bounded foreground refresh and failure handling", async () => {
@@ -348,7 +350,7 @@ test("EMA renders from available local history while backfill continues", async 
   assert.doesNotMatch(controller, /cacheMaintenancePending:[^;]*integrity\.mismatch/, "persistent history gaps must not trigger repeated cache cleanup transactions");
   assert.match(controller, /candleCount:integrity\.rows\.length,oldestTimestamp:integrity\.rows\[0\]\?\.t\?\?null,newestTimestamp:integrity\.rows\.at\(-1\)\?\.t\?\?null/, "background maintenance must reconcile cached metadata bounds");
   assert.match(controller, /const unresolvedIssues=integrity\.issues\.filter\(issue=>issue==="internal-gaps"\|\|issue==="ohlcv-conflicts"\)/, "unresolved history gaps remain flagged without rerunning cleanup");
-  assert.match(controller, /history-backfill-paused/);
+  assert.doesNotMatch(controller, /enableHistoryBackfill|startHistoryQueue|runHistoryQueue|runBackfillPeriod|backfillPeriod|historyQueue/, "legacy controller history queue must be removed");
   assert.match(controller, /markDBUnavailable/);
 });
 
@@ -372,8 +374,9 @@ test("bottom signal display system and its orphaned modules are fully removed", 
 test("V9 startup checks the local cache once and symbol rotation never owns the backfill lifecycle", async () => {
   const runtime = await source("modules/v9-runtime.js");
   const backfill = await source("kline/backfill/v9-backfill-system.js");
-  const startup = runtime.slice(runtime.indexOf("void selectSymbol(sessionQueue[logoIndex].symbol,true)"), runtime.indexOf("sendTimeframeState();startSymbolRotation()"));
+  const startup = runtime.slice(runtime.indexOf("void selectSymbol(sessionQueue[logoIndex].symbol)"), runtime.indexOf("sendTimeframeState();startSymbolRotation()"));
   assert.match(startup, /runKlineMaintenance\(\)/);
+  assert.doesNotMatch(startup, /controller\.refreshAll\(null,\{force:true\}\)/, "startup all-series REST refresh is owned by the maintenance coordinator, not duplicated by runtime");
   const rotation = runtime.slice(runtime.indexOf("function beginTransition("), runtime.indexOf("function requestTransition("));
   assert.match(rotation, /controller\.select\(/);
   assert.doesNotMatch(rotation, /backfill\.(start|suspend|resume|destroy)\(/);
@@ -455,7 +458,7 @@ test("five-minute timer refreshes card quotes only while K-line maintenance rema
   assert.match(html, /modules\/v9-runtime\.js\?v=v9-20261210-02/);
   const timer = runtime.slice(runtime.indexOf("function startForegroundTimers()"), runtime.indexOf("function stopForegroundTimers()"));
   assert.doesNotMatch(timer, /runKlineMaintenance\(\)/);
-  assert.match(runtime, /selectSymbol\(sessionQueue\[logoIndex\]\.symbol,true\);runKlineMaintenance\(\)/);
+  assert.match(runtime, /selectSymbol\(sessionQueue\[logoIndex\]\.symbol\);runKlineMaintenance\(\)/);
   assert.match(runtime, /maintenance\.resume\(\)/);
   const fullHistoryCheck = backfill.slice(backfill.indexOf("async function runTask("), backfill.indexOf("async function runTaskWithSeriesLease("));
   assert.match(fullHistoryCheck, /fetchRange\(contract,tf,historyFrom,expected,abort\.signal\)/);
@@ -476,6 +479,8 @@ test("all-series subscriptions replace the recurring latest REST patrol", async 
   const controller=await source("kline/gate-kline-controller.js"),backfill=await source("kline/backfill/v9-backfill-system.js");
   const runtime=await source("modules/v9-runtime.js"),manager=await source("kline/gate-websocket-subscriptions.js");
   assert.match(controller,/async function refreshAll\(inventory=null,options=\{\}\)/);
+  assert.doesNotMatch(controller,/enableHistoryBackfill|startHistoryQueue|runHistoryQueue|runBackfillPeriod|backfillPeriod|historyQueue/, "controller no longer contains a legacy full-history queue");
+  assert.match(backfill,/export function createV9BackfillSystem/, "the independent backfill engine remains the sole owner of full-history pagination");
   assert.match(controller,/buildPatrolPlan\(instruments,symbol,timeframe\)/);
   assert.match(controller,/options\.force!==true/);
   assert.match(controller,/Math\.min\(2,plan\.length\)/);
@@ -500,7 +505,7 @@ test("all-series subscriptions replace the recurring latest REST patrol", async 
   assert.match(maintenance,/controller\.refreshAll\(inventory\)/);
   assert.match(maintenance,/backfill\.requestFullScan\(reason\)/);
   assert.match(runtime,/maintenance\.run\(\)/);
-  assert.match(runtime,/void selectSymbol\(sessionQueue\[logoIndex\]\.symbol,true\);runKlineMaintenance\(\)/);
+  assert.match(runtime,/void selectSymbol\(sessionQueue\[logoIndex\]\.symbol\);runKlineMaintenance\(\)/);
   assert.match(controller,/const TIMEFRAMES=Object\.freeze\(\["1H","2H","4H","8H","D"\]\)/);
   assert.match(runtime,/if\(INSTRUMENTS\.length!==22/);
 });
