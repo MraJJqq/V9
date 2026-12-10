@@ -184,6 +184,7 @@ test("IndexedDB cache reads defer deep integrity inspection until after cache-fi
  const read=source.match(/async function read\(key\)\{[\s\S]*?\n \}\n function scheduleCacheMaintenance/);
  assert.ok(read,"IndexedDB read path must remain explicit");
  assert.doesNotMatch(read[0],/inspectCandleCacheIntegrity/,"deep integrity inspection must not block the cached candle read");
+ assert.doesNotMatch(read[0],/cacheIntegrityStatus==="pending"/,"routine write-pending metadata must not trigger a full-history integrity scan");
  assert.match(read[0],/candles:merge\(persistedRows/,"normalized cached candles must be returned immediately");
  const maintenance=source.slice(source.indexOf("function scheduleCacheMaintenance"),source.indexOf("async function writeUnlocked"));
  assert.match(maintenance,/inspectCandleCacheIntegrity/,"deep integrity inspection remains in background maintenance");
