@@ -1216,7 +1216,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    }
 
    // 2H is the only derived live timeframe and is built from its 1H source.
-   // D is fetched and streamed directly from Gate native 1d candles.
+   // D is sourced from Gate native 1d REST; its WS feed triggers that native refresh.
    if(tf==="2H"){
     void (async()=>{
      try{
