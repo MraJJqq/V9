@@ -267,12 +267,14 @@ test("host, cards, timeframe and Logo retain their message integration contracts
   assert.match(logo, /VEGAS_LOGO_SET_TIMEFRAME/);
 });
 
-test("global WebSocket reconnect triggers REST reconciliation after all subscriptions are acknowledged", async () => {
+test("WebSocket reconnect performs throttled REST reconciliation only after the first ready connection", async () => {
   const manager=await source("kline/gate-websocket-subscriptions.js"),runtime=await source("modules/v9-runtime.js");
   assert.match(manager,/websocket-subscriptions-ready/);
-  assert.match(manager,/onResync\(\)/);
+  assert.match(manager,/const reconnected=hasReachedReady;hasReachedReady=true/);
+  assert.match(manager,/if\(reconnected\)onResync\(\{reconnected:true\}\)/);
   assert.match(manager,/websocket-reconnect-scheduled/);
-  assert.match(runtime,/onResync:\(\)=>\{if\(!destroyed&&!isRuntimeHidden\(\)\)void controller\.refreshAll\(null,\{force:true\}\)\}/);
+  assert.match(runtime,/onResync:\(\{reconnected\}={}\)=>\{if\(reconnected&&!destroyed&&!isRuntimeHidden\(\)\)void controller\.refreshAll\(\)\}/);
+  assert.doesNotMatch(runtime,/onResync:[^\n]*refreshAll\(null,\{force:true\}\)/);
 });
 
 test("Gate quotes retain bounded foreground refresh and failure handling", async () => {
