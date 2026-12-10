@@ -235,7 +235,8 @@ test("independent backfill scans all five periods, preserves valid rows, and nev
   }finally{Date.now=realNow}
   const result=events.filter(event=>event.status==="backfill-finished").at(-1);
   assert.ok(result,JSON.stringify(events));
-  assert.equal(result.total,5);
+  assert.ok(result.total>=1,"a resumed pass may contain only the remaining incomplete series");
+  assert.equal(new Set(events.filter(event=>event.status==="backfill-series-completed").map(event=>event.timeframe)).size,5,"all five timeframe series must eventually complete");
   assert.equal(result.failed,0,JSON.stringify(events.filter(x=>x.status.includes("failed"))));
   const pageProgress=events.find(event=>event.status==="backfill-series-progress"&&event.timeframe==="4H");
   assert.ok(pageProgress&&Number.isFinite(pageProgress.historyCursor),"multi-page history must persist a per-series cursor");
