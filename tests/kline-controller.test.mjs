@@ -1021,7 +1021,8 @@ test("realtime K-line and EMA are committed together after EMA persistence", asy
  assert.match(flush[0],/render\(candles,selection,timeframe,emaValues\|\|null,emaResult\.deferred\)/,
   "the active K-line snapshot must be painted only with its matching EMA values or with the overlay cleared");
  const render=source.match(/function render\(rows,[\s\S]*?\n async function refreshNativeDaily/);
- assert.ok(render&&render[0].indexOf("setVegasEmaCandles?.([]")<render[0].indexOf("w.setCandles?.(displayRows"),
+ const noEmaBranch=render?.[0]?.slice(render[0].indexOf("}else{"))||"";
+ assert.ok(noEmaBranch.indexOf("setVegasEmaCandles?.([]")<noEmaBranch.indexOf("w.setCandles?.(displayRows"),
   "missing EMA data must clear the previous overlay before the new K-line rows are submitted");
 });
 test("same-series EMA overlay retains its last good values by timestamp during background revalidation", async () => {
