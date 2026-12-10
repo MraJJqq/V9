@@ -515,7 +515,7 @@ test("all-series realtime subscriptions and historical backfill are the only K-l
   assert.match(maintenance,/reason==="websocket-reconnect"/);
   assert.match(runtime,/maintenance\.run\("integrity-mismatch",s\.key\)/);
   assert.match(runtime,/maintenance\.run\("manual-refresh","gate-usdt:"\+state\.contract\+":"\+state\.timeframe\)/);
-  assert.match(runtime,/maintenance\.run\(\)/);
+  assert.match(runtime,/maintenance\.run\("open"\)/);
   assert.match(runtime,/void selectSymbol\(sessionQueue\[logoIndex\]\.symbol\);runKlineMaintenance\(\)/);
   assert.match(controller,/const TIMEFRAMES=Object\.freeze\(\["1H","2H","4H","8H","D"\]\)/);
   assert.match(runtime,/if\(INSTRUMENTS\.length!==22/);
