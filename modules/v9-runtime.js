@@ -226,6 +226,6 @@ function initializeCards(){
  return ready;
 }
 if(!initializeCards()&&document.readyState!=="complete")lifecycle.listen(window,"load",initializeCards,{once:true});
-void selectSymbol(sessionQueue[logoIndex].symbol,true);runKlineMaintenance();subscriptionManager.start();void controller.refreshAll(null,{force:true});sendTimeframeState();startSymbolRotation();refreshCardQuotes();startForegroundTimers();
+void selectSymbol(sessionQueue[logoIndex].symbol,true);runKlineMaintenance();subscriptionManager.start();sendTimeframeState();startSymbolRotation();refreshCardQuotes();startForegroundTimers();
 window.V9Kline=Object.freeze({select:selectSymbol,setTimeframe:switchTimeframe,refresh:()=>controller.refresh(),exportDiagnostics:async()=>({market:await controller.exportDiagnostics(),backfill:await backfill.exportDiagnostics()}),get state(){return controller.state;}});
 console.info("[VEGAS V9] mounted",INSTRUMENTS.length,"Gate K-line + 5 timeframes + local cards");
