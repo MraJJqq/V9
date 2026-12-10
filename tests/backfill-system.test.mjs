@@ -252,7 +252,7 @@ test("independent backfill scans all five periods, preserves valid rows, and nev
   const ema=await readOne("emaRows","sentinel");
   assert.equal(ema.e12,777,"backfill must leave existing EMA storage untouched");
   assert.ok(verifyCalls>=5,"every completed series must independently verify its EMA cache after the Gate history scan");
-  assert.ok(updated.some(item=>item.reason==="two-hour-unpaired-cleanup"),"2H cleanup must refresh the 2H EMA series");
+  assert.ok(updated.some(item=>item.reason==="two-hour-unpaired-cleanup"||item.reason==="two-hour-open-bucket-cleanup"),"2H cleanup must refresh the 2H EMA series");
   const callbacksAfterFirstRun=updated.length;
   const firstAuditMeta=await readOne("seriesMeta",seeded.key);
   let firstFullHistoryAuditAt=firstAuditMeta.fullHistoryGateVerifiedAt;
