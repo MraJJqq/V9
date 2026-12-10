@@ -1159,7 +1159,7 @@ test("2H source mismatch prevents diagnostic series verification", () => {
 
 test("controller has no legacy full-history queue or queue diagnostics", async () => {
   const controller = await readFile(new URL("../kline/gate-kline-controller.js", import.meta.url), "utf8");
-  assert.doesNotMatch(controller, /enableHistoryBackfill|startHistoryQueue|runHistoryQueue|runBackfillPeriod|backfillPeriod|historyQueue/);
+  assert.doesNotMatch(controller, /enableHistoryBackfill|startHistoryQueue|runHistoryQueue|runBackfillPeriod|backfillPeriod|historyQueue|forceLatest=false/);
   assert.match(controller, /async function reconcileBackfillUpdate/);
   assert.match(controller, /async function repairGaps/);
 });
