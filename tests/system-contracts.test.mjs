@@ -502,7 +502,7 @@ test("all-series realtime subscriptions and historical backfill are the only K-l
   assert.match(manager,/payload:\[sub\.interval,sub\.contract\]/);
   assert.match(runtime,/subscriptionManager\.start\(\)/);
   assert.match(runtime,/maintenance\?\.run\("websocket-reconnect"\)/);
-  assert.match(backfill,/fullHistoryAuditDue=forceFullHistoryAudit\|\|meta\.fullHistoryGateAuditVersion!==2\|\|!Number\.isFinite\(meta\.fullHistoryGateVerifiedAt\);/);
+  assert.match(backfill,/fullHistoryAuditDue=forceFullHistoryAudit;/);
   assert.doesNotMatch(backfill,/HISTORY_SOURCE_AUDIT_INTERVAL|Date\.now\(\)-meta\.fullHistoryGateVerifiedAt/);
   assert.match(controller,/async function queueEmaRepair\(key,error\)/);
   assert.match(controller,/async function runEmaRepairQueue\(\)/);
