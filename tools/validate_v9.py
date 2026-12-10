@@ -233,6 +233,10 @@ if f'app-update.js?v={APP_UPDATE_VERSION}' not in (ROOT / "index.html").read_tex
     fail("home-screen update coordinator entry version is missing")
 if not (ROOT / "service-worker.js").is_file() or not (ROOT / "version.json").is_file():
     fail("home-screen update worker or release marker is missing")
+if (f'const BUILD_RELEASE = "{APP_UPDATE_VERSION}"' not in (ROOT / "app-update.js").read_text(encoding="utf-8") or
+        f'const RELEASE = "{APP_UPDATE_VERSION}"' not in (ROOT / "service-worker.js").read_text(encoding="utf-8") or
+        f'"version": "{APP_UPDATE_VERSION}"' not in (ROOT / "version.json").read_text(encoding="utf-8")):
+    fail("Home Screen updater, service worker and release marker must use the same release version")
 if f'modules/v9-runtime.js?v={APP_UPDATE_VERSION}' not in (ROOT / "index.html").read_text(encoding="utf-8"):
     fail("V9 runtime entry cache version is not refreshed for the current release")
 if f'cards/rolling-cards.js?v={CARDS_PAUSED_VERSION}' not in (ROOT / "index.html").read_text(encoding="utf-8"):
