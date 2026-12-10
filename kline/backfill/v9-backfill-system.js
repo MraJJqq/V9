@@ -295,7 +295,7 @@ function hasVerifiedCompletedHistory(task,meta,key,tf,rawRows=[]){
 }
 
 export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUpdated=()=>{},verifySeries=async()=>true,isHidden=()=>document.hidden}={}){
- let stopped=false,running=false,paused=false,runPromise=null,abort=null,retryTimer=0,retryAt=0,lockTimer=0,leaseLost=false,engineAttempt=0,rerunRequested=false,rerunTargetKey=null,rerunAllTargets=false,rerunReason="scheduled";
+ let stopped=false,running=false,paused=false,runPromise=null,abort=null,retryTimer=0,retryAt=0,lockTimer=0,leaseLost=false,engineAttempt=0,rerunRequested=false,rerunTargetKeys=new Set(),rerunAllTargets=false,rerunReason="scheduled";
  const canSchedule=()=>!stopped&&!paused&&!isHidden();
  function clearRetry(){if(retryTimer){clearTimeout(retryTimer);retryTimer=0}retryAt=0}
  function scheduleRetry(delay){
@@ -498,7 +498,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
   return {interrupted:true};
  }
 
- async function start(reason="scheduled",targetKey=null){
+ async function start(reason="scheduled",targetKey=null){const targetKeys=targetKey===null?null:new Set(Array.isArray(targetKey)?targetKey:[targetKey]);
   if(!canSchedule()||running)return runPromise;
   
   paused=false;leaseLost=false;running=true;abort=new AbortController();
@@ -511,7 +511,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
     const plan=buildSeriesPlan(instruments,"","4H"),existing=await readAll(backDB,TASKS,null);
     const old=new Map(existing.map(t=>[t.id,t])),selectedPlan=[];
     for(const task of plan){
-     if(targetKey&&task.key!==targetKey)continue;
+     if(targetKeys&&!targetKeys.has(task.key))continue;
      const prev=old.get(task.key),meta=await readOne(marketDB,META,task.key);
      const cachedRows=prev?.status==="completed"?await readAll(marketDB,ROWS,"series",task.key):[];
      if(reason!=="integrity-mismatch"&&hasVerifiedCompletedHistory(prev,meta,task.key,task.timeframe,cachedRows)){
@@ -586,12 +586,12 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
       if(lockTimer){clearInterval(lockTimer);lockTimer=0}
       if(lease&&backDB)try{await releaseLease(backDB,owner)}catch(_){}
       backDB?.close();marketDB?.close();running=false;abort=null;runPromise=null;
-      if(rerunRequested&&canSchedule()){const rerunKey=rerunAllTargets?null:rerunTargetKey,nextReason=rerunReason;rerunRequested=false;rerunTargetKey=null;rerunAllTargets=false;rerunReason="scheduled";queueMicrotask(()=>{if(canSchedule())void start(nextReason,rerunKey)})}
+      if(rerunRequested&&canSchedule()){const rerunKey=rerunAllTargets?null:[...rerunTargetKeys],nextReason=rerunReason;rerunRequested=false;rerunTargetKeys.clear();rerunAllTargets=false;rerunReason="scheduled";queueMicrotask(()=>{if(canSchedule())void start(nextReason,rerunKey)})}
       if(leaseLost&&canSchedule())scheduleRetry(30000);
      }
   })();return runPromise;
  }
- function requestFullScan(reason="scheduled",targetKey=null){if(!canSchedule())return runPromise;if(running){if(!rerunRequested)rerunReason=reason;if(reason==="integrity-mismatch")rerunReason=reason;rerunRequested=true;if(!targetKey)rerunAllTargets=true;else if(!rerunAllTargets){if(rerunTargetKey===null)rerunTargetKey=targetKey;else if(rerunTargetKey!==targetKey){rerunTargetKey=null;rerunAllTargets=true}}return runPromise}return start(reason,targetKey)}
+ function requestFullScan(reason="scheduled",targetKey=null){if(!canSchedule())return runPromise;if(running){if(!rerunRequested)rerunReason=reason;if(reason==="integrity-mismatch")rerunReason=reason;rerunRequested=true;if(!targetKey)rerunAllTargets=true;else if(!rerunAllTargets)for(const key of Array.isArray(targetKey)?targetKey:[targetKey])rerunTargetKeys.add(key);return runPromise}return start(reason,targetKey)}
  async function exportDiagnostics(){
   const db=await openBackfillDB();try{
    const [tasks,staged,lease]=await Promise.all([readAll(db,TASKS,null),readAll(db,STAGING,null),readOne(db,LOCKS,"global")]);
