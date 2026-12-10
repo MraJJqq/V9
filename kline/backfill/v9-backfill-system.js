@@ -249,7 +249,7 @@ async function verifyTwoHourSources(plan,backDB,marketDB,emit,failed,onSeriesUpd
    if(!sourceIncomplete)failed.push(twoKey);
    await stageAndMerge(backDB,marketDB,twoKey,"2H",[],{historyComplete:false,latestGapStatus:"pending",requestStatus:sourceIncomplete?"two-hour-source-verification-deferred":"two-hour-source-verification-failed",lastError:message});
   }
-  emit({status:"backfill-two-hour-source-check",contract,verified,verificationStatus:!oneHourSourceVerified||!expected.length?"source-incomplete":(verified?"verified":"mismatch"),oneHourSourceVerified,oneHourRows:hourly.length,twoHourRows:actual.length,expectedRows:expected.length,correctedRows:corrections.length,removedUnpairedRows,checkedRows:checked,missingOrExtra,mismatches});
+  emit({status:"backfill-two-hour-source-check",contract,verified,verificationStatus:!oneHourSourceVerified||!expected.length?"source-incomplete":(verified?"verified":"mismatch"),oneHourSourceVerified,oneHourRows:hourly.length,twoHourRows:actual.length,expectedRows:expected.length,correctedRows:corrections.length,removedOpenRows,removedUnpairedRows,checkedRows:checked,missingOrExtra,mismatches});
   }catch(error){
    const twoKey=keyOf(contract,"2H"),message=String(error?.message||error),task=await readOne(backDB,TASKS,twoKey).catch(()=>null),attempt=(task?.attempt||0)+1,nextRetryAt=Date.now()+retryDelay(attempt);
    failed.push(twoKey);
