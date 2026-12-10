@@ -360,6 +360,39 @@ async function readEmaSeries(key,rows,db,verifyCalculation=false){
   tx.onabort=tx.onerror=()=>{if(!finished){finished=true;resolve(null)}};
  });
 }
+async function readEmaDisplayCache(key,rows,db){
+ if(!Array.isArray(rows)||!rows.length||!db)return null;
+ const tf=key.slice(key.lastIndexOf(":")+1);
+ return new Promise(resolve=>{
+  let tx,meta=null,records=null,ready=0,finished=false;
+  const done=()=>{
+   if(finished||ready!==2)return;
+   finished=true;
+   if(!meta||meta.version!==EMA_VERSION||meta.valid!==true||!hasCurrentEmaPeriods(meta)||
+      meta.candleCount!==rows.length||meta.oldestTimestamp!==rows[0].t||meta.newestTimestamp!==rows[rows.length-1].t||
+      !Array.isArray(records)||records.length!==rows.length||findCandleGaps(rows,tf).length)return resolve(null);
+   records.sort((a,b)=>a.t-b.t);
+   const values=Object.fromEntries(EMA_PERIODS.map(period=>[String(period),[]]));
+   for(let i=0;i<rows.length;i++){
+    const candle=rows[i],record=records[i];
+    if(record?.id!==key+"|"+candle.t||record?.series!==key||record?.t!==candle.t||
+       (isClosedCandle(candle,tf)&&record?.sourceClose!==candle.c))return resolve(null);
+    for(const period of EMA_PERIODS){
+     const value=record["e"+period],closedIndex=isClosedCandle(candle,tf)?i:i-1,shouldExist=closedIndex>=period-1;
+     if(shouldExist?!(Number.isFinite(value)&&value>0):value!==null)return resolve(null);
+     values[String(period)].push(shouldExist?value:null);
+    }
+   }
+   resolve(values);
+  };
+  try{tx=db.transaction([EMA_STORE,META_STORE],"readonly")}catch(_){resolve(null);return}
+  const metaReq=tx.objectStore(META_STORE).get("ema|"+key),rowsReq=tx.objectStore(EMA_STORE).index("series").getAll(key);
+  metaReq.onsuccess=()=>{meta=metaReq.result||null;ready++;done()};
+  rowsReq.onsuccess=()=>{records=rowsReq.result||[];ready++;done()};
+  metaReq.onerror=rowsReq.onerror=()=>{if(!finished){finished=true;resolve(null)}};
+  tx.onabort=tx.onerror=()=>{if(!finished){finished=true;resolve(null)}};
+ });
+}
 async function loadOrRebuildEmaSeries(key,rows,snapshot,db){
  let values=await readEmaSeries(key,rows,db);
  const tf=key.slice(key.lastIndexOf(":")+1);
@@ -1177,12 +1210,16 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     void (async()=>{
      try{
       const displayRows=normalize(cachedRows,tf);
-      let cachedEma=displayDB?await readEmaSeries(key,displayRows,displayDB):null;
-      if(!cachedEma)cachedEma=await loadOrRebuildEmaSeries(key,displayRows,cached,displayDB);
-      if(!current(token)||!canWork()||loadedKey!==key||!sameEmaSourceRows(candles,displayRows,tf)||!cachedEma)return;
-      onState({status:"ema-cache-display-ready",key,candleCount:displayRows.length,source:"indexeddb"});
-      render(candles,token,tf,cachedEma,false,false);
-     }catch(error){onState({symbol,contract:c,timeframe:tf,status:"ema-load-deferred",error:String(error?.message||error)})}
+      let cachedEma=displayDB?await readEmaDisplayCache(key,displayRows,displayDB):null;
+      if(cachedEma&&current(token)&&canWork()&&loadedKey===key&&sameEmaSourceRows(candles,displayRows,tf)){
+       onState({status:"ema-cache-display-ready",key,candleCount:displayRows.length,source:"indexeddb",verified:"metadata-and-shape"});
+       render(candles,token,tf,cachedEma,false,false);
+      }
+      // Full signatures, source compatibility and rebuilds run only after cached EMA is painted.
+      const verifiedEma=await loadOrRebuildEmaSeries(key,displayRows,cached,displayDB);
+      if(!current(token)||!canWork()||loadedKey!==key||!sameEmaSourceRows(candles,displayRows,tf)||!verifiedEma)return;
+      onState({status:"ema-cache-background-verified",key,candleCount:displayRows.length,source:"indexeddb"});
+      render(candles,token,tf,verifiedEma,false,false);
     })();
    }
 
