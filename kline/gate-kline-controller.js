@@ -326,7 +326,7 @@ async function readEmaSeries(key,rows,db,verifyCalculation=false){
 const EMA_DISPLAY_HOT_CACHE=new Map();
 function getHotEma(key,rows){const entry=EMA_DISPLAY_HOT_CACHE.get(key);if(!entry||entry.rows!==rows){EMA_DISPLAY_HOT_CACHE.delete(key);return null}EMA_DISPLAY_HOT_CACHE.delete(key);EMA_DISPLAY_HOT_CACHE.set(key,entry);return entry.values}
 function setHotEma(key,rows,values,signature){if(!Array.isArray(rows)||typeof signature!=="string"||!signature){EMA_DISPLAY_HOT_CACHE.delete(key);return}EMA_DISPLAY_HOT_CACHE.delete(key);EMA_DISPLAY_HOT_CACHE.set(key,{signature,rows,values});while(EMA_DISPLAY_HOT_CACHE.size>8)EMA_DISPLAY_HOT_CACHE.delete(EMA_DISPLAY_HOT_CACHE.keys().next().value)}
-async function readEmaDisplayCacheForSelection(key){
+async function readEmaDisplayCacheForSelection(key,{getDB,getHotSeries}){
  const hotSeries=getHotSeries(key),hotRows=Array.isArray(hotSeries?.candles)?hotSeries.candles:null;
  const hotValues=hotRows?.length?getHotEma(key,hotRows):null;
  if(hotValues)return {rows:hotRows,values:hotValues,source:"memory"};
@@ -863,7 +863,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   frame?.contentWindow?.migrateLegacyViewportKey?.(key);
   try{
    // Start EMA cache retrieval before awaiting the independent K-line cache read.
-   const cachedEmaPromise=readEmaDisplayCacheForSelection(key);
+   const cachedEmaPromise=readEmaDisplayCacheForSelection(key,{getDB,getHotSeries});
    let earlyEma=null;
    if(displayedEmaKey!==key){frame?.contentWindow?.setVegasEmaCandles?.([],{},false);displayedEmaKey=key}
    const volatileRows=merge(memoryCache.get(key)?.candles||[]);
