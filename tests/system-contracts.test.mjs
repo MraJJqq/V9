@@ -350,7 +350,7 @@ test("EMA renders from available local history while backfill continues", async 
   assert.doesNotMatch(controller, /cacheMaintenancePending:[^;]*integrity\.mismatch/, "persistent history gaps must not trigger repeated cache cleanup transactions");
   assert.match(controller, /candleCount:integrity\.rows\.length,oldestTimestamp:integrity\.rows\[0\]\?\.t\?\?null,newestTimestamp:integrity\.rows\.at\(-1\)\?\.t\?\?null/, "background maintenance must reconcile cached metadata bounds");
   assert.match(controller, /const unresolvedIssues=integrity\.issues\.filter\(issue=>issue==="internal-gaps"\|\|issue==="ohlcv-conflicts"\)/, "unresolved history gaps remain flagged without rerunning cleanup");
-  assert.match(controller, /history-backfill-paused/);
+  assert.doesNotMatch(controller, /enableHistoryBackfill|startHistoryQueue|runHistoryQueue|runBackfillPeriod|backfillPeriod|historyQueue/, "legacy controller history queue must be removed");
   assert.match(controller, /markDBUnavailable/);
 });
 
@@ -479,7 +479,8 @@ test("all-series subscriptions replace the recurring latest REST patrol", async 
   const controller=await source("kline/gate-kline-controller.js"),backfill=await source("kline/backfill/v9-backfill-system.js");
   const runtime=await source("modules/v9-runtime.js"),manager=await source("kline/gate-websocket-subscriptions.js");
   assert.match(controller,/async function refreshAll\(inventory=null,options=\{\}\)/);
-  assert.match(controller,/requestTimeoutMs=GATE_REQUEST_TIMEOUT_MS,enableHistoryBackfill=false/, "controller full-history queue must be disabled by default; the independent backfill engine owns historical pagination");
+  assert.doesNotMatch(controller,/enableHistoryBackfill|startHistoryQueue|runHistoryQueue|runBackfillPeriod|backfillPeriod|historyQueue/, "controller no longer contains a legacy full-history queue");
+  assert.match(backfill,/export function createV9BackfillSystem/, "the independent backfill engine remains the sole owner of full-history pagination");
   assert.match(controller,/buildPatrolPlan\(instruments,symbol,timeframe\)/);
   assert.match(controller,/options\.force!==true/);
   assert.match(controller,/Math\.min\(2,plan\.length\)/);
