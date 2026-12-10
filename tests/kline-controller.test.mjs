@@ -490,6 +490,7 @@ test("opening the unified cache deletes obsolete controller latest-repair task r
   const controller=createGateKlineController({instruments:[],isHidden:()=>false});
   try{
     await controller.select("SIM_LEGACY_TASK_CLEANUP","SIM_LEGACY_TASK_CLEANUP_USDT","1H");
+    await wait(new Promise(resolve=>{const poll=()=>readStore("seriesMeta","repairTask|gate-usdt:OLD_USDT:1H").then(value=>value===null?resolve():setTimeout(poll,10));poll()}));
     assert.equal(await readStore("seriesMeta","repairTask|gate-usdt:OLD_USDT:1H"),null);
   }finally{controller.destroy()}
 });
