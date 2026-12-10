@@ -261,15 +261,17 @@ export function isVerifiedHistoryBoundary(meta,key=null,rows=null,tf=null){
 }
 function hasVerifiedCompletedHistory(task,meta,key,tf){
  return task?.status==="completed"&&task.result?.boundaryReached===true&&
+  meta?.historyComplete===true&&meta.latestGapStatus==="clear"&&
   meta?.historyBoundaryReached===true&&meta.historyBoundaryStatus!=="cache-integrity-mismatch"&&
   meta.requestStatus!=="cache-integrity-mismatch"&&Number.isFinite(meta.candleCount)&&meta.candleCount>0&&
   Number.isFinite(meta.oldestTimestamp)&&Number.isFinite(meta.newestTimestamp)&&
+  meta.newestTimestamp>=expectedLatestCandleTimestamp(tf)&&
   meta.historyBoundaryProof?.oldestTimestamp===meta.oldestTimestamp&&
   isVerifiedHistoryBoundary(meta,key,null,tf);
 }
 
 export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUpdated=()=>{},verifySeries=async()=>true,isHidden=()=>document.hidden}={}){
- let stopped=false,running=false,paused=false,runPromise=null,abort=null,retryTimer=0,retryAt=0,lockTimer=0,leaseLost=false,engineAttempt=0,rerunRequested=false,rerunTargetKey=null,rerunAllTargets=false;
+ let stopped=false,running=false,paused=false,runPromise=null,abort=null,retryTimer=0,retryAt=0,lockTimer=0,leaseLost=false,engineAttempt=0,rerunRequested=false,rerunTargetKey=null,rerunAllTargets=false,rerunReason="scheduled";
  const canSchedule=()=>!stopped&&!paused&&!isHidden();
  function clearRetry(){if(retryTimer){clearTimeout(retryTimer);retryTimer=0}retryAt=0}
  function scheduleRetry(delay){
@@ -559,12 +561,12 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
       if(lockTimer){clearInterval(lockTimer);lockTimer=0}
       if(lease&&backDB)try{await releaseLease(backDB,owner)}catch(_){}
       backDB?.close();marketDB?.close();running=false;abort=null;runPromise=null;
-      if(rerunRequested&&canSchedule()){const rerunKey=rerunAllTargets?null:rerunTargetKey;rerunRequested=false;rerunTargetKey=null;rerunAllTargets=false;queueMicrotask(()=>{if(canSchedule())void start("integrity-mismatch",rerunKey)})}
+      if(rerunRequested&&canSchedule()){const rerunKey=rerunAllTargets?null:rerunTargetKey,nextReason=rerunReason;rerunRequested=false;rerunTargetKey=null;rerunAllTargets=false;rerunReason="scheduled";queueMicrotask(()=>{if(canSchedule())void start(nextReason,rerunKey)})}
       if(leaseLost&&canSchedule())scheduleRetry(30000);
      }
   })();return runPromise;
  }
- function requestFullScan(reason="scheduled",targetKey=null){if(!canSchedule())return runPromise;if(running){if(reason==="integrity-mismatch"){rerunRequested=true;if(!targetKey)rerunAllTargets=true;else if(!rerunAllTargets){if(rerunTargetKey===null)rerunTargetKey=targetKey;else if(rerunTargetKey!==targetKey){rerunTargetKey=null;rerunAllTargets=true}}}return runPromise}return start(reason,targetKey)}
+ function requestFullScan(reason="scheduled",targetKey=null){if(!canSchedule())return runPromise;if(running){if(!rerunRequested)rerunReason=reason;if(reason==="integrity-mismatch")rerunReason=reason;rerunRequested=true;if(!targetKey)rerunAllTargets=true;else if(!rerunAllTargets){if(rerunTargetKey===null)rerunTargetKey=targetKey;else if(rerunTargetKey!==targetKey){rerunTargetKey=null;rerunAllTargets=true}}return runPromise}return start(reason,targetKey)}
  async function exportDiagnostics(){
   const db=await openBackfillDB();try{
    const [tasks,staged,lease]=await Promise.all([readAll(db,TASKS,null),readAll(db,STAGING,null),readOne(db,LOCKS,"global")]);
