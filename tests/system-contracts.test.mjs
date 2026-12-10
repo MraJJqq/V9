@@ -305,30 +305,32 @@ test("EMA renders from available local history while backfill continues", async 
   assert.match(controller, /const localSourceReady=isEmaLocalSourceReady\(snapshot,sourceRows,tf\)/);
   assert.match(controller, /const cachedEmaPromise=readEmaDisplayCacheForSelection\(key,\{getDB,getHotSeries\}\)/);
   assert.match(controller, /async function readEmaDisplayCacheForSelection\(key,\{getDB,getHotSeries\}\)/);
-  assert.match(controller, /const cached=await read\(key\)/);
-  assert.ok(controller.indexOf("const cachedEmaPromise=readEmaDisplayCacheForSelection(key,{getDB,getHotSeries})") < controller.indexOf("const cached=await read(key)"),
-    "EMA cache retrieval must start before awaiting K-line cache retrieval");
-  assert.match(controller, /independent:true/);
+  assert.match(controller, /const \[cached,cachedEmaPayload\]=await Promise\.all\(\[read\(key\),cachedEmaPromise\]\)/);
+  assert.ok(controller.indexOf("const cachedEmaPromise=readEmaDisplayCacheForSelection(key,{getDB,getHotSeries})") < controller.indexOf("const [cached,cachedEmaPayload]=await Promise.all"),
+    "EMA cache retrieval must start before the paired cache wait");
+  assert.match(controller, /synchronized:true/);
   assert.match(controller, /const displayDBPromise=displayRows\.length\?getDB\(\):Promise\.resolve\(null\)/);
   assert.match(controller, /const verifiedEma=await loadOrRebuildEmaSeries\(key,displayRows,cached,displayDB,cachedEma,true\)/);
-  assert.match(controller, /Verify\/rebuild in the background\. A verified cache identical to the/);
+  assert.match(controller, /Full signatures, source compatibility and rebuilds run after the paired cache display/);
   assert.match(controller, /sameEmaSourceRows\(candles,displayRows,tf\)/);
   assert.match(controller, /timezone=utc8/);
   assert.doesNotMatch(controller, /sendSubscription|expectedInterval=INTERVALS\[timeframe\]/);
   assert.match(controller, /async function ingestRealtime\(nextContract,tf,rawRows\)/);
+  const ingest=controller.match(/async function ingestRealtime\([\s\S]*?\n async function reconcileBackfillUpdate/);
+  assert.ok(ingest);
+  assert.doesNotMatch(ingest[0], /render\(/, "realtime ingestion must stage K-line rows until EMA persistence");
+  assert.match(ingest[0], /scheduleWrite\(key,incoming,false,"websocket-global-update"\)/);
+  const flush=controller.match(/async function flushPendingWrites\([\s\S]*?\n async function request/);
+  assert.ok(flush);
+  assert.ok(flush[0].indexOf("await updateEmaCache(key,p.rows)") < flush[0].indexOf("render(candles,selection,timeframe,emaValues||null,emaResult.deferred)"),
+    "realtime K-line and EMA must be submitted after the same persisted update");
   assert.doesNotMatch(controller, /aggregateDaily\(hourlyRows\.slice\(-48\)\)/);
   assert.doesNotMatch(controller, /aggregateDailyLive\(dailyHourly\)/);
   assert.match(controller, /aggregate2HLive\(twoHourHourly\)/);
   assert.match(controller, /mergePendingWriteRows\(pendingWrites\.get\(key\)/);
-  assert.match(controller, /displayedEmaKey===seriesKey/);
-  assert.match(controller, /if\(!sameEmaSeries\)\{w\.setVegasEmaCandles\?\.\(\[\],\{\},false\)/);
-  assert.doesNotMatch(controller, /else if\(deferEma\)w\.setVegasEmaCandles\?\.\(\[\],\{\}\)/);
-  assert.match(controller, /preserveExisting=!hasEma&&sameEmaSeries/);
-  assert.match(controller, /if\(cachedRows\.length\)render\(candles,token,tf,null,false,false\)/);
-  assert.match(controller, /setVegasEmaCandles\?\.\(payload\.rows,payload\.values,false\)/);
-  assert.match(controller, /independent:true/);
+  assert.match(controller, /setVegasEmaCandles\?\.\(\[\],\{\s*\},false\);w\.setCandles/);
+  assert.doesNotMatch(controller, /preserveExisting=!hasEma&&sameEmaSeries|setVegasEmaCandles\?\.\(payload\.rows,payload\.values,false\)/);
   assert.doesNotMatch(controller, /if\(!latestEma\)frame\?\.contentWindow\?\.setVegasEmaCandles/);
-  assert.match(controller, /render\(candles,token,tf,null,false,false\)/);
   assert.doesNotMatch(controller, /async function updateLatest\(|async function repairGaps\(/);
   assert.match(controller, /async function refreshNativeDaily\(nextContract\)/);
   assert.match(backfill, /if\(!boundary\)\{[\s\S]*?stageAndMerge\([\s\S]*?verifySeries\(task\)[\s\S]*?boundaryCandidatePending/);
