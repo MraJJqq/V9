@@ -1373,3 +1373,15 @@ test("select retains the previous painted series until the selected IndexedDB ca
  assert.doesNotMatch(source,/websocket-hourly-daily-aggregation|aggregateDaily\(hourlyRows/,
   "D history must never be synthesized from 1H websocket updates");
 });
+
+
+test("same-series EMA overlay retains its last good values by timestamp during background revalidation", async () => {
+ const overlay=await readFile(new URL("../kline/v9-vegas-ema.js",import.meta.url),"utf8");
+ const controller=await readFile(new URL("../kline/gate-kline-controller.js",import.meta.url),"utf8");
+ assert.ok(overlay.includes("preserveExisting&&candles.length"),
+  "same-series cache refresh must retain the previous EMA overlay");
+ assert.ok(overlay.includes("const oldPositions=new Map(candles.map((row,index)=>[row.t,index]))"),
+  "retained EMA values must be remapped by candle timestamp");
+ assert.ok(controller.includes("preserveExisting=!hasEma&&sameEmaSeries"),
+  "only the same symbol/timeframe series may retain its previous EMA while recalculating");
+});
