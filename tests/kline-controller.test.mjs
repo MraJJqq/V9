@@ -682,6 +682,7 @@ test("EMA row signature detects persisted value corruption and rebuilds only aft
     });
     try {
       await second.select("SIM_EMA_ROW_SIGNATURE", contract, "1H");
+      await wait(new Promise(resolve=>{const poll=()=>restoredEma?resolve():setTimeout(poll,10);poll()}));
       assert.ok(restoredEma, "self-consistent EMA cache must restore even when its boundary proof and current K-line history metadata are absent");
       for (const period of [12, 36, 43, 144, 169, 576, 676]) {
         assert.equal(restoredEma[String(period)].length, rows.length,
