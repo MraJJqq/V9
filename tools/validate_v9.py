@@ -104,24 +104,49 @@ if "universe-v9.js" not in runtime or "page-lifecycle-v9.js" not in runtime:
 if "createV9KlineView" not in runtime:
     fail("runtime is not wired to the V9 K-line view")
 if "selectSymbol(sessionQueue[logoIndex].symbol)" not in runtime:
-    fail("page startup must select the active symbol before starting K-line maintenance")
+    fail("page startup must select the active symbol before starting K-line runtime")
 controller = (ROOT / "kline/gate-kline-controller.js").read_text(encoding="utf-8")
+backfill_source = (ROOT / "kline/backfill/v9-backfill-system.js").read_text(encoding="utf-8")
 legacy_queue_tokens = ("enableHistoryBackfill", "startHistoryQueue", "runHistoryQueue",
                        "runBackfillPeriod", "backfillPeriod", "historyQueue",
                        "queueRunning", "historyRoundTimer", "forceLatestSweep")
 if any(token in controller for token in legacy_queue_tokens):
     fail("retired controller full-history queue or its state remains")
-if "buildPatrolPlan" not in controller or "ordered.flatMap(item=>periods.map(tf=>" not in controller:
-    fail("full-universe latest-series planning is missing")
+if "buildSeriesPlan" not in controller or "ordered.flatMap(item=>periods.map(tf=>" not in controller:
+    fail("all-series diagnostics and backfill planning is missing")
 if "instruments:GATE_INSTRUMENTS" not in runtime:
-    fail("K-line maintenance must receive the authoritative V9 instrument universe")
-if any(token in controller for token in ("createLocalInventory", "refreshAll", "latest-patrol", "latestPatrolOffset")):
-    fail("a competing all-series latest REST patrol remains in the K-line controller")
+    fail("both K-line engines must receive the authoritative V9 instrument universe")
+for retired in ("createLocalInventory", "refreshAll", "async function updateLatest(",
+                "async function repairGaps(", "function createLocalInventory("):
+    if retired in controller:
+        fail(f"retired independent latest-data path remains: {retired}")
 if "async function ingestRealtime(nextContract,tf,rawRows)" not in controller:
     fail("Gate realtime subscription ingestion entry is missing")
-if "withKlineSeriesLock" not in controller or "withKlineSeriesLock" not in (ROOT / "kline/backfill/v9-backfill-system.js").read_text(encoding="utf-8"):
+if "detectRealtimeGap" not in controller or "realtime-gap-detected" not in controller:
+    fail("realtime timestamp-gap detection and targeted backfill handoff are missing")
+if "async function refreshDailyUtc8(c)" not in controller or "timezone=utc8" not in controller:
+    fail("D must retain the Gate native UTC+8 daily adapter")
+if "twoHourCacheFingerprint" not in backfill_source or "rerunTargetKeys" not in backfill_source:
+    fail("2H cache fingerprint verification or concurrent targeted backfill queue is missing")
+if "removeOpenTwoHourRows" not in backfill_source:
+    fail("incomplete open 2H buckets must be removed before source verification")
+if "withKlineSeriesLock" not in controller or "withKlineSeriesLock" not in backfill_source:
     fail("realtime and historical backfill must share the same per-series write coordinator")
-
+if "createKlineMaintenanceCoordinator" in runtime or (ROOT / "kline/maintenance-coordinator.js").exists():
+    fail("the third K-line maintenance coordinator must be removed")
+for obsolete_test in ("tests/kline-maintenance-coordinator.test.mjs", "tests/maintenance-coordinator.test.mjs"):
+    if (ROOT / obsolete_test).exists():
+        fail(f"obsolete maintenance coordinator test remains: {obsolete_test}")
+if "void backfill.start()" not in runtime or "void backfill.resume()" not in runtime:
+    fail("historical backfill must start on startup and resume after page visibility changes")
+if "controller.suspend();backfill.suspend()" not in runtime or "controller.resume();void backfill.resume()" not in runtime:
+    fail("subscription and backfill lifecycle must be suspended/resumed directly")
+if 'backfill.requestFullScan("websocket-reconnect")' not in runtime:
+    fail("WebSocket reconnect must hand missing intervals to historical backfill")
+if 'backfill?.requestFullScan("integrity-mismatch",s.key)' not in runtime:
+    fail("cache and realtime gap events must hand targeted repairs to historical backfill")
+if "maintenance." in runtime or "runKlineMaintenance" in runtime:
+    fail("runtime still contains the retired third maintenance system")
 if (ROOT / "kline/latest-patrol-scheduler.js").exists() or (ROOT / "tests/latest-patrol-scheduler.test.mjs").exists():
     fail("retired latest-candle patrol module or test remains")
 
@@ -159,37 +184,38 @@ if "modules/logo/host.css" in index_source:
     fail("index.html still loads the Logo-specific host stylesheet")
 
 controller = (ROOT / "kline/gate-kline-controller.js").read_text(encoding="utf-8")
-latest_write = controller.find('await write(key,merged,cached.historyBoundaryReached===true,"latest-data-updated-independent")')
-gap_repair = controller.find("const repaired=await repairGaps(c,tf,merged)")
-persisted_read = controller.find("const persisted=await read(key),persistedRows=normalize(persisted.candles,tf);")
-latest_ema = controller.find("updateEmaCache(key,persistedRows)")
-ema_verify = controller.find("verifyLatestEma(key,persistedRows,db)")
-if min(latest_write, gap_repair, persisted_read, latest_ema, ema_verify) < 0 or not (latest_write < gap_repair < persisted_read < latest_ema < ema_verify):
-    fail("foreground EMA persistence must follow latest gap repair and persisted-cache verification")
-if 'fallback.cacheMode!=="memory"' not in controller or 'status:"latest-gap-repaired",cacheMode:"memory"' not in controller:
-    fail("latest K-line must retain the volatile-cache fallback when IndexedDB is unavailable")
 backfill_source = (ROOT / "kline/backfill/v9-backfill-system.js").read_text(encoding="utf-8")
-if "updateEmaCache" in backfill_source or "emaRows" in backfill_source[backfill_source.find("async function stageAndMerge"):backfill_source.find("function retryDelay")]:
-    fail("independent backfill must not update EMA rows or EMA metadata")
-if ("createV9BackfillSystem" not in runtime or "enableHistoryBackfill" in runtime or
-        "maintenance=createKlineMaintenanceCoordinator({controller,backfill,isHidden:isRuntimeHidden})" not in runtime or
-        "function runKlineMaintenance(){if(destroyed||isRuntimeHidden())return;void maintenance.run()}" not in runtime or
-        "void selectSymbol(sessionQueue[logoIndex].symbol);runKlineMaintenance()" not in runtime or
-        "void maintenance.resume()" not in runtime or
-        "refreshCardQuotes();runKlineMaintenance()" in runtime):
-    fail("runtime must coordinate startup/resume latest updates and independent full-history backfill without a five-minute K-line patrol")
-if "maintenance.suspend()" not in runtime or "void maintenance.resume()" not in runtime:
-    fail("page lifecycle must suspend and resume both K-line engines through the maintenance coordinator")
+if "async function select(" not in controller or "Promise.all([read(key),getDB()])" not in controller:
+    fail("symbol/timeframe selection must read local IndexedDB cache first")
+select_start = controller.find("async function select(")
+select_end = controller.find("function suspend()", select_start)
+active_select = controller[select_start:select_end]
+if any(token in active_select for token in ("latestDailyUtc8", "fetch(", "request(")):
+    fail("symbol/timeframe selection must not launch a latest REST request")
+if "render(candles,token,tf,null,false,false)" not in active_select:
+    fail("cached K-line must paint before background EMA recovery")
+if "void restoreEmaRepairTasks()" not in active_select:
+    fail("targeted EMA recovery must remain asynchronous after cache paint")
 if "newestTimestamp:candles.at(-1)?.t" not in controller:
     fail("controller must expose the actual newest cached candle timestamp")
 if "PAGE=2000" not in controller:
     fail("Gate history retrieval must use bounded pages and continue historical pagination")
 if "hasLatestCoverage" not in controller or "latest-verified" not in controller:
     fail("latest candle integrity verification is missing")
-if "latest-verified" not in controller:
-    fail("successful gap repair does not mark the series verified")
 if 'DB_NAME="vegas-v9-market-cache"' not in controller:
     fail("Gate IndexedDB namespace is not V9-isolated")
+if "latestCoveragePresent=rows.length>0&&rows.at(-1).t>=expectedLatestCandleTimestamp(tf)" not in backfill_source:
+    fail("historical backfill must verify latest coverage without a separate latest-data poll")
+if "findCandleGaps(rows,tf).length===0" not in backfill_source:
+    fail("completed backfill tasks must verify actual cached series continuity before skipping")
+if "updateEmaCache" in backfill_source or "emaRows" in backfill_source[backfill_source.find("async function stageAndMerge"):backfill_source.find("function retryDelay")]:
+    fail("independent backfill must not update EMA rows or EMA metadata")
+if "putMemory(key" not in controller or 'cacheMode:"memory"' not in controller:
+    fail("V9 volatile-cache fallback must remain available when IndexedDB is unavailable")
+if 'DB_VERSION=3' not in controller or 'META_STORE="seriesMeta"' not in controller or 'EMA_STORE="emaRows"' not in controller:
+    fail("V9 persistent EMA cache schema version 3 is missing")
+if "ensureEmaSeries" not in controller or "updateLatestEma" not in controller:
+    fail("V9 full-history and incremental EMA cache handling is missing")
 
 controller = (ROOT / "kline/gate-kline-controller.js").read_text(encoding="utf-8")
 if 'DB_VERSION=3' not in controller or 'META_STORE="seriesMeta"' not in controller or 'EMA_STORE="emaRows"' not in controller:
@@ -217,7 +243,7 @@ if "discardedLegacyArray" not in controller:
 STATIC_ASSET_VERSION = "v9-static-20261210-01"
 KLINE_SYNC_VERSION = "v9-local-kline-20261207-01"
 VIEW_SYNC_VERSION = "v9-ema-stale-while-revalidate-20261210-1"
-CONTROLLER_SYNC_VERSION = "v9-unified-pipeline-20261210-1"
+CONTROLLER_SYNC_VERSION = "v9-two-engine-20261210-1"
 APP_UPDATE_VERSION = "v9-20261210-03"
 CARDS_PAUSED_VERSION = "v9-cards-paused-20261209-01"
 static_versions = set()
