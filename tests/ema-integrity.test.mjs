@@ -55,7 +55,7 @@ test("REST render cannot mistake a boolean verification flag for EMA value array
   assert.match(source, /hasEma=!!emaValues&&typeof emaValues==="object"&&!Array\.isArray\(emaValues\)/);
   assert.doesNotMatch(source, /if\(!complete\|\|!emaValues/);
   assert.match(source, /async function verifyLatestEma\(key,rows,db\)\{[\s\S]*?return readEmaSeries\(key,rows,db\)/);
-  assert.match(source, /const db=await getDB\(\),verifiedEma=emaResult\.updated&&db\?await verifyLatestEma\(key,persistedRows,db\):null/);
+  assert.match(source, /const activeSeries=isActive\(c,tf\)&&current\(token\),db=activeSeries\?await getDB\(\):null,verifiedEma=emaResult\.updated&&db\?await verifyLatestEma\(key,persistedRows,db\):null/);
   assert.match(source, /if\(emaResult\.status==="failed"\)\{[\s\S]*?fallback\.cacheMode!=="memory"/, "latest repair must preserve the volatile-cache fallback when IndexedDB is unavailable");
 });
 
