@@ -16,6 +16,8 @@ test("reconnect recovery is delegated to historical backfill, not a latest-data 
   const runtime = await read("../modules/v9-runtime.js");
   assert.match(runtime, /onResync:[\s\S]{0,240}backfill\.requestFullScan\("websocket-reconnect"\)/);
   assert.doesNotMatch(runtime, /onResync:[^\n]*refreshAll/);
+  assert.match(runtime, /realtime-gap-detected/);
+  assert.match(runtime, /requestFullScan\("integrity-mismatch",s\.key\)/);
 });
 
 test("series selection is cache-first and has no latest REST poll", async () => {
