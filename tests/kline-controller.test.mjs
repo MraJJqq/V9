@@ -560,11 +560,12 @@ test("keeps K-line updates available when IndexedDB read/write transactions fail
     onState: state => {
       if (state.status === "cache-read-failed") cacheReadFailed = true;
       if (state.status === "cache-write-failed" && state.mode === "memory-fallback") cacheWriteFailed = true;
-      if (state.status === "latest-gap-repaired") resolveRepaired(state);
+      if (state.status === "realtime-write-verification-failed") resolveRepaired(state);
     }
   });
   try {
     await controller.select("SIM_IDB_WRITE_FALLBACK", contract, "1H");
+    await controller.ingestRealtime(contract, "1H", rows);
     await wait(repaired);
     assert.equal(cacheReadFailed, true);
     assert.equal(cacheWriteFailed, true);
@@ -583,8 +584,11 @@ test("EMA cache builds from continuous local history before exchange-boundary pr
   let rows = initial;
   const oldFetch = globalThis.fetch;
   globalThis.fetch = async () => response(rows);
+  let resolveWrite;
+  const writeDone = new Promise(resolve => { resolveWrite = resolve; });
   const controller = createGateKlineController({
-    instruments: [], isHidden: () => false
+    instruments: [], isHidden: () => false,
+    onState: state => { if (state.status === "realtime-write-verified") resolveWrite(state); }
   });
   try {
     await controller.select("SIM_EMA_RECOVERY", contract, "1H");
@@ -595,9 +599,6 @@ test("EMA cache builds from continuous local history before exchange-boundary pr
     assert.equal(historyMeta.historyBoundaryReached, false, "EMA cache validity must remain separate from exchange-history completion");
     const newlyArrived = candle(current - 701 * hour);
     rows = [newlyArrived, ...initial, candle(current)];
-    let resolveWrite;
-    const writeDone = new Promise(resolve => { resolveWrite = resolve; });
-    controllerOptions.onState = state => { if (state.status === "realtime-write-verified") resolveWrite(state); };
     await controller.ingestRealtime(contract, "1H", [newlyArrived]);
     await wait(writeDone);
     emaMeta = await readStore("seriesMeta", "ema|" + key);
