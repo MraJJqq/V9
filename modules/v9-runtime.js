@@ -17,7 +17,7 @@ const app=document.getElementById("app"),rollingFrame=document.getElementById("r
 const logoFrame=document.getElementById("logo-frame"),timeframeFrame=document.getElementById("timeframe-frame");
 const klineHost=document.getElementById("kline-host"),STORAGE="vegas-v9-selected-timeframe",RANDOM_START="vegas-v9-last-random-start";
 let timeframe="4H",destroyed=false,logoIndex=0,rotationTimer=null,transitionTimer=null,interactionResumeTimer=null,userRotationPaused=false;
-let transitionActive=false,activeTarget=null,queuedTarget=null;
+let transitionActive=false,activeTarget=null,queuedTarget=null,transitionRun=0;
 let quoteBusy=false,foregroundInterval=null,quoteAbort=null;
 const interactionLocks=new Set();
 try{let saved=localStorage.getItem(STORAGE);if(!["1H","2H","4H","8H","D"].includes(saved)){const legacy=localStorage.getItem("vegas-v6-selected-timeframe");if(["1H","2H","4H","8H","D"].includes(legacy)){saved=legacy;localStorage.setItem(STORAGE,saved)}}if(["1H","2H","4H","8H","D"].includes(saved))timeframe=saved}catch(_){}
@@ -95,13 +95,15 @@ function beginTransition(target){
  const next={symbolIndex:target.symbolIndex,timeframe:target.timeframe};
  if(next.symbolIndex===logoIndex&&next.timeframe===timeframe){scheduleSymbolRotation();return;}
  transitionActive=true;activeTarget=next;
+ const run=++transitionRun;
  if(rotationTimer!==null){clearTimeout(rotationTimer);rotationTimer=null;}
  const symbolChanged=next.symbolIndex!==logoIndex,timeframeChanged=next.timeframe!==timeframe;
+ // Fade the outgoing K-line + EMA viewport for 1.5s before changing its data.
  app.classList.add("is-symbol-transitioning");
  if(symbolChanged)sendLogoSymbol(next.symbolIndex);
  transitionTimer=setTimeout(()=>{
   transitionTimer=null;
-  if(destroyed||isRuntimeHidden()){transitionActive=false;activeTarget=null;return;}
+  if(destroyed||isRuntimeHidden()||run!==transitionRun)return;
   logoIndex=next.symbolIndex;
   if(timeframeChanged){
    timeframe=next.timeframe;
@@ -109,20 +111,27 @@ function beginTransition(target){
    if(!queuedTarget||queuedTarget.timeframe===timeframe)sendTimeframeState(timeframe);
    sendLogoTimeframe(timeframe);
   }
-  if(symbolChanged||timeframeChanged){
-   const item=sessionQueue[logoIndex];
-   if(item){
-    if(symbolChanged)drawingTools.setSymbol(item.symbol);
-    void controller.select(item.symbol,GATE_CONTRACTS[item.symbol],timeframe);
-   }
-  }
-  app.classList.remove("is-symbol-transitioning");
-  transitionTimer=setTimeout(()=>{
-   transitionTimer=null;transitionActive=false;activeTarget=null;
-   const queued=queuedTarget;queuedTarget=null;
-   if(queued&&(queued.symbolIndex!==logoIndex||queued.timeframe!==timeframe))beginTransition(queued);
-   else if(!interactionLocks.size&&!userRotationPaused)scheduleSymbolRotation();
-  },1500);
+  const item=sessionQueue[logoIndex];
+  const selectionReady=(symbolChanged||timeframeChanged)&&item
+   ? (symbolChanged?drawingTools.setSymbol(item.symbol):undefined,controller.select(item.symbol,GATE_CONTRACTS[item.symbol],timeframe))
+   : Promise.resolve(true);
+  // Keep the viewport hidden until the new timeframe's cached K-line and EMA
+  // have both been handed to the view. Only then start the 1.5s incoming fade.
+  Promise.resolve(selectionReady).catch(error=>{
+   console.warn("[VEGAS V9] viewport selection failed",error);
+   return false;
+  }).then(()=>{
+   if(destroyed||isRuntimeHidden()||run!==transitionRun)return;
+   app.classList.remove("is-symbol-transitioning");
+   transitionTimer=setTimeout(()=>{
+    transitionTimer=null;
+    if(run!==transitionRun)return;
+    transitionActive=false;activeTarget=null;
+    const queued=queuedTarget;queuedTarget=null;
+    if(queued&&(queued.symbolIndex!==logoIndex||queued.timeframe!==timeframe))beginTransition(queued);
+    else if(!interactionLocks.size&&!userRotationPaused)scheduleSymbolRotation();
+   },1500);
+  });
  },1500);
 }
 function requestTransition(patch){
@@ -160,7 +169,7 @@ lifecycle.listen(document,"keydown",event=>{
  transitionToIndex(base+(event.key==="ArrowRight"?1:-1));
 },{capture:true,passive:false});
 function startSymbolRotation(){if(destroyed||isRuntimeHidden())return;sendLogoState();scheduleSymbolRotation();}
-function stopSymbolRotation(){clearRotationTimers();transitionActive=false;activeTarget=null;queuedTarget=null;app.classList.remove("is-symbol-transitioning");}
+function stopSymbolRotation(){transitionRun++;clearRotationTimers();transitionActive=false;activeTarget=null;queuedTarget=null;app.classList.remove("is-symbol-transitioning");}
 async function refreshCardQuotes(){
  if(destroyed||isRuntimeHidden()||quoteBusy||typeof window.updateQuotes!=="function")return;
  quoteBusy=true;const abort=new AbortController();quoteAbort=abort;
