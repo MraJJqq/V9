@@ -4,13 +4,15 @@ import "fake-indexeddb/auto";
 import { createV9BackfillSystem, fetchRange, isVerifiedHistoryBoundary, repairSparseRangeGaps, shouldSkipTwoHourSourceCheck } from "../kline/backfill/v9-backfill-system.js";
 import { createGateKlineController, expectedLatestCandleTimestamp } from "../kline/gate-kline-controller.js";
 
-test("2H source verification is reused only while the persisted 1H fingerprint is unchanged",()=>{
- const fingerprint="12:abc:def",meta={twoHourSourceFingerprint:fingerprint,twoHourSourceFingerprintCount:12};
- assert.equal(shouldSkipTwoHourSourceCheck(meta,fingerprint,12),true,"unchanged 1H OHLCV can reuse the prior 2H comparison");
- assert.equal(shouldSkipTwoHourSourceCheck(meta,"12:changed:def",12),false,"changed 1H OHLCV must force a fresh 2H comparison");
- assert.equal(shouldSkipTwoHourSourceCheck(meta,fingerprint,13),false,"changed 1H row count must force a fresh 2H comparison");
- assert.equal(shouldSkipTwoHourSourceCheck({...meta,twoHourSourceFingerprint:undefined},fingerprint,12),false,"legacy metadata without a source fingerprint must be rechecked");
- assert.equal(shouldSkipTwoHourSourceCheck(meta,fingerprint,12,true),false,"forced verification must never be skipped");
+test("2H source verification is reused only while both 1H and 2H fingerprints are unchanged",()=>{
+ const source="12:abc:def",output="6:xyz:uvw",meta={twoHourSourceFingerprint:source,twoHourSourceFingerprintCount:12,twoHourDataFingerprint:output,twoHourDataFingerprintCount:6};
+ assert.equal(shouldSkipTwoHourSourceCheck(meta,source,12,output,6),true,"unchanged source and output can reuse the prior 2H comparison");
+ assert.equal(shouldSkipTwoHourSourceCheck(meta,"12:changed:def",12,output,6),false,"changed 1H OHLCV must force a fresh 2H comparison");
+ assert.equal(shouldSkipTwoHourSourceCheck(meta,source,13,output,6),false,"changed 1H row count must force a fresh 2H comparison");
+ assert.equal(shouldSkipTwoHourSourceCheck(meta,source,12,"6:changed:uvw",6),false,"changed 2H rows must force a fresh comparison");
+ assert.equal(shouldSkipTwoHourSourceCheck(meta,source,12,output,5),false,"changed 2H row count must force a fresh comparison");
+ assert.equal(shouldSkipTwoHourSourceCheck({...meta,twoHourSourceFingerprint:undefined},source,12,output,6),false,"legacy metadata without source fingerprints must be rechecked");
+ assert.equal(shouldSkipTwoHourSourceCheck(meta,source,12,output,6,true),false,"forced verification must never be skipped");
 });
 const hour = 3600;
 test("historical completion requires a series-bound proof anchored to the actual oldest candle", () => {
