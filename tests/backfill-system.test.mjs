@@ -294,9 +294,9 @@ test("independent backfill scans all five periods, preserves valid rows, and nev
   system.suspend();
   await system.resume();
   const resumedSkips=new Set(events.slice(resumeEventOffset).filter(event=>event.status==="backfill-series-scan-skipped").map(event=>event.timeframe));
-  assert.equal(resumedSkips.size,5,"page resume must skip every completed series with a valid boundary proof");
+  assert.equal(resumedSkips.size,0,"page resume must inventory every completed series for local gaps and stale tails");
   const resumedScanned=new Set(events.slice(resumeEventOffset).filter(event=>event.status==="backfill-series-completed"||(event.status==="backfill-series-failed"&&event.retryPending===true)).map(event=>event.timeframe));
-  assert.equal(resumedScanned.size,0,"page resume must not rescan completed history");
+  assert.equal(resumedScanned.size,5,"page resume must recheck all five timeframe series locally");
   assert.equal((await readOne("seriesMeta",seeded.key)).fullHistoryGateVerifiedAt,firstFullHistoryAuditAt,"unchanged full Gate history must not be downloaded again on every patrol");
   const olderVerificationTimestamp=Date.now()-25*60*60*1000;
   const timedAuditDB=await openMarketDB();
