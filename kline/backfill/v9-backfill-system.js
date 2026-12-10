@@ -255,8 +255,11 @@ export function isVerifiedHistoryBoundary(meta,key=null,rows=null,tf=null){
 }
 function hasVerifiedCompletedHistory(task,meta,key,tf){
  return task?.status==="completed"&&task.result?.boundaryReached===true&&
-  meta?.historyBoundaryReached===true&&meta.historyBoundaryStatus!=="cache-integrity-mismatch"&&
-  meta.requestStatus!=="cache-integrity-mismatch"&&Number.isFinite(meta.candleCount)&&meta.candleCount>0&&
+  meta?.historyBoundaryReached===true&&meta.historyComplete===true&&meta.historyBoundaryStatus!=="cache-integrity-mismatch"&&
+  meta.requestStatus!=="cache-integrity-mismatch"&&meta.latestGapStatus==="clear"&&
+  meta.cacheIntegrityStatus==="verified"&&meta.structureVerified===true&&
+  Number.isFinite(meta.newestTimestamp)&&meta.newestTimestamp>=expectedLatestCandleTimestamp(tf)&&
+  Number.isFinite(meta.candleCount)&&meta.candleCount>0&&
   Number.isFinite(meta.oldestTimestamp)&&Number.isFinite(meta.newestTimestamp)&&
   meta.historyBoundaryProof?.oldestTimestamp===meta.oldestTimestamp&&
   isVerifiedHistoryBoundary(meta,key,null,tf);
@@ -313,7 +316,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
    ...(preserveVerifiedHistory?{}:{historyComplete:false,latestGapStatus:"pending"}),
    requestStatus:"backfill-running"
   });
-  // The update engine owns routine latest OHLCV refresh. Backfill only fetches a tail when this device lacks the expected latest candle.
+  // Realtime subscriptions own routine latest OHLCV updates. Backfill fetches a tail only when this device lacks the expected latest closed candle.
   const latestCoveragePresent=rows.length>0&&rows.at(-1).t>=expectedLatestCandleTimestamp(tf);
   const latest=latestCoveragePresent?[]:await fetchRows(contract,tf,abort.signal,undefined,undefined,rows.length?3:PAGE,"latest");
   rows=merge(rows,latest);if(latest.length)await stageAndMerge(backDB,marketDB,key,tf,latest);
