@@ -435,6 +435,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
  function setHotSeries(key,value){hotSeriesCache.delete(key);hotSeriesCache.set(key,value);while(hotSeriesCache.size>HOT_SERIES_LIMIT)hotSeriesCache.delete(hotSeriesCache.keys().next().value)}
  const hotCacheChannel=typeof BroadcastChannel!=="undefined"?new BroadcastChannel("vegas-v9-kline-cache-v1"):null;
  if(hotCacheChannel)hotCacheChannel.onmessage=event=>{const key=event.data?.key;if(typeof key==="string")hotSeriesCache.delete(key)};
+ function broadcastHotCacheInvalidation(key){try{broadcastHotCacheInvalidation(key)}catch(_){}}
  async function getDB(){
   if(dbp)return dbp;
   if(Date.now()<dbRetryAt)return null;
@@ -635,7 +636,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     tx.oncomplete=()=>resolve(true);
     tx.onerror=tx.onabort=()=>fail(tx.error||new Error("Background cache maintenance transaction failed"));
    });
-   hotSeriesCache.delete(key);hotCacheChannel?.postMessage({key});
+   hotSeriesCache.delete(key);broadcastHotCacheInvalidation(key);
    onState({status:"cache-maintenance-completed",key,integrityMismatch:maintenanceIntegrityMismatch});
    if(maintenanceIntegrityMismatch)onState({status:"cache-integrity-mismatch",key,issues:maintenanceIntegrityIssues,repairRequired:true,source:"background-cache-maintenance"});
    return true;
@@ -658,7 +659,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     if(!pending)finishRows();
     for(const row of rows){const id=key+"|"+row.t,req=rowsStore.get(id);req.onsuccess=()=>{const old=req.result,wins=!old||candleSourceWins(row,old);if(!old||(wins&&(old.o!==row.o||old.h!==row.h||old.l!==row.l||old.c!==row.c||old.v!==row.v)))rowsStore.put({id,series:key,...row});pending--;finishRows()};req.onerror=()=>fail(req.error||tx.error)}
    };
-   legacyReq.onsuccess=()=>{lr=true;apply()};metaReq.onsuccess=()=>{mr=true;apply()};legacyReq.onerror=metaReq.onerror=()=>fail(tx.error);tx.oncomplete=()=>{memoryCache.delete(key);memoryCacheIncomplete.delete(key);EMA_DISPLAY_HOT_CACHE.delete(key);const hot=getHotSeries(key);if(hot){const updatedRows=merge(hot.candles||[],rows);setHotSeries(key,{...hot,candles:updatedRows,candleCount:updatedRows.length,oldestTimestamp:updatedRows[0]?.t??null,newestTimestamp:updatedRows.at(-1)?.t??null,updatedAt:Date.now()});}hotCacheChannel?.postMessage({key});resolve()};tx.onerror=tx.onabort=()=>fail(tx.error||new Error("IndexedDB write transaction failed"))
+   legacyReq.onsuccess=()=>{lr=true;apply()};metaReq.onsuccess=()=>{mr=true;apply()};legacyReq.onerror=metaReq.onerror=()=>fail(tx.error);tx.oncomplete=()=>{memoryCache.delete(key);memoryCacheIncomplete.delete(key);EMA_DISPLAY_HOT_CACHE.delete(key);const hot=getHotSeries(key);if(hot){const updatedRows=merge(hot.candles||[],rows);setHotSeries(key,{...hot,candles:updatedRows,candleCount:updatedRows.length,oldestTimestamp:updatedRows[0]?.t??null,newestTimestamp:updatedRows.at(-1)?.t??null,updatedAt:Date.now()});}broadcastHotCacheInvalidation(key);resolve()};tx.onerror=tx.onabort=()=>fail(tx.error||new Error("IndexedDB write transaction failed"))
   })}catch(error){putMemory(key,memoryCache.get(key)||{},rows,done,status,String(error?.message||error));markDBUnavailable(error);onState({status:"cache-write-failed",key,mode:"memory-fallback",error:String(error?.message||error)});return}
  }
  async function write(key,rows,done,status="ok",error=null){return withKlineSeriesLock(key,()=>writeUnlocked(key,rows,done,status,error))}
@@ -891,7 +892,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   }
   return false;
  }
- function destroy(){if(stopped)return;stopped=true;paused=true;if(emaRepairTimer){clearTimeout(emaRepairTimer);emaRepairTimer=0;emaRepairTimerDue=0}if(cacheRetryTimer){clearTimeout(cacheRetryTimer);cacheRetryTimer=0}selection++;for(const controller of requestControllers)controller.abort("controller-destroyed");void flushPendingWrites()}
+ function destroy(){if(stopped)return;stopped=true;paused=true;if(emaRepairTimer){clearTimeout(emaRepairTimer);emaRepairTimer=0;emaRepairTimerDue=0}if(cacheRetryTimer){clearTimeout(cacheRetryTimer);cacheRetryTimer=0}selection++;for(const controller of requestControllers)controller.abort("controller-destroyed");hotCacheChannel?.close();hotSeriesCache.clear();for(const key of EMA_DISPLAY_HOT_CACHE.keys())EMA_DISPLAY_HOT_CACHE.delete(key);void flushPendingWrites()}
 
  async function exportDiagnostics(){
   const db=await getDB();
