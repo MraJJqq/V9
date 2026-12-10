@@ -450,7 +450,7 @@ test("cache integrity mismatches request a serialized full-history patrol", asyn
   const runtime = await source("modules/v9-runtime.js");
   const backfill = await source("kline/backfill/v9-backfill-system.js");
   assert.match(runtime, /status==="cache-integrity-mismatch"\|\|s\.status==="realtime-write-verification-failed"\|\|s\.status==="ema-cache-write-failed"/);
-  assert.match(runtime, /function runKlineMaintenance\(\)\{[^}]*maintenance\.run\(\)/);
+  assert.match(runtime, /function runKlineMaintenance\(\)\{[^}]*maintenance\.run\("open"\)/);
   assert.match(backfill, /function requestFullScan\(reason="scheduled",targetKey=null\)[\s\S]*?reason==="integrity-mismatch"\|\|reason==="websocket-reconnect"\|\|reason==="manual-refresh"/);
   assert.match(backfill, /if\(rerunRequested&&canSchedule\(\)\)\{const rerunKey=rerunTargetKey,nextReason=rerunReason;rerunRequested=false;rerunTargetKey=null;rerunReason="manual-refresh";queueMicrotask/);
 });
