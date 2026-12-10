@@ -81,9 +81,8 @@ lifecycle.listen(document,"keydown",event=>{
  setUserRotationPaused(!userRotationPaused);
 },{capture:true,passive:false});
 let backfill=null,maintenance=null,subscriptionManager=null,suppressResumeResync=false;
-let fullScanStatus=null;
 const controller=createGateKlineController({frame:{contentWindow:view},instruments:GATE_INSTRUMENTS,isHidden:isRuntimeHidden,onState:s=>{if(s.status==="request-failed"||s.status==="cache-unavailable"||s.status==="cache-write-failed"||s.status==="cache-read-failed"||s.status==="ema-cache-write-failed"||s.status==="realtime-write-verification-failed")console.warn("[VEGAS V9 data]",s);if((s.status==="cache-integrity-mismatch"||s.status==="realtime-write-verification-failed")&&!destroyed&&!isRuntimeHidden())void (maintenance?maintenance.run("integrity-mismatch",s.key):backfill?.requestFullScan("integrity-mismatch",s.key));}});
-backfill=createV9BackfillSystem({instruments:GATE_INSTRUMENTS,isHidden:isRuntimeHidden,verifySeries:({contract,timeframe})=>controller.reconcileBackfillUpdate(contract,timeframe),onSeriesUpdated:({contract,timeframe})=>controller.reconcileBackfillUpdate(contract,timeframe),onState:s=>{if(s.status==="backfill-series-failed"||s.status==="backfill-engine-failed"){console.warn("[VEGAS V9 backfill]",s);if(typeof fullScanStatus!=="undefined"){fullScanStatus.style.display="block";fullScanStatus.textContent="历史补齐异常："+String(s.error||s.lastError||s.key||"请查看诊断");}}else if(s.status==="backfill-series-progress"){if(typeof fullScanStatus!=="undefined"){fullScanStatus.style.display="block";fullScanStatus.textContent=s.symbol+" · "+s.timeframe+"：已保存 "+(s.count||0)+" 根，继续向更早历史扫描";}}else if(s.status==="backfill-series-completed"){if(typeof fullScanStatus!=="undefined"){fullScanStatus.style.display="block";fullScanStatus.textContent=s.symbol+" · "+s.timeframe+"：历史边界已确认，共 "+(s.count||0)+" 根";}}else if(s.status==="backfill-finished"){console.info("[VEGAS V9 backfill]",s);if(typeof fullScanStatus!=="undefined"){fullScanStatus.style.display="block";fullScanStatus.textContent="扫描结束：任务 "+s.total+"，失败 "+s.failed+(s.interrupted?"，已中断":"");}}}});
+backfill=createV9BackfillSystem({instruments:GATE_INSTRUMENTS,isHidden:isRuntimeHidden,verifySeries:({contract,timeframe})=>controller.reconcileBackfillUpdate(contract,timeframe),onSeriesUpdated:({contract,timeframe})=>controller.reconcileBackfillUpdate(contract,timeframe),onState:s=>{if(s.status==="backfill-series-failed"||s.status==="backfill-engine-failed")console.warn("[VEGAS V9 backfill]",s);else if(s.status==="backfill-finished")console.info("[VEGAS V9 backfill]",s)}});
 maintenance=createKlineMaintenanceCoordinator({controller,backfill,isHidden:isRuntimeHidden});
 subscriptionManager=createGateWebSocketSubscriptions({instruments:GATE_INSTRUMENTS,onCandle:(contract,timeframe,rows)=>controller.ingestRealtime(contract,timeframe,rows),onResync:({reconnected}={})=>{if(!reconnected||destroyed||isRuntimeHidden())return;if(suppressResumeResync){suppressResumeResync=false;return;}void maintenance?.run("websocket-reconnect")},onState:s=>{if(s.status!=="websocket-update")console.info("[VEGAS V9 subscription]",s)}});
 lifecycle.listen(window,"unhandledrejection",event=>console.error("[VEGAS V9 unhandled rejection]",event.reason));
@@ -228,24 +227,6 @@ function initializeCards(){
 }
 if(!initializeCards()&&document.readyState!=="complete")lifecycle.listen(window,"load",initializeCards,{once:true});
 void selectSymbol(sessionQueue[logoIndex].symbol);runKlineMaintenance();subscriptionManager.start();sendTimeframeState();startSymbolRotation();refreshCardQuotes();startForegroundTimers();
-const fullScanButton=document.createElement("button");
-fullScanButton.type="button";
-fullScanButton.textContent="全历史扫描";
-fullScanButton.setAttribute("aria-label","扫描所有品种和周期的全部历史K线");
-Object.assign(fullScanButton.style,{position:"fixed",left:"max(12px,env(safe-area-inset-left))",bottom:"max(12px,env(safe-area-inset-bottom))",zIndex:"3000",padding:"9px 13px",border:"1px solid rgba(255,255,255,.2)",borderRadius:"18px",background:"rgba(8,13,20,.88)",color:"#dce7f2",font:"12px system-ui,sans-serif",letterSpacing:".04em",backdropFilter:"blur(10px)",WebkitBackdropFilter:"blur(10px)",touchAction:"manipulation"});
-fullScanStatus=document.createElement("span");
-Object.assign(fullScanStatus.style,{position:"fixed",left:"max(12px,env(safe-area-inset-left))",bottom:"calc(max(12px,env(safe-area-inset-bottom)) + 42px)",zIndex:"3000",maxWidth:"min(78vw,360px)",padding:"5px 8px",borderRadius:"8px",background:"rgba(8,13,20,.82)",color:"#aebdca",font:"11px system-ui,sans-serif",pointerEvents:"none",display:"none"});
-app.append(fullScanButton,fullScanStatus);
-let fullScanActive=false;
-fullScanButton.addEventListener("click",async()=>{
- if(fullScanActive||destroyed||isRuntimeHidden())return;
- fullScanActive=true;fullScanButton.disabled=true;fullScanButton.textContent="扫描运行中";fullScanStatus.style.display="block";fullScanStatus.textContent="正在检查全部品种 × 5 个周期的历史数据…";
- try{
-  const result=await backfill.requestFullScan("manual-refresh");
-  if(result?.skipped){fullScanStatus.textContent="扫描未启动："+(result.reason||"当前任务占用");}
-  else{fullScanStatus.textContent="扫描任务已提交；请保持页面在前台运行。";}
- }catch(error){fullScanStatus.textContent="启动失败："+String(error?.message||error);}
- finally{fullScanActive=false;fullScanButton.disabled=false;fullScanButton.textContent="全历史扫描";}
-});
 window.V9Kline=Object.freeze({select:selectSymbol,setTimeframe:switchTimeframe,refresh:()=>{const state=controller.state;return maintenance.run("manual-refresh","gate-usdt:"+state.contract+":"+state.timeframe)},fullHistoryScan:()=>backfill.requestFullScan("manual-refresh"),exportDiagnostics:async()=>({market:await controller.exportDiagnostics(),backfill:await backfill.exportDiagnostics()}),get state(){return controller.state;}});
+
 console.info("[VEGAS V9] mounted",INSTRUMENTS.length,"Gate K-line + 5 timeframes + local cards");
