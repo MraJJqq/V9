@@ -158,15 +158,7 @@ export function isHistorySnapshotVerified(meta,rows,tf,now=Date.now()){
   meta.candleCount===valid.length&&meta.oldestTimestamp===(valid[0]?.t??null)&&meta.newestTimestamp===(valid.at(-1)?.t??null)&&
   valid.length>0&&findCandleGaps(valid,tf).length===0&&hasLatestCoverage(valid,tf,now);
 }
-function isEmaSourceReady(snapshot,rows,tf,now=Date.now()){
- const valid=normalize(rows,tf),oldestTimestamp=valid[0]?.t??null;
- const closedCount=valid.reduce((count,row)=>count+(isClosedCandle(row,tf)?1:0),0);
- return !!snapshot&&snapshot.cacheMode==="indexeddb"&&closedCount>=Math.min(...EMA_PERIODS)&&
-  snapshot.candleCount===valid.length&&snapshot.oldestTimestamp===oldestTimestamp&&
-  snapshot.newestTimestamp===(valid.at(-1)?.t??null)&&
-  isHistoryCacheConsistent(snapshot,valid,tf)&&
-  findCandleGaps(valid,tf).length===0&&hasLatestCoverage(valid,tf,now);
-}
+
 // Local EMA eligibility is intentionally independent of exchange-history boundary proof.
 // It requires a durable, continuous, current local series with enough closed candles.
 export function isEmaLocalSourceReady(snapshot,rows,tf,now=Date.now()){
@@ -182,16 +174,16 @@ function isEmaCacheReadSourceReady(rows,tf){
  return valid.length===rows.length&&valid.length>0&&closedCount>=Math.min(...EMA_PERIODS)&&
   findCandleGaps(valid,tf).length===0;
 }
-// Source readiness (continuity, latest coverage, metadata and boundary proof) is
-// checked once by getEmaReadiness -> isEmaSourceReady. This helper only adds the
-// completed-history state; repeating the source scan here needlessly walks every candle.
-function isEmaHistoryReady(snapshot){
+// Local source readiness is checked once by isEmaLocalSourceReady. This helper
+// validates only the exchange-history boundary proof; it does not rescan candle rows.
+function isEmaHistoryReady(snapshot,tf){
  return !!snapshot&&snapshot.cacheMode==="indexeddb"&&snapshot.historyBoundaryReached===true&&
-  snapshot.historyComplete===true&&snapshot.latestGapStatus==="clear";
+  snapshot.historyComplete===true&&snapshot.latestGapStatus==="clear"&&
+  isValidHistoryBoundaryProof(snapshot.historyBoundaryProof,{key:snapshot.id,timeframe:tf,oldestTimestamp:snapshot.oldestTimestamp,status:snapshot.historyBoundaryStatus});
 }
 export function getEmaReadiness(snapshot,rows,tf,now=Date.now()){
- if(!isEmaSourceReady(snapshot,rows,tf,now))return "unavailable";
- return isEmaHistoryReady(snapshot)?"verified":"provisional";
+ if(!isEmaLocalSourceReady(snapshot,rows,tf,now))return "unavailable";
+ return isEmaHistoryReady(snapshot,tf)?"verified":"provisional";
 }
 export function mergePendingWriteRows(previous,next){return {rows:merge(previous?.rows,next.rows),done:previous?previous.done===true&&next.done===true:next.done===true,status:next.status||previous?.status||"ok",error:next.error??previous?.error??null}};
 export function aggregate2H(rows,now=Date.now()){
@@ -464,8 +456,9 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     if(!db)throw new Error("IndexedDB unavailable; EMA cannot be persisted");
     const tf=key.slice(key.lastIndexOf(":")+1);snapshot=await read(key);const sourceRows=normalize(snapshot.candles||[],tf);
     if(snapshot.cacheMode!=="indexeddb"||!sourceRows.length)throw new Error("EMA rebuild requires the current persisted IndexedDB K-line series");
-    const readiness=getEmaReadiness(snapshot,sourceRows,tf);
-    if(!isEmaLocalSourceReady(snapshot,sourceRows,tf)){
+    const localSourceReady=isEmaLocalSourceReady(snapshot,sourceRows,tf);
+    const readiness=localSourceReady?(isEmaHistoryReady(snapshot,tf)?"verified":"provisional"):"unavailable";
+    if(!localSourceReady){
      onState({status:"ema-deferred-local-source-incomplete",key,readiness,historyBoundaryReached:snapshot.historyBoundaryReached===true,candleCount:sourceRows.length});
      return {status:"deferred",updated:false,deferred:true,reason:"local-source-not-ready",readiness,snapshot};
     }
