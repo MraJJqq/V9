@@ -193,6 +193,9 @@ if 'DB_VERSION=3' not in controller or 'META_STORE="seriesMeta"' not in controll
     fail("V9 persistent EMA cache schema version 3 is missing")
 if "ensureEmaSeries" not in controller or "updateLatestEma" not in controller:
     fail("V9 full-history and incremental EMA cache handling is missing")
+ema_overlay_source = (ROOT / "kline/v9-vegas-ema.js").read_text(encoding="utf-8")
+if "preserveExisting&&candles.length" not in ema_overlay_source or "const oldPositions=new Map(candles.map((row,index)=>[row.t,index]))" not in ema_overlay_source:
+    fail("same-series EMA values must remain visible by timestamp while background revalidation runs")
 if "memoryCacheIncomplete" not in controller or "while(memoryCache.size>8)" not in controller or "const data=merge(previous.candles,rows)" not in controller:
     fail("V9 volatile fallback must preserve each retained series in full and mark evicted series incomplete")
 if "truncated:" in controller or "cache-memory-limit" in controller:
@@ -210,8 +213,9 @@ if "discardedLegacyArray" not in controller:
 # Static CSS/JS entry resources use explicit per-system cache tokens.
 STATIC_ASSET_VERSION = "v9-static-20261210-01"
 KLINE_SYNC_VERSION = "v9-local-kline-20261207-01"
-CONTROLLER_SYNC_VERSION = "v9-global-subscription-20261210-1"
-APP_UPDATE_VERSION = "v9-20261210-01"
+VIEW_SYNC_VERSION = "v9-ema-stale-while-revalidate-20261210-1"
+CONTROLLER_SYNC_VERSION = "v9-cache-first-native-d-20261210-1"
+APP_UPDATE_VERSION = "v9-20261210-02"
 CARDS_PAUSED_VERSION = "v9-cards-paused-20261209-01"
 static_versions = set()
 static_version_sources = {}
@@ -231,13 +235,18 @@ if f'modules/v9-runtime.js?v={APP_UPDATE_VERSION}' not in (ROOT / "index.html").
 if f'cards/rolling-cards.js?v={CARDS_PAUSED_VERSION}' not in (ROOT / "index.html").read_text(encoding="utf-8"):
     fail("rolling card paused-default release cache version is missing")
 runtime_source = (ROOT / "modules/v9-runtime.js").read_text(encoding="utf-8")
-if f'v9-kline-view.js?v={KLINE_SYNC_VERSION}' not in runtime_source:
+if f'v9-kline-view.js?v={VIEW_SYNC_VERSION}' not in runtime_source:
     fail("V9 K-line view import cache version is not refreshed")
 if f'gate-kline-controller.js?v={CONTROLLER_SYNC_VERSION}' not in runtime_source:
     fail("Gate K-line controller import cache version is not refreshed")
 backfill_source = (ROOT / "kline/backfill/v9-backfill-system.js").read_text(encoding="utf-8")
 if f'gate-kline-controller.js?v={CONTROLLER_SYNC_VERSION}' not in backfill_source:
     fail("backfill engine imports a stale Gate K-line controller module")
+websocket_source = (ROOT / "kline/gate-websocket-subscriptions.js").read_text(encoding="utf-8")
+if '["1d","D"]' not in websocket_source or "websocket-hourly-daily-aggregation" in controller:
+    fail("native D must subscribe to Gate 1d and must never be synthesized from 1H updates")
+if "await Promise.all([read(key),getDB()])" not in controller:
+    fail("K-line selection must read the selected durable cache before clearing the previous display")
 if f'kline-rotation-pause.js?v={KLINE_SYNC_VERSION}' not in runtime_source:
     fail("independent K-line rotation pause controller is not imported")
 pause_controller = (ROOT / "modules/kline-rotation-pause.js").read_text(encoding="utf-8")
