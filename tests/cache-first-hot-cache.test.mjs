@@ -23,17 +23,17 @@ test("K-line writes refresh local hot rows and broadcast cross-tab invalidation"
   assert.match(source, /function broadcastHotCacheInvalidation\(key\)\{try\{hotCacheChannel\?\.postMessage\(\{key\}\)\}catch\(_\)\{\}\}/);
 });
 
-test("EMA hot display values use constant-time validation against the cached K-line snapshot", async () => {
+test("EMA hot display values use constant-time row-identity validation", async () => {
   const source = await readFile(new URL("../kline/gate-kline-controller.js", import.meta.url), "utf8");
   assert.match(source, /const EMA_DISPLAY_HOT_CACHE=new Map\(\)/);
   const hotReader = source.match(/function getHotEma\(key,rows\)\{[\s\S]*?\n/);
   assert.ok(hotReader, "EMA hot-cache reader must exist");
-  assert.match(hotReader[0], /series=getHotSeries\(key\)/);
-  assert.match(hotReader[0], /series\.candles!==rows/);
-  assert.match(hotReader[0], /series\.emaSourceSignature!==entry\.signature/);
-  assert.doesNotMatch(hotReader[0], /emaSourceSignature\(rows\)/,
+  assert.match(hotReader[0], /entry\.rows!==rows/);
+  assert.doesNotMatch(hotReader[0], /emaSourceSignature/,
     "symbol switching must not rescan every candle to validate the EMA hot cache");
-  assert.match(source, /function setHotSeries\(key,value\)\{const stored=\{\.\.\.value,emaSourceSignature:null\}/);
+  assert.match(source, /EMA_DISPLAY_HOT_CACHE\.set\(key,\{signature,rows,values\}\)/);
   assert.match(source, /setHotEma\(key,rows,values,meta\.sourceSignature\)/);
-  assert.match(source, /EMA_DISPLAY_HOT_CACHE\.delete\(key\)/);
+  assert.match(source, /hotSeriesCache\.delete\(key\);EMA_DISPLAY_HOT_CACHE\.delete\(key\)/,
+    "K-line mutations must invalidate the corresponding EMA hot cache");
+  assert.match(source, /hotCacheChannel\.onmessage=event=>\{const key=event\.data\?\.key;if\(typeof key===\"string\"\)\{hotSeriesCache\.delete\(key\);EMA_DISPLAY_HOT_CACHE\.delete\(key\)\}\}/);
 });
