@@ -485,8 +485,6 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
       emit({status:"backfill-series-scan-skipped",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,key:task.key,reason:"completed-history-proof-valid"});
       continue;
      }
-     const waiting=(prev?.status==="failed"||prev?.status==="pending")&&Number(prev.nextRetryAt)>Date.now();
-     if(waiting)continue;
      selectedPlan.push(task);
      await writeTask(backDB,{id:task.key,...task,status:"pending",attempt:prev?.attempt||0,historyCursor:prev?.historyCursor??null,nextRetryAt:0,updatedAt:Date.now()});
     }
