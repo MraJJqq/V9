@@ -1388,4 +1388,6 @@ test("select retains the previous painted series until the selected IndexedDB ca
   "an empty K-line paint may happen only after IndexedDB confirms the selected series is empty");
  assert.doesNotMatch(body.slice(0,cacheRead),/candles=\[\]\s*;\s*loadedKey=/,
   "selection must not clear the current chart while IndexedDB is still loading");
+ assert.doesNotMatch(source,/websocket-hourly-daily-aggregation|aggregateDaily\(hourlyRows/,
+  "D history must never be synthesized from 1H websocket updates");
 });
