@@ -343,7 +343,8 @@ test("EMA renders from cached local history while historical backfill runs indep
   const cacheRead = controller.slice(controller.indexOf("async function read(key)"), controller.indexOf("function scheduleCacheMaintenance(key)"));
   assert.match(cacheRead, /transaction\(\[LEGACY_STORE,STORE,META_STORE\],"readonly"\)/, "cache read must use a readonly IndexedDB transaction");
   assert.doesNotMatch(cacheRead, /\.put\(|\.delete\(/, "cache read must not migrate or clean records inline");
-  assert.match(controller, /cacheMaintenancePending:!!legacy\|\|integrity\.invalidRows>0\|\|integrity\.rowKeyMismatches>0\|\|integrity\.boundaryMismatch/);
+  assert.match(controller, /cacheMaintenancePending:!!legacy\\|\\|integrity\\.invalidRows>0\\|\\|integrity\\.rowKeyMismatches>0/);
+  assert.match(controller, /cacheMaintenancePending:[^;]*integrity\\.boundaryMismatch/, "invalid boundary proofs must schedule one background reconciliation");
   assert.doesNotMatch(controller, /cacheMaintenancePending:[^;]*integrity\.mismatch/);
   assert.match(controller, /const unresolvedIssues=integrity\.issues\.filter\(issue=>issue==="internal-gaps"\|\|issue==="ohlcv-conflicts"\)/);
   assert.doesNotMatch(controller, /enableHistoryBackfill|startHistoryQueue|runHistoryQueue|runBackfillPeriod|backfillPeriod|historyQueue/);
