@@ -1171,7 +1171,7 @@ test("full 110-series patrol isolates one failed series and completes the remain
   const states = [];
   let pauseFirstRound = true, duplicateSelectPromise = null, controller;
   controller = createGateKlineController({
-    instruments, isHidden: () => false,
+    instruments, isHidden: () => false, enableHistoryBackfill: true,
     onState: state => {
       states.push(state);
       if (state.status === "gap-patrol-started" && pauseFirstRound) {
