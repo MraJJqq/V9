@@ -374,7 +374,7 @@ test("bottom signal display system and its orphaned modules are fully removed", 
 test("V9 startup checks the local cache once and symbol rotation never owns the backfill lifecycle", async () => {
   const runtime = await source("modules/v9-runtime.js");
   const backfill = await source("kline/backfill/v9-backfill-system.js");
-  const startup = runtime.slice(runtime.indexOf("void selectSymbol(sessionQueue[logoIndex].symbol,true)"), runtime.indexOf("sendTimeframeState();startSymbolRotation()"));
+  const startup = runtime.slice(runtime.indexOf("void selectSymbol(sessionQueue[logoIndex].symbol)"), runtime.indexOf("sendTimeframeState();startSymbolRotation()"));
   assert.match(startup, /runKlineMaintenance\(\)/);
   assert.doesNotMatch(startup, /controller\.refreshAll\(null,\{force:true\}\)/, "startup all-series REST refresh is owned by the maintenance coordinator, not duplicated by runtime");
   const rotation = runtime.slice(runtime.indexOf("function beginTransition("), runtime.indexOf("function requestTransition("));
