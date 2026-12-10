@@ -13,11 +13,11 @@ test("rolling cards start paused by default", async () => {
   assert.match(cards, /var paused=true;/);
 });
 
-test("every backfill patrol scans local history and preserves the persisted 24-hour Gate source audit", async () => {
+test("backfill patrol scans local history without recurring 24-hour Gate source audits", async () => {
   const backfill = await source("kline/backfill/v9-backfill-system.js");
   assert.match(backfill, /let forceFullHistoryAudit=forceSourceAudit;/);
   assert.match(backfill, /if\(invalidRawRows\.length\|\|structuralMismatch\)\{\s*forceFullHistoryAudit=true;/);
-  assert.match(backfill, /Date\.now\(\)-meta\.fullHistoryGateVerifiedAt>=HISTORY_SOURCE_AUDIT_INTERVAL/);
+  assert.doesNotMatch(backfill, /HISTORY_SOURCE_AUDIT_INTERVAL|Date\.now\(\)-meta\.fullHistoryGateVerifiedAt/);
   assert.doesNotMatch(backfill, /routineProofFresh|backfill-series-scan-skipped/);
   assert.match(backfill, /Every backfill patrol verifies the complete persisted local series/);
   assert.match(backfill, /function resume\(\)[\s\S]*?start\("scheduled"\)/);
@@ -334,7 +334,8 @@ test("EMA renders from available local history while backfill continues", async 
   const activeSelect = controller.slice(controller.indexOf("async function select("), controller.indexOf("async function refresh("));
   assert.ok(activeSelect.indexOf("render(candles,token,tf,null,false,false)") < activeSelect.indexOf("await updateLatest(c,tf,token,true,cached)"), "cached K-line must render before the latest REST refresh");
   assert.doesNotMatch(activeSelect, /await restoreEmaRepairTasks\(\)/, "EMA repair recovery must not block cached K-line display");
-  assert.ok(activeSelect.indexOf("const cached=await read(key)") < activeSelect.indexOf("render(candles,token,tf,null,false,false)"), "cache read must precede first paint");
+  assert.ok(activeSelect.indexOf("const volatileRows=merge(memoryCache.get(key)?.candles||[])") < activeSelect.indexOf("const cached=await read(key)"), "volatile cache may paint before IndexedDB opens");
+  assert.ok(activeSelect.indexOf("const cached=await read(key)") < activeSelect.indexOf("if(cachedRows.length)render(candles,token,tf,null,false,false)"), "durable IndexedDB cache must paint before REST refresh");
   const cacheRead = controller.slice(controller.indexOf("async function read(key)"), controller.indexOf("function scheduleCacheMaintenance(key)"));
   assert.match(cacheRead, /transaction\(\[LEGACY_STORE,STORE,META_STORE\],"readonly"\)/, "cache read must use a readonly IndexedDB transaction");
   assert.doesNotMatch(cacheRead, /\.put\(|\.delete\(/, "cache read must not migrate or clean records inline");
@@ -446,7 +447,7 @@ test("five-minute timer refreshes card quotes only while K-line maintenance rema
   const runtime = await source("modules/v9-runtime.js");
   const backfill = await source("kline/backfill/v9-backfill-system.js");
   const html = await source("index.html");
-  assert.match(html, /modules\/v9-runtime\.js\?v=v9-20261209-01/);
+  assert.match(html, /modules\/v9-runtime\.js\?v=v9-20261210-01/);
   const timer = runtime.slice(runtime.indexOf("function startForegroundTimers()"), runtime.indexOf("function stopForegroundTimers()"));
   assert.doesNotMatch(timer, /runKlineMaintenance\(\)/);
   assert.match(runtime, /selectSymbol\(sessionQueue\[logoIndex\]\.symbol,true\);runKlineMaintenance\(\)/);
@@ -457,8 +458,8 @@ test("five-minute timer refreshes card quotes only while K-line maintenance rema
   assert.match(backfill, /fullHistoryAuditDue=forceFullHistoryAudit/);
   assert.match(backfill, /latestCoveragePresent=rows\.length>0&&rows\.at\(-1\)\.t>=expectedLatestCandleTimestamp\(tf\)/);
   assert.match(backfill, /candleSourceWins\(row,localExpected\.find\(item=>item\.t===row\.t\)\)/);
-  assert.match(backfill, /fullHistoryAuditDue=forceFullHistoryAudit\|\|meta\.fullHistoryGateAuditVersion!==2\|\|!Number\.isFinite\(meta\.fullHistoryGateVerifiedAt\)\|\|/);
-  assert.match(backfill, /HISTORY_SOURCE_AUDIT_INTERVAL=24\*60\*60\*1000/);
+  assert.match(backfill, /fullHistoryAuditDue=forceFullHistoryAudit\|\|meta\.fullHistoryGateAuditVersion!==2\|\|!Number\.isFinite\(meta\.fullHistoryGateVerifiedAt\);/);
+  assert.doesNotMatch(backfill, /HISTORY_SOURCE_AUDIT_INTERVAL|Date\.now\(\)-meta\.fullHistoryGateVerifiedAt/);
   assert.match(backfill, /if\(expected<historyFrom\)/);
   assert.match(backfill, /full-history-audit-deferred/);
   assert.doesNotMatch(backfill, /async function isSeriesComplete/);
@@ -484,8 +485,8 @@ test("all-series subscriptions replace the recurring latest REST patrol", async 
   assert.match(manager,/payload:\[sub\.interval,sub\.contract\]/);
   assert.doesNotMatch(runtime,/createLatestPatrolScheduler/);
   assert.match(runtime,/subscriptionManager\.start\(\)/);
-  assert.match(backfill,/fullHistoryAuditDue=forceFullHistoryAudit\|\|meta\.fullHistoryGateAuditVersion!==2\|\|!Number\.isFinite\(meta\.fullHistoryGateVerifiedAt\)\|\|/);
-  assert.match(backfill,/HISTORY_SOURCE_AUDIT_INTERVAL=24\*60\*60\*1000/);
+  assert.match(backfill,/fullHistoryAuditDue=forceFullHistoryAudit\|\|meta\.fullHistoryGateAuditVersion!==2\|\|!Number\.isFinite\(meta\.fullHistoryGateVerifiedAt\);/);
+  assert.doesNotMatch(backfill,/HISTORY_SOURCE_AUDIT_INTERVAL|Date\.now\(\)-meta\.fullHistoryGateVerifiedAt/);
   assert.match(controller,/async function queueEmaRepair\(key,error\)/);
   assert.match(controller,/async function runEmaRepairQueue\(\)/);
   assert.match(controller,/emaRepair\|/);
