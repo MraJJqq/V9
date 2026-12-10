@@ -802,7 +802,6 @@ test("EMA cache is generated from sufficient continuous local history without bo
     assert.ok(await readStore("emaRows", key + "|" + expectedLatestCandleTimestamp("1H")));
   } finally {
     controller.destroy();
-    globalThis.fetch = oldFetch;
   }
 });
 
