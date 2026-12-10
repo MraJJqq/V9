@@ -12,8 +12,10 @@ test("page resume runs one maintenance scan and suppresses its matching websocke
   assert.ok(resume.indexOf("suppressResumeResync=true") < resume.indexOf("maintenance.resume()"));
   assert.ok(resume.indexOf("maintenance.resume()") < resume.indexOf("subscriptionManager?.resume()"));
 
-  const resync = runtime.match(/onResync:\(\{reconnected\}=[^)]*\)=>\{[^}]*\}/)?.[0] || "";
-  assert.ok(resync, "websocket resync handler must remain explicit");
+  const resyncStart = runtime.indexOf("onResync:");
+  const resyncEnd = runtime.indexOf(",onState:", resyncStart);
+  const resync = runtime.slice(resyncStart, resyncEnd);
+  assert.ok(resyncStart >= 0 && resyncEnd > resyncStart, "websocket resync handler must remain explicit");
   assert.match(resync, /if\(suppressResumeResync\)\{suppressResumeResync=false;return;\}/);
   assert.match(resync, /maintenance\?\.run\("websocket-reconnect"\)/);
 });
