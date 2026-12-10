@@ -279,8 +279,8 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
  const canWork=()=>canSchedule()&&!leaseLost;
   async function runTask(task,backDB,marketDB,forceSourceAudit=false){
   const {symbol,contract,timeframe:tf,key}=task;
-  const [quickMeta,quickTask]=await Promise.all([readOne(marketDB,META,key),readOne(backDB,TASKS,key)]);
-  const previousResult=quickTask?.result||null,sourceAuditAt=Number(quickMeta?.fullHistoryGateVerifiedAt)||0;
+  const quickTask=await readOne(backDB,TASKS,key);
+  const previousResult=quickTask?.result||null;
   // Historical source verification is triggered only for a new, incomplete,
   // or explicitly damaged series; completed series are skipped by the planner.
   let forceFullHistoryAudit=forceSourceAudit;
