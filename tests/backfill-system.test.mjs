@@ -4,14 +4,19 @@ import "fake-indexeddb/auto";
 import { createV9BackfillSystem, fetchRange, isVerifiedHistoryBoundary, repairSparseRangeGaps, shouldSkipTwoHourSourceCheck } from "../kline/backfill/v9-backfill-system.js";
 import { createGateKlineController, expectedLatestCandleTimestamp } from "../kline/gate-kline-controller.js";
 
-test("2H source audit skips only when the current 1H content fingerprint is unchanged",()=>{
- const auditAt=123456789,fingerprint="12:abc:def",meta={twoHourSourceAuditAt:auditAt,twoHourSourceFingerprint:fingerprint,twoHourSourceFingerprintCount:12};
- assert.equal(shouldSkipTwoHourSourceCheck(meta,auditAt,fingerprint,12),true,"identical 1H source fingerprint may reuse the prior audit");
- assert.equal(shouldSkipTwoHourSourceCheck(meta,auditAt,"12:changed:def",12),false,"changed 1H OHLCV must force a fresh 2H comparison");
- assert.equal(shouldSkipTwoHourSourceCheck(meta,auditAt,fingerprint,13),false,"changed 1H row count must force a fresh 2H comparison");
- assert.equal(shouldSkipTwoHourSourceCheck({...meta,twoHourSourceAuditAt:auditAt-1},auditAt,fingerprint,12),false,"a newer Gate source audit must be checked");
- assert.equal(shouldSkipTwoHourSourceCheck({...meta,twoHourSourceFingerprint:undefined},auditAt,fingerprint,12),false,"legacy audit metadata without a source fingerprint must be rechecked");
- assert.equal(shouldSkipTwoHourSourceCheck(meta,auditAt,fingerprint,12,true),false,"forced verification must never be skipped");
+test("2H source audit skips only when both the 1H source and 2H cache fingerprints are unchanged",()=>{
+ const auditAt=123456789,fingerprint="12:abc:def",twoFingerprint="8:two:cache",meta={
+  twoHourSourceAuditAt:auditAt,twoHourSourceFingerprint:fingerprint,twoHourSourceFingerprintCount:12,
+  twoHourCacheFingerprint:twoFingerprint,twoHourCacheFingerprintCount:8
+ };
+ assert.equal(shouldSkipTwoHourSourceCheck(meta,auditAt,fingerprint,12,false,twoFingerprint,8),true,"unchanged source and derived cache may reuse the prior audit");
+ assert.equal(shouldSkipTwoHourSourceCheck(meta,auditAt,fingerprint,12,false,"8:corrupted:cache",8),false,"independent 2H cache corruption must force a fresh comparison");
+ assert.equal(shouldSkipTwoHourSourceCheck(meta,auditAt,fingerprint,12,false,twoFingerprint,7),false,"a changed 2H row count must force a fresh comparison");
+ assert.equal(shouldSkipTwoHourSourceCheck(meta,auditAt,"12:changed:def",12,false,twoFingerprint,8),false,"changed 1H OHLCV must force a fresh 2H comparison");
+ assert.equal(shouldSkipTwoHourSourceCheck(meta,auditAt,fingerprint,13,false,twoFingerprint,8),false,"changed 1H row count must force a fresh 2H comparison");
+ assert.equal(shouldSkipTwoHourSourceCheck({...meta,twoHourSourceAuditAt:auditAt-1},auditAt,fingerprint,12,false,twoFingerprint,8),false,"a newer Gate source audit must be checked");
+ assert.equal(shouldSkipTwoHourSourceCheck({...meta,twoHourSourceFingerprint:undefined},auditAt,fingerprint,12,false,twoFingerprint,8),false,"legacy audit metadata without a source fingerprint must be rechecked");
+ assert.equal(shouldSkipTwoHourSourceCheck(meta,auditAt,fingerprint,12,true,twoFingerprint,8),false,"forced verification must never be skipped");
 });
 const hour = 3600;
 test("historical completion requires a series-bound proof anchored to the actual oldest candle", () => {
@@ -247,7 +252,7 @@ test("independent backfill scans all five periods, preserves valid rows, and nev
   const ema=await readOne("emaRows","sentinel");
   assert.equal(ema.e12,777,"backfill must leave existing EMA storage untouched");
   assert.ok(verifyCalls>=5,"every completed series must independently verify its EMA cache after the Gate history scan");
-  assert.ok(updated.some(item=>item.reason==="two-hour-unpaired-cleanup"),"2H cleanup must refresh the 2H EMA series");
+  assert.ok(updated.some(item=>item.reason==="two-hour-unpaired-cleanup"||item.reason==="two-hour-open-bucket-cleanup"),"2H cleanup must refresh the 2H EMA series");
   const callbacksAfterFirstRun=updated.length;
   const firstAuditMeta=await readOne("seriesMeta",seeded.key);
   let firstFullHistoryAuditAt=firstAuditMeta.fullHistoryGateVerifiedAt;
@@ -309,7 +314,7 @@ test("independent backfill scans all five periods, preserves valid rows, and nev
   assert.equal((await readOne("seriesMeta",seeded.key  )).fullHistoryGateVerifiedAt,olderVerificationTimestamp,"elapsed time must not trigger another full Gate source audit");
   const sourceCheck=events.find(x=>x.status==="backfill-two-hour-source-check");
   assert.equal(sourceCheck.verified,true,JSON.stringify(sourceCheck));
-  assert.equal(sourceCheck.removedUnpairedRows,1,"stale incomplete 2H candle must be removed after complete 1H source verification");
+  assert.equal((sourceCheck.removedOpenRows||0)+sourceCheck.removedUnpairedRows,1,"stale incomplete 2H candle must be removed after complete 1H source verification");
   assert.equal(await readOne("candleRows",seeded.partial2HKey+"|"+seeded.partial2H),null,"incomplete 2H candle must not remain in market cache");
    const corrected2H=await readOne("candleRows",seeded.partial2HKey+"|"+seeded.closed2H);
    assert.deepEqual([corrected2H.o,corrected2H.h,corrected2H.l,corrected2H.c,corrected2H.v],[100,103,99,101,10],"source-verified 2H correction must override stale WebSocket priority metadata");
