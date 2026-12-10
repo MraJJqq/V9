@@ -182,17 +182,16 @@ function isEmaCacheReadSourceReady(rows,tf){
  return valid.length===rows.length&&valid.length>0&&closedCount>=Math.min(...EMA_PERIODS)&&
   findCandleGaps(valid,tf).length===0;
 }
-function isEmaHistoryReady(snapshot,rows,tf,now=Date.now()){
- const valid=normalize(rows,tf),oldestTimestamp=valid[0]?.t??null;
- return !!snapshot&&snapshot.cacheMode==="indexeddb"&&isEmaSourceReady(snapshot,valid,tf,now)&&snapshot.historyBoundaryReached===true&&
-  snapshot.historyComplete===true&&snapshot.latestGapStatus==="clear"&&
-  isValidHistoryBoundaryProof(snapshot.historyBoundaryProof,{key:snapshot.id,timeframe:tf,oldestTimestamp,status:snapshot.historyBoundaryStatus})&&
-  isHistoryCacheConsistent(snapshot,valid,tf)&&isHistorySnapshotVerified(snapshot,valid,tf,now)&&
-  findCandleGaps(valid,tf).length===0&&hasLatestCoverage(valid,tf,now);
+// Source readiness (continuity, latest coverage, metadata and boundary proof) is
+// checked once by getEmaReadiness -> isEmaSourceReady. This helper only adds the
+// completed-history state; repeating the source scan here needlessly walks every candle.
+function isEmaHistoryReady(snapshot){
+ return !!snapshot&&snapshot.cacheMode==="indexeddb"&&snapshot.historyBoundaryReached===true&&
+  snapshot.historyComplete===true&&snapshot.latestGapStatus==="clear";
 }
 export function getEmaReadiness(snapshot,rows,tf,now=Date.now()){
  if(!isEmaSourceReady(snapshot,rows,tf,now))return "unavailable";
- return isEmaHistoryReady(snapshot,rows,tf,now)?"verified":"provisional";
+ return isEmaHistoryReady(snapshot)?"verified":"provisional";
 }
 export function mergePendingWriteRows(previous,next){return {rows:merge(previous?.rows,next.rows),done:previous?previous.done===true&&next.done===true:next.done===true,status:next.status||previous?.status||"ok",error:next.error??previous?.error??null}};
 export function aggregate2H(rows,now=Date.now()){
