@@ -1003,7 +1003,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    }
   }
  }
- function startHistoryQueue(forceLatest=false){if(!enableHistoryBackfill||stopped||paused||isHidden())return;if(forceLatest){forceLatestSweep=true;if(historyRetryTimer){clearTimeout(historyRetryTimer);historyRetryTimer=0}}if(queueRunning){if(forceLatest)queueRestartRequested=true;return;}void restoreRepairTasks().catch(error=>onState({status:"repair-task-recovery-failed",error:String(error?.message||error)})).finally(()=>{if(!stopped&&!paused&&!isHidden())void runHistoryQueue()})}
+ function startHistoryQueue(forceLatest=false){if(stopped||paused||isHidden())return;if(forceLatest){forceLatestSweep=true;if(historyRetryTimer){clearTimeout(historyRetryTimer);historyRetryTimer=0}}if(enableHistoryBackfill&&queueRunning){if(forceLatest)queueRestartRequested=true;return;}void restoreRepairTasks().catch(error=>onState({status:"repair-task-recovery-failed",error:String(error?.message||error)})).finally(()=>{if(stopped||paused||isHidden())return;if(enableHistoryBackfill)void runHistoryQueue();else scheduleHistoryRetry()})}
  async function updateLatest(c,tf,token,force=false,initialSnapshot=null){
   const key=keyOf(c,tf),last=latestCheckedAt.get(key)||0;
   // A full-history task owns this series; forced foreground refresh waits rather than racing it.
