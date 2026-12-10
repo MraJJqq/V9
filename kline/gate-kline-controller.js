@@ -81,7 +81,7 @@ export function areCandleSeriesEqual(actualRows,expectedRows,tf){
   return target&&row.t===target.t&&row.o===target.o&&row.h===target.h&&row.l===target.l&&row.c===target.c&&row.v===target.v;
  });
 }
-export function repairRetryDelay(attempt){return Math.min(300000,30000*2**Math.min(Math.max(0,Number(attempt)||0),4));}
+export function historyRetryDelay(attempt){return Math.min(300000,30000*2**Math.min(Math.max(0,Number(attempt)||0),4));}
 export function isTwoHourSourceCheckVerified(check){return !!check&&check.hourlyHistoryComplete===true&&Number(check.hourlySourceRows)>0&&Number(check.checkedRows)>0&&check.missingOrExtraPairs===0&&check.ohlcvMismatches===0&&check.volumeVerification==="verified";}
 const keyOf=(contract,tf)=>"gate-usdt:"+contract+":"+tf;
 export function buildPatrolPlan(instruments=[],activeSymbol="",activeTimeframe="4H"){
@@ -498,7 +498,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   });
  }
  async function queueEmaRepair(key,error){
-  const previous=emaRepairTasks.get(key),attempt=(previous?.attempt||0)+1,nextRetryAt=Date.now()+repairRetryDelay(attempt),task={attempt,nextRetryAt,error:String(error?.message||error||"EMA cache verification failed")};
+  const previous=emaRepairTasks.get(key),attempt=(previous?.attempt||0)+1,nextRetryAt=Date.now()+historyRetryDelay(attempt),task={attempt,nextRetryAt,error:String(error?.message||error||"EMA cache verification failed")};
   emaRepairTasks.set(key,task);
   try{await persistEmaRepairTask(key,task)}catch(persistError){onState({status:"ema-repair-task-persist-failed",key,error:String(persistError?.message||persistError)})}
   scheduleEmaRepair();
@@ -654,7 +654,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   const db=await getDB();if(!db)return false;
   return new Promise((resolve,reject)=>{
    let tx;try{tx=db.transaction([META_STORE],"readwrite")}catch(e){reject(e);return}
-   tx.objectStore(META_STORE).put({id:"repairTask|"+key,key,kind:"latest",status:"pending",error:String(error||""),attempt,nextRetryAt:Date.now()+repairRetryDelay(attempt),updatedAt:Date.now()});
+   tx.objectStore(META_STORE).put({id:"repairTask|"+key,key,kind:"latest",status:"pending",error:String(error||""),attempt,nextRetryAt:Date.now()+historyRetryDelay(attempt),updatedAt:Date.now()});
    tx.oncomplete=()=>resolve(true);tx.onerror=tx.onabort=()=>reject(tx.error||new Error("Latest repair task persistence failed"));
   });
  }
@@ -898,7 +898,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
       onState({symbol,contract:c,timeframe:tf,count:persistedRows.length,historyComplete:complete,status:"latest-gap-repaired",emaVerified:emaReady,emaDeferred:emaResult.deferred||!emaReady});
     }catch(error){
      const message=String(error?.message||error),attempt=(retryAttempts.get(key)||0)+1;
-     retryAttempts.set(key,attempt);retryDueAt.set(key,Date.now()+repairRetryDelay(attempt));failed.set(key,message);
+     retryAttempts.set(key,attempt);retryDueAt.set(key,Date.now()+historyRetryDelay(attempt));failed.set(key,message);
      await write(key,[],cached.historyBoundaryReached===true,"history-gap-pending",message);
      try{await persistRepairTask(key,message,attempt)}catch(persistError){onState({status:"repair-task-persist-failed",key,error:String(persistError?.message||persistError)})}
      scheduleLatestRepairRetry();
@@ -910,7 +910,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   })().catch(async error=>{
    const message=String(error?.message||error);
    try{const snapshot=await read(key);await write(key,snapshot.candles,false,"history-gap-pending",message)}catch(_){}
-   const attempt=(retryAttempts.get(key)||0)+1,nextRetryAt=Date.now()+repairRetryDelay(attempt);
+   const attempt=(retryAttempts.get(key)||0)+1,nextRetryAt=Date.now()+historyRetryDelay(attempt);
    retryAttempts.set(key,attempt);retryDueAt.set(key,nextRetryAt);failed.set(key,message);
    try{await persistRepairTask(key,message,attempt)}catch(persistError){onState({status:"repair-task-persist-failed",key,error:String(persistError?.message||persistError)})}
    scheduleLatestRepairRetry();
