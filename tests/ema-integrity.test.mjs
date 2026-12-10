@@ -50,16 +50,17 @@ test("shorter EMA periods are not blocked by the longest configured period", asy
   assert.doesNotMatch(readiness[0], /closedCount>=Math\.max\(\.\.\.EMA_PERIODS\)/);
 });
 
-test("REST render cannot mistake a boolean verification flag for EMA value arrays", async () => {
+test("D UTC+8 render accepts only EMA value objects, not status flags", async () => {
   const source = await readFile(new URL("../kline/gate-kline-controller.js", import.meta.url), "utf8");
   assert.match(source, /hasEma=!!emaValues&&typeof emaValues==="object"&&!Array\.isArray\(emaValues\)/);
   assert.doesNotMatch(source, /if\(!complete\|\|!emaValues/);
-  assert.match(source, /async function verifyLatestEma\(key,rows,db\)\{[\s\S]*?return readEmaSeries\(key,rows,db\)/);
-  assert.match(source, /const activeSeries=isActive\(c,tf\)&&current\(token\),db=activeSeries\?await getDB\(\):null,verifiedEma=emaResult\.updated&&db\?await verifyLatestEma\(key,persistedRows,db\):null/);
-  assert.match(source, /if\(emaResult\.status==="failed"\)\{[\s\S]*?fallback\.cacheMode!=="memory"/, "latest repair must preserve the volatile-cache fallback when IndexedDB is unavailable");
-});
-
-test("routine EMA subscription updates avoid full-series reads; rebuilds verify once", async () => {
+  const daily = source.match(/async function refreshDailyUtc8\(c\)\{[\s\S]*?\n \}/);
+  assert.ok(daily, "D UTC+8 adapter must exist");
+  assert.match(daily[0], /const emaResult=await updateEmaCache\(key,rows\)/);
+  assert.match(daily[0], /let emaValues=emaResult\.values\|\|null/);
+  assert.match(daily[0], /render\(candles,selection,"D",emaValues\|\|null,emaResult\.deferred\)/);
+  assert.match(daily[0], /if\(emaResult\.status==="failed"\)throw/);
+});test("routine EMA subscription updates avoid full-series reads; rebuilds verify once", async () => {
   const source = await readFile(new URL("../kline/gate-kline-controller.js", import.meta.url), "utf8");
   const update = source.match(/async function updateEmaCache\(key,rows,full=false\)\{[\s\S]*?\n\s*async function persistEmaRepairTask/);
   assert.ok(update, "EMA cache update path must exist");
@@ -151,7 +152,7 @@ test("backfill defers EMA while the exchange-history boundary is unconfirmed", a
 
 test("renderer preserves the current EMA overlay when an update has no verified EMA payload", async () => {
   const source = await readFile(new URL("../kline/gate-kline-controller.js", import.meta.url), "utf8");
-  const render = source.match(/function render\(rows,[\s\S]*?\n\s*async function repairGaps/);
+  const render = source.match(/function render\(rows,[\s\S]*?\n function current/);
   assert.ok(render, "controller renderer must exist");
   assert.doesNotMatch(render[0], /setVegasEmaCandles\?\.\(\[\],\{\}\)/,
     "routine renders must not clear an existing EMA overlay");
@@ -165,9 +166,7 @@ test("renderer preserves the current EMA overlay when an update has no verified 
   assert.match(source, /render\(candles,token,tf,cachedEma,false,false\)/,
     "the target series is rendered with its own cached EMA");
   assert.doesNotMatch(render[0], /!complete\|\|!emaValues/);
-});
-
-test("EMA cache update distinguishes updated, deferred and failed outcomes", async () => {
+});test("EMA cache update distinguishes updated, deferred and failed outcomes", async () => {
   const source = await readFile(new URL("../kline/gate-kline-controller.js", import.meta.url), "utf8");
   const update = source.match(/async function updateEmaCache\([\s\S]*?\n\s*async function persistEmaRepairTask/);
   assert.ok(update, "EMA cache update function must exist");
