@@ -454,7 +454,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
  function markDBUnavailable(error){
   dbRetryAt=Date.now()+15000;const pending=dbp;dbp=null;
   if(pending)void pending.then(db=>db?.close()).catch(()=>{});
-  if(!cacheRetryTimer)cacheRetryTimer=setTimeout(()=>{cacheRetryTimer=0;if(contract&&timeframe&&canWork())void updateLatest(contract,timeframe,selection,true);void restoreEmaRepairTasks().then(()=>scheduleEmaRepair()).catch(error=>onState({status:"ema-repair-task-recovery-failed",error:String(error?.message||error)}));void restoreRepairTasks().then(()=>scheduleLatestRepairRetry()).catch(error=>onState({status:"repair-task-recovery-failed",error:String(error?.message||error)}))},15000);
+  if(!cacheRetryTimer)cacheRetryTimer=setTimeout(()=>{cacheRetryTimer=0;void restoreEmaRepairTasks().then(()=>scheduleEmaRepair()).catch(error=>onState({status:"ema-repair-task-recovery-failed",error:String(error?.message||error)}))},15000);
   onState({status:"cache-unavailable",mode:"memory-fallback",retryInMs:15000,error:String(error?.message||error)});
  }
  async function updateEmaCache(key,rows,full=false){
@@ -697,7 +697,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
  }
  async function writeUnlocked(key,rows,done,status="ok",error=null){
   const tf=key.slice(key.lastIndexOf(":")+1),volatile=memoryCache.get(key);rows=merge(normalize(volatile?.candles||[],tf),normalize(rows,tf));if(memoryCacheIncomplete.has(key))done=false;
-  const db=await getDB();if(!db){putMemory(key,volatile||{},rows,done,status,error);if(!cacheRetryTimer)cacheRetryTimer=setTimeout(()=>{cacheRetryTimer=0;void restoreRepairTasks().then(()=>scheduleLatestRepairRetry()).catch(error=>onState({status:"repair-task-recovery-failed",error:String(error?.message||error)}));if(contract&&timeframe&&canWork())void updateLatest(contract,timeframe,selection,true)},15000);onState({status:"cache-write-failed",key,mode:"memory-fallback",error:"IndexedDB unavailable; kept latest rows in memory"});return}
+  const db=await getDB();if(!db){putMemory(key,volatile||{},rows,done,status,error);if(!cacheRetryTimer)cacheRetryTimer=setTimeout(()=>{cacheRetryTimer=0;void restoreEmaRepairTasks().then(()=>scheduleEmaRepair()).catch(error=>onState({status:"ema-repair-task-recovery-failed",error:String(error?.message||error)}))},15000);onState({status:"cache-write-failed",key,mode:"memory-fallback",error:"IndexedDB unavailable; kept latest rows in memory"});return}
   try{await new Promise((resolve,reject)=>{let tx;try{tx=db.transaction([LEGACY_STORE,STORE,META_STORE],"readwrite")}catch(e){reject(e);return}
    const legacyStore=tx.objectStore(LEGACY_STORE),rowsStore=tx.objectStore(STORE),metaStore=tx.objectStore(META_STORE),legacyReq=legacyStore.get(key),metaReq=metaStore.get(key);let lr=false,mr=false,failed=false,applied=false;
    const fail=e=>{if(failed)return;failed=true;try{tx.abort()}catch(_){}reject(e||new Error("IndexedDB cache write failed"))};
@@ -779,6 +779,32 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   }finally{requestControllers.delete(controller)}
  }
  async function latest(c,n,tf){if(tf==="2H"){const count=Math.min(2000,Math.max(4,n*2+2)),u=API+"/candlesticks?contract="+encodeURIComponent(c)+"&interval=1h&limit="+count,source=await request(u,"1H","latest",keyOf(c,"1H"));return merge(aggregate2H(source),aggregate2HLive(source))}const timezone=tf==="D"?"&timezone=utc8":"";const u=API+"/candlesticks?contract="+encodeURIComponent(c)+"&interval="+INTERVALS[tf]+"&limit="+n+timezone;return merge(await request(u,tf,"latest",keyOf(c,tf)))}
+ const dailyRefreshJobs=new Map();
+ async function refreshDailyUtc8(c){
+  if(stopped||!canWork()||!c)return false;
+  const key=keyOf(c,"D");
+  if(dailyRefreshJobs.has(key))return dailyRefreshJobs.get(key);
+  const job=(async()=>{
+   const incoming=await latest(c,3,"D");
+   if(!incoming.length)throw new Error("Gate UTC+8 daily candle request returned no valid rows");
+   if(!canWork())return false;
+   const before=await read(key);
+   await write(key,incoming,before.historyBoundaryReached===true,"daily-utc8-websocket-triggered");
+   const snapshot=await read(key),rows=normalize(snapshot.candles||[],"D");
+   const emaResult=await updateEmaCache(key,rows);
+   if(emaResult.status==="failed")throw new Error("D EMA update failed after UTC+8 daily candle write");
+   if(contract===c&&timeframe==="D"&&canWork()){
+    candles=retainActiveRows(c,"D",rows);loadedKey=key;complete=isHistorySnapshotVerified(snapshot,rows,"D");
+    let emaValues=emaResult.values||null;
+    if(emaResult.updated&&!emaValues){const db=await getDB();emaValues=db?await readEmaSeries(key,rows,db):null}
+    render(candles,selection,"D",emaValues||null,emaResult.deferred);
+   }
+   onState({contract:c,timeframe:"D",count:rows.length,status:"daily-utc8-updated",source:"gate-rest-utc8",emaUpdated:emaResult.updated,emaDeferred:emaResult.deferred});
+   return true;
+  })().catch(error=>{onState({contract:c,timeframe:"D",status:"daily-native-refresh-failed",error:String(error?.message||error)});return false}).finally(()=>dailyRefreshJobs.delete(key));
+  dailyRefreshJobs.set(key,job);return job;
+ }
+
 
  async function range(c,tf,from,to){
   let rows=[];
@@ -930,8 +956,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   // as a realtime trigger, then fetch the native UTC+8 daily candle via REST;
   // never relabel a UTC0 daily OHLCV bar as a UTC+8 candle.
   if(tf==="D"){
-   const token=contract===nextContract&&timeframe==="D"?selection:null;
-   void updateLatest(nextContract,"D",token,false).catch(error=>onState({contract:nextContract,timeframe:"D",status:"daily-native-refresh-failed",error:String(error?.message||error)}));
+   void refreshDailyUtc8(nextContract);
    return true;
   }
   const normalized=normalize(rawRows,tf);
@@ -1024,25 +1049,14 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     })();
    }
 
-   // 2H is the only derived live timeframe and is built from its 1H source.
-   // D is sourced from Gate native 1d REST; its WS feed triggers that native refresh.
+   // 2H is derived from the globally subscribed 1H stream. No selection-time REST seed or latest poll.
+   // D refreshes only from its WS trigger through the Gate UTC+8 daily adapter.
    if(tf==="2H"){
-    void (async()=>{
-     try{
-      const oneKey=keyOf(c,"1H"),hourlyLatest=await latest(c,8,"1H");
-      if(!current(token)||!canWork())return;
-      await write(oneKey,hourlyLatest,false,"two-hour-live-seed");
-      const oneSnapshot=await read(oneKey),hourlyRows=merge(oneSnapshot.candles);
-      twoHourHourly=hourlyRows.slice(-12);
-      const emaResult=await updateEmaCache(oneKey,oneSnapshot.candles);
-      if(emaResult.status==="failed")throw new Error("1H EMA cache failed during 2H live seed");
-      if(loadedKey===key&&candles.length)render(candles,token,tf);
-     }catch(error){onState({symbol,contract:c,timeframe:tf,status:"2h-live-seed-failed",error:String(error?.message||error)})}
-    })();
+    const oneKey=keyOf(c,"1H"),oneSnapshot=await read(oneKey);
+    if(!current(token)||!canWork())return false;
+    twoHourHourly=merge(oneSnapshot.candles||[]).slice(-12);
    }
-   // Latest-tail refresh starts only after the cached series has painted.
-   void restoreRepairTasks().then(()=>scheduleLatestRepairRetry()).catch(error=>onState({status:"repair-task-recovery-failed",error:String(error?.message||error)}));
-   try{await updateLatest(c,tf,token,true,cached)}catch(error){onState({symbol,contract:c,timeframe:tf,status:"latest-refresh-failed",error:String(error?.message||error)})}
+   if(tf==="D"&&displayDB)void restoreEmaRepairTasks().catch(error=>onState({status:"ema-repair-task-recovery-failed",error:String(error?.message||error)}));
    if(!current(token)||!canWork())return false;
    return loadedKey===key&&candles.length>0;
   }catch(e){
@@ -1050,7 +1064,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    return false;
   }
  }
- async function refresh(){if(stopped||!contract||!canWork())return false;return updateLatest(contract,timeframe,selection,true)}
+ async function refresh(){if(stopped||!contract||!canWork())return false;if(timeframe==="D")return refreshDailyUtc8(contract);return false}
  async function createLocalInventory(){
   const plan=buildPatrolPlan(instruments,symbol,timeframe),inventory=new Map();
   for(let offset=0;offset<plan.length;offset+=8){
