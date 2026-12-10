@@ -1220,6 +1220,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
       if(!current(token)||!canWork()||loadedKey!==key||!sameEmaSourceRows(candles,displayRows,tf)||!verifiedEma)return;
       onState({status:"ema-cache-background-verified",key,candleCount:displayRows.length,source:"indexeddb"});
       render(candles,token,tf,verifiedEma,false,false);
+     }catch(error){onState({symbol,contract:c,timeframe:tf,status:"ema-load-deferred",error:String(error?.message||error)})}
     })();
    }
 
