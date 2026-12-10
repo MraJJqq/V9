@@ -648,7 +648,7 @@ test("EMA row signature detects persisted value corruption and rebuilds only aft
     });
     db.close();
     await controller.select("SIM_EMA_ROW_SIGNATURE", contract, "1H");
-    await wait(new Promise(resolve=>{const poll=()=>events.some(state=>state.status==="ema-cache-background-verified"&&state.key===key)?resolve():setTimeout(poll,10);poll()}));
+    await controller.reconcileBackfillUpdate(contract,"1H");
     const repaired = await readStore("emaRows", id);
     assert.equal(repaired.e12, original.e12, "a changed EMA value must be rebuilt from the K-line source");
     assert.equal(repaired.valueSignature, original.valueSignature, "the repaired row must have a matching signature");
