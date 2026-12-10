@@ -74,7 +74,14 @@ Gate USDT 永续
 
 租约续期、失败重试、缓存恢复属于可靠性机制，不是定时巡检，不得误删。
 
-## 6. 非行情功能保护范围
+## 6. 共享接口
+
+- 唯一品种目录：`modules/shared/instrument-catalog.js`。
+- Gate合约池：`modules/shared/universe-v9.js`。
+- 行情卡片报价接口：`window.updateQuotes`。
+- 行情卡片排序接口：`window.setCardOrder`。
+
+## 7. 非行情功能保护范围
 
 清理行情代码时不得改变：
 - Logo、背景、22张行情卡片。
@@ -83,7 +90,7 @@ Gate USDT 永续
 - 独立绘图工具及旋转恢复。
 - 全屏动态适配、PWA和Service Worker。
 
-## 7. 验收条件
+## 8. 验收条件
 
 - 所有品种、所有周期均从统一缓存入口读取。
 - K线和EMA均缓存优先，互不等待。
