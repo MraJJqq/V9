@@ -70,10 +70,10 @@ export function createKlineMaintenanceCoordinator({controller,backfill,isHidden=
       while(cyclePromise){const active=cyclePromise;try{await active}catch(_){}}
       if(!canRun())return false;
       pendingRun=false;pendingReason="scheduled";pendingTargetKey=null;
-      const backfillResume=await startCycle("resume",true);
+      await startCycle("resume",true);
       const liveResume=await controllerResume;
       if(!liveResume.ok)throw liveResume.error;
-      return {live:liveResume.value,backfill:backfillResume};
+      return true;
     })().finally(()=>{
       if(resumePromise===current)resumePromise=null;
       if(pendingRun&&canRun()&&!cyclePromise){
