@@ -1075,7 +1075,7 @@ test("UTC+8 2H historical aggregation preserves OHLCV and 2H direction across mi
       { t: start, o: 100, h: 110, l: 98, c: 107, v: 30 }
     );
     assert.equal(result.c >= result.o, true, "2H direction must compare its own close with its own open");
-    assert.equal((result.c - result.o) / result.o * 100, 7, "2H percentage must use (2H close - 2H open) / 2H open");
+    assert.ok(Math.abs((result.c - result.o) / result.o * 100 - 7) < 1e-12, "2H percentage must use (2H close - 2H open) / 2H open");
   }
 });
 
