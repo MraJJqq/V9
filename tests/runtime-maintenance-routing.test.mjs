@@ -7,7 +7,7 @@ const controller = await readFile(new URL("../kline/gate-kline-controller.js", i
 
 test("page resume restores live updates and runs the lifecycle backfill once without reconnect routing", () => {
   assert.match(runtime, /let backfill=null,maintenance=null,subscriptionManager=null;/);
-  const resume = runtime.match(/function resumeRuntime\\(\\)\\{[^}]*\\}/)?.[0] || "";
+  const resume = runtime.match(/function resumeRuntime\(\)\{[^}]*\}/)?.[0] || "";
   assert.ok(resume, "runtime resume handler must remain explicit");
   assert.ok(resume.indexOf("maintenance.resume()") < resume.indexOf("subscriptionManager?.resume()"));
   assert.doesNotMatch(runtime, /suppressResumeResync|websocket-reconnect|onResync:/,
