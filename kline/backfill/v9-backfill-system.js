@@ -583,7 +583,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
     }}
     emit({status:"backfill-started",total:selectedPlan.length,concurrency:CONCURRENCY});
     await Promise.all(Array.from({length:CONCURRENCY},worker));
-    const sourcePlan=selectedPlan.filter(task=>task.timeframe==="1H"||task.timeframe==="2H");
+    const sourcePlan=(reason==="resume"?plan:selectedPlan).filter(task=>task.timeframe==="1H"||task.timeframe==="2H");
     if(canWork()&&sourcePlan.length)await verifyTwoHourSources(sourcePlan,backDB,marketDB,emit,failed,onSeriesUpdated,reason==="integrity-mismatch",canWork);
     const summary={total:selectedPlan.length,failed:failed.length,failedKeys:[...failed],interrupted:!canWork()};
     emit({status:"backfill-finished",...summary});
