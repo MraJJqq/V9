@@ -24,7 +24,8 @@ test("release checker bypasses HTTP cache and checks on launch and foreground", 
   assert.match(source, /deferReloadUntilIdle\(latest\)/);
   assert.match(source, /setInterval\(tryReloadWhenIdle, 1000\)/);
   assert.match(source, /state\.known !== true/);
-  assert.match(source, /state\.backfillRunning \|\| state\.backfillRetryPending \|\| state\.maintenanceRunning/);\n  assert.match(source, /state\.maintenancePending/);
+  assert.match(source, /state\.backfillRunning \|\| state\.backfillRetryPending \|\| state\.maintenanceRunning/);
+  assert.match(source, /state\.maintenancePending/);
   assert.equal((source.match(/location\.reload\(\)/g) || []).length, 1);
   assert.doesNotMatch(source, /controllerchange|VEGAS_SKIP_WAITING/);
 });
