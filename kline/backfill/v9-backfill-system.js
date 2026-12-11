@@ -608,5 +608,5 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
  function suspend(){paused=true;abort?.abort("page-hidden");clearRetry()}
  function resume(){if(stopped||isHidden())return Promise.resolve(false);paused=false;if(running)return runPromise?.finally(()=>{if(canSchedule())return start("resume")})??Promise.resolve(false);return start("resume")}
  function destroy(){stopped=true;paused=true;abort?.abort("destroyed");clearRetry()}
- return Object.freeze({start,requestFullScan,suspend,resume,destroy,exportDiagnostics,get state(){return Object.freeze({running,paused,stopped})}});
+ return Object.freeze({start,requestFullScan,suspend,resume,destroy,exportDiagnostics,get state(){return Object.freeze({running,paused,stopped,retryPending:!!retryTimer||retryAt>0,retryAt})}});
 }
