@@ -96,3 +96,40 @@ test("a failed backfill is surfaced without starting a second data patrol",async
   assert.deepEqual(result.failures,{backfill:2});
   coordinator.destroy();
 });
+
+
+test("distinct queued repair targets are promoted to one full integrity patrol",async()=>{
+  const gate=deferred(),calls=[];
+  const controller={suspend(){},resume(){},destroy(){}};
+  const backfill={requestRepair(reason,key){
+    calls.push([reason,key]);
+    return calls.length===1?gate.promise:Promise.resolve({failed:0});
+  },suspend(){},resume(){},destroy(){}};
+  const coordinator=createKlineMaintenanceCoordinator({controller,backfill});
+  const first=coordinator.run("open");
+  coordinator.run("integrity-mismatch","series-A");
+  coordinator.run("integrity-mismatch","series-B");
+  gate.resolve({failed:0});
+  await first;
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(calls,[["open",undefined],["integrity-mismatch",undefined]]);
+  coordinator.destroy();
+});
+
+test("duplicate queued repair targets remain a single targeted repair",async()=>{
+  const gate=deferred(),calls=[];
+  const controller={suspend(){},resume(){},destroy(){}};
+  const backfill={requestRepair(reason,key){
+    calls.push([reason,key]);
+    return calls.length===1?gate.promise:Promise.resolve({failed:0});
+  },suspend(){},resume(){},destroy(){}};
+  const coordinator=createKlineMaintenanceCoordinator({controller,backfill});
+  const first=coordinator.run("open");
+  coordinator.run("integrity-mismatch","series-A");
+  coordinator.run("manual-refresh","series-A");
+  gate.resolve({failed:0});
+  await first;
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(calls,[["open",undefined],["integrity-mismatch","series-A"]]);
+  coordinator.destroy();
+});
