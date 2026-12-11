@@ -1102,12 +1102,21 @@ test("UTC+8 2H live aggregation transitions from first hour to second hour and n
   assert.equal(firstHour.length, 1);
   assert.deepEqual({ t: firstHour[0].t, o: firstHour[0].o, h: firstHour[0].h, l: firstHour[0].l, c: firstHour[0].c, v: firstHour[0].v },
     { t: start, o: 100, h: 104, l: 98, c: 102, v: 7 });
+  const missingSecondHour = aggregate2HLive([first], (start + hour + 30 * 60) * 1000);
+  assert.deepEqual(missingSecondHour, [],
+    "after the odd hour begins, a missing second 1H candle must not produce a stale partial 2H candle");
   const secondHour = aggregate2HLive([first, second], (start + hour + 30 * 60) * 1000);
   assert.equal(secondHour.length, 1);
   assert.deepEqual({ t: secondHour[0].t, o: secondHour[0].o, h: secondHour[0].h, l: secondHour[0].l, c: secondHour[0].c, v: secondHour[0].v },
     { t: start, o: 100, h: 109, l: 98, c: 108, v: 18 });
   assert.deepEqual(aggregate2HLive([first, second], (start + 2 * hour) * 1000), [],
     "at the next even Beijing hour, the previous live pair must no longer be exposed as current");
+});
+
+test("2H cache seed merges rather than overwrites realtime 1H rows received during the async read", async () => {
+  const source = await readFile(new URL("../kline/gate-kline-controller.js", import.meta.url), "utf8");
+  assert.match(source, /twoHourHourly=merge\(twoHourHourly,hourlyRows\)\.slice\(-12\)/,
+    "the delayed cache seed must merge with the current in-memory realtime 1H rows");
 });
 
 test("2H candle view determines body color from the aggregated close and open", async () => {
