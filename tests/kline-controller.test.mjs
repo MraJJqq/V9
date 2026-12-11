@@ -1117,6 +1117,12 @@ test("2H cache seed merges rather than overwrites realtime 1H rows received duri
   const source = await readFile(new URL("../kline/gate-kline-controller.js", import.meta.url), "utf8");
   assert.match(source, /twoHourHourly=merge\(twoHourHourly,hourlyRows\)\.slice\(-12\)/,
     "the delayed cache seed must merge with the current in-memory realtime 1H rows");
+  const start = utc("2026-12-11T14:00:00+08:00");
+  const realtime = { t: start + hour, o: 102, h: 110, l: 101, c: 109, v: 12, _wsReceivedAt: 1000 };
+  const cached = { t: start + hour, o: 102, h: 108, l: 101, c: 107, v: 9 };
+  const merged = mergeCandleRows([realtime], [cached]);
+  assert.deepEqual(merged, [realtime],
+    "a delayed cache snapshot without a newer source timestamp must not replace the in-flight websocket candle");
 });
 
 test("2H candle view determines body color from the aggregated close and open", async () => {
