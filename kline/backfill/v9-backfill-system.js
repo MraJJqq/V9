@@ -498,9 +498,15 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
      if(targetKey&&task.key!==targetKey)continue;
      const prev=old.get(task.key),meta=await readOne(marketDB,META,task.key);
      const fullInventoryPass=reason==="open"||reason==="resume"||reason==="websocket-reconnect"||reason==="integrity-mismatch"||reason==="manual-refresh";
-     // Completion metadata alone must never hide a missing candle.
-     const localRows=fullInventoryPass?null:await readAll(marketDB,ROWS,"series",task.key);
-     if(!fullInventoryPass&&hasVerifiedCompletedHistory(prev,meta,task.key,task.timeframe,localRows)){
+     // Completion metadata alone must never hide a missing candle. Only
+     // previously completed tasks need this pre-skip read; a read fault is
+     // isolated to that series and the worker gets its normal repair attempt.
+     let localRows=null,localCacheReadFailed=false;
+     if(!fullInventoryPass&&prev?.status==="completed"){
+      try{localRows=await readAll(marketDB,ROWS,"series",task.key)}
+      catch(error){localCacheReadFailed=true;emit({status:"backfill-series-cache-read-failed",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,key:task.key,error:String(error?.message||error)})}
+     }
+     if(!fullInventoryPass&&!localCacheReadFailed&&hasVerifiedCompletedHistory(prev,meta,task.key,task.timeframe,localRows)){
       emit({status:"backfill-series-scan-skipped",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,key:task.key,reason:"completed-history-proof-valid"});
       continue;
      }
