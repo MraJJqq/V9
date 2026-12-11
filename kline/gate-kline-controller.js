@@ -209,6 +209,8 @@ export function aggregate2HLive(rows,now=Date.now()){
  // A provisional 2H candle must begin with the even-hour 1H candle.
  // Never relabel an odd-hour candle as the 2H opening candle.
  if(!items.length||items[0].t!==start)return [];
+ // Once the odd UTC+8 hour has begun, do not expose a stale first-hour-only aggregate.
+ if(currentHour>=start+3600&&(items.length<2||items[1].t!==start+3600))return [];
  if(items.length>1&&items[1].t!==start+3600)return [];
  const wsReceivedAt=Math.max(...items.map(row=>Number(row._wsReceivedAt)||0)),restRequestedAt=Math.max(...items.map(row=>Number(row._restRequestedAt)||0));return [{t:start,o:items[0].o,h:Math.max(...items.map(row=>row.h)),l:Math.min(...items.map(row=>row.l)),c:items[items.length-1].c,v:items.reduce((sum,row)=>sum+row.v,0),...(wsReceivedAt?{_wsReceivedAt:wsReceivedAt}:{}),...(restRequestedAt?{_restRequestedAt:restRequestedAt}:{})}];
 }
@@ -908,7 +910,9 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
       const oneKey=keyOf(c,"1H"),oneSnapshot=await read(oneKey);
       if(!current(token)||!canWork())return;
       const hourlyRows=normalize(oneSnapshot.candles||[],"1H");
-      twoHourHourly=hourlyRows.slice(-12);
+      // Merge the asynchronous cache seed with 1H rows received while the read was in flight.
+      // The realtime rows carry source timestamps and must not be overwritten by an older cache snapshot.
+      twoHourHourly=merge(twoHourHourly,hourlyRows).slice(-12);
       if(loadedKey===key&&candles.length){
        const db=await getDB(),emaValues=db?await readEmaSeries(key,candles,db):null;
        if(current(token)&&loadedKey===key)render(candles,token,tf,emaValues||null);
