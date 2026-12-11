@@ -648,3 +648,14 @@ test("maintenance resumes live K-line independently of a pending backfill cycle"
  assert.equal(backfillResumeCalled,true);
  coordinator.destroy();
 });
+ 
+test("live controller resume errors are surfaced without cancelling backfill",async()=>{
+ let backfillCalled=false;
+ const expectedError=new Error("live resume failed");
+ const controller={resume:()=>Promise.reject(expectedError),suspend(){},destroy(){}};
+ const backfill={resume:async()=>{backfillCalled=true;return {failed:0}},requestFullScan:async()=>({failed:0}),suspend(){},destroy(){}};
+ const coordinator=createKlineMaintenanceCoordinator({controller,backfill,isHidden:()=>false});
+ await assert.rejects(coordinator.resume(),error=>error===expectedError);
+ assert.equal(backfillCalled,true,"backfill continues independently even when live resume fails");
+ coordinator.destroy();
+});
