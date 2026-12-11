@@ -501,8 +501,15 @@ test("all-series realtime subscriptions and historical backfill are the only K-l
   assert.match(backfill,/meta\.cacheIntegrityStatus==="verified"&&meta\.structureVerified===true/);
   assert.match(backfill,/meta\.newestTimestamp>=expectedLatestCandleTimestamp\(tf\)/,
     "a completed-history task with a stale latest candle must be rechecked by backfill");
-  assert.match(backfill,/const fullInventoryPass=reason==="open"\|\|reason==="resume"\|\|reason==="websocket-reconnect"\|\|reason==="integrity-mismatch"\|\|reason==="manual-refresh"/,
-    "startup, resume and reconnect must inventory every symbol/timeframe for missing ranges");
+  assert.match(backfill,/const fullInventoryPass=reason==="open"\|\|reason==="websocket-reconnect"\|\|reason==="integrity-mismatch"\|\|reason==="manual-refresh"/,
+    "startup and explicit repair triggers may inventory every series, but resume must not");
+  assert.match(backfill,/reason==="resume"&&prev\?\.status==="completed"/,
+    "resume must preserve completed history tasks and only continue unfinished work");
+  assert.match(backfill,/reason==="resume"\?plan:selectedPlan/,
+    "resume must still re-run the lightweight 1H/2H source verification stage");
+  assert.match(backfill,/async function verifyTwoHourSources\([\s\S]*?canContinue=\(\)=>true/);
+  assert.match(backfill,/verifyTwoHourSources\(sourcePlan,backDB,marketDB,emit,failed,onSeriesUpdated,reason==="integrity-mismatch",canWork\)/,
+    "2H source verification must stop when the page becomes hidden");
   assert.match(controller,/async function ingestRealtime\(nextContract,tf,rawRows\)/);
   assert.match(manager,/\[\["1h","1H"\],\["4h","4H"\],\["8h","8H"\],\["1d","D"\]\]/);
   assert.match(controller,/if\(tf==="D"\)[\s\S]*?refreshNativeDaily\(nextContract\)/);
