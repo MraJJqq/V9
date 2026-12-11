@@ -95,6 +95,7 @@ function beginTransition(target){
  const next={symbolIndex:target.symbolIndex,timeframe:target.timeframe};
  if(next.symbolIndex===logoIndex&&next.timeframe===timeframe){scheduleSymbolRotation();return;}
  transitionActive=true;activeTarget=next;
+ const previousState={symbolIndex:logoIndex,timeframe};
  const run=++transitionRun;
  if(rotationTimer!==null){clearTimeout(rotationTimer);rotationTimer=null;}
  const symbolChanged=next.symbolIndex!==logoIndex,timeframeChanged=next.timeframe!==timeframe;
@@ -124,10 +125,31 @@ function beginTransition(target){
    if(destroyed||isRuntimeHidden()||run!==transitionRun)return;
    const selected=controller.state;
    if(selectionApplied!==true||selected.symbol!==item.symbol||selected.contract!==GATE_CONTRACTS[item.symbol]||selected.timeframe!==timeframe){
-    console.warn("[VEGAS V9] viewport selection not committed; keeping mismatched viewport hidden",{
+    console.warn("[VEGAS V9] viewport selection not committed; restoring the last committed symbol",{
      expected:{symbol:item.symbol,contract:GATE_CONTRACTS[item.symbol],timeframe},
-     actual:{symbol:selected.symbol,contract:selected.contract,timeframe:selected.timeframe},
+     actual:{symbol:selected.symbol,contract:selected.contract,timeframe},
      selectionApplied
+    });
+    const previousItem=sessionQueue[previousState.symbolIndex];
+    if(!previousItem){transitionActive=false;activeTarget=null;return;}
+    logoIndex=previousState.symbolIndex;
+    timeframe=previousState.timeframe;
+    try{localStorage.setItem(STORAGE,timeframe)}catch(_){}
+    sendLogoState(logoIndex,timeframe);
+    sendTimeframeState(timeframe);
+    drawingTools.setSymbol(previousItem.symbol);
+    Promise.resolve(controller.select(previousItem.symbol,GATE_CONTRACTS[previousItem.symbol],timeframe)).catch(error=>{
+     console.warn("[VEGAS V9] previous viewport restore failed",error);
+     return false;
+    }).then(restored=>{
+     if(destroyed||isRuntimeHidden()||run!==transitionRun)return;
+     const state=controller.state;
+     const restoredOk=restored===true&&state.symbol===previousItem.symbol&&state.contract===GATE_CONTRACTS[previousItem.symbol]&&state.timeframe===timeframe;
+     if(restoredOk)app.classList.remove("is-symbol-transitioning");
+     transitionActive=false;activeTarget=null;
+     const queued=queuedTarget;queuedTarget=null;
+     if(queued&&(queued.symbolIndex!==logoIndex||queued.timeframe!==timeframe))beginTransition(queued);
+     else if(restoredOk&&!interactionLocks.size&&!userRotationPaused)scheduleSymbolRotation();
     });
     return;
    }
