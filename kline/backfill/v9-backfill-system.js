@@ -300,7 +300,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
  let stopped=false,running=false,paused=false,runPromise=null,abort=null,retryTimer=0,retryAt=0,lockTimer=0,leaseLost=false,engineAttempt=0,rerunRequested=false,rerunTargetKey=null,rerunReason="manual-refresh";
  const LIFECYCLE_KEY="vegas-v9-backfill-lifecycle-v2";
  let resumeWindow=null;
- function readLifecycleMarker(){try{const value=JSON.parse(localStorage.getItem(LIFECYCLE_KEY)||"null");return value&&(Number.isFinite(value.backgroundAt)||Number.isFinite(value.foregroundAt))?value:null}catch(_){return null}}
+ function readLifecycleMarker(){try{const value=JSON.parse(localStorage.getItem(LIFECYCLE_KEY)||"null");return value&&(Number.isFinite(value.backgroundAt)||Number.isFinite(value.completedThrough))?value:null}catch(_){return null}}
  function writeLifecycleMarker(value){try{localStorage.setItem(LIFECYCLE_KEY,JSON.stringify(value));return true}catch(_){return false}}
  function hasMissingCandlesInWindow(rawRows,tf,fromMs,toMs){
   if(!Number.isFinite(fromMs)||!Number.isFinite(toMs)||toMs<=fromMs)return false;
@@ -522,9 +522,13 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
   // background timestamp so reload/reopen follows the same bounded-window path.
   if(reason==="open"){
    const marker=readLifecycleMarker(),now=Date.now();
-   if(marker&&Number.isFinite(marker.backgroundAt)){
-    resumeWindow={backgroundAt:marker.backgroundAt,from:marker.backgroundAt,to:now};
-    writeLifecycleMarker({...marker,foregroundAt:now});
+   if(marker){
+    if(Number.isFinite(marker.backgroundAt)){
+     resumeWindow={backgroundAt:marker.backgroundAt,from:marker.backgroundAt,to:now};
+     writeLifecycleMarker({...marker,foregroundAt:now});
+    }else resumeWindow=null;
+    // A completed lifecycle marker means this is a routine reopen, not a
+    // first-install inventory pass.
     reason="resume";
    }
   }
