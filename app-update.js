@@ -17,8 +17,8 @@ function tryReloadWhenIdle() {
   try { state = window.V9Kline?.maintenanceState || null; } catch (_) {}
   // Unknown state is not permission to reload: wait until the runtime publishes it.
   if (!state || state.known !== true) return;
-  if (state.backfillRunning || state.maintenanceRunning ||
-      state.backfillPaused || state.maintenanceSuspended || state.destroyed) return;
+  if (state.backfillRunning || state.backfillRetryPending || state.maintenanceRunning ||
+      state.maintenancePending || state.backfillPaused || state.maintenanceSuspended || state.destroyed) return;
 
   const latest = pendingRelease;
   try {
