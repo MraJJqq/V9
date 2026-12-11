@@ -529,7 +529,7 @@ test("all-series realtime subscriptions and historical backfill are the only K-l
   assert.doesNotMatch(maintenance,/controller\.refreshAll|createLocalInventory/,
     "maintenance coordination must not launch an independent latest-data patrol");
   assert.match(maintenance,/backfill\.requestFullScan\(reason,targetKey\|\|undefined\)/);
-  assert.match(maintenance,/reason==="websocket-reconnect"/);
+  assert.doesNotMatch(maintenance,/websocket-reconnect/);
   assert.match(runtime,/maintenance\.run\("integrity-mismatch",s\.key\)/);
   assert.match(runtime,/maintenance\.run\("manual-refresh","gate-usdt:"\+state\.contract\+":"\+state\.timeframe\)/);
   assert.match(runtime,/maintenance\.run\("open"\)/);
