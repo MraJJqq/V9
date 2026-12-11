@@ -988,7 +988,7 @@ test("select displays K-line and EMA from one matched cache snapshot", async () 
  assert.ok(start>=0&&end>start,"controller select implementation must be present");
  const body=source.slice(start,end);
  const pairedRead=body.indexOf("const [cached,cachedEmaPayload]=await Promise.all([read(key),cachedEmaPromise])");
- const pairedPaint=body.indexOf("render(candles,token,tf,displayEma,false,false)");
+ const pairedPaint=body.indexOf("const displayCommitted=render(candles,token,tf,displayEma,false,false)");
  const backgroundDbWait=body.indexOf("await displayDBPromise");
  assert.match(body,/const cachedEmaPromise=readEmaDisplayCacheForSelection\(key,\{getDB,getHotSeries\}\)/);
  assert.ok(pairedRead>body.indexOf("const cachedEmaPromise="),"both caches must be read in parallel");
@@ -1000,6 +1000,12 @@ test("select displays K-line and EMA from one matched cache snapshot", async () 
   "EMA cache completion must not paint independently ahead of its matching K-line series");
  assert.doesNotMatch(body.slice(0,pairedRead),/candles=\[\]\s*;\s*loadedKey=/,
   "selection must not clear the current chart while IndexedDB is still loading");
+ assert.match(body,/return loadedKey===key/,
+  "an empty but committed target snapshot is still a successful selection");
+ assert.match(body,/return render\(candles,token,tf,null,false,false\)&&loadedKey===key/,
+  "cache read failure must commit same-series or volatile fallback rows, never retain another symbol");
+ assert.match(body,/cachedEmaPromise=readEmaDisplayCacheForSelection[\s\S]*?return null;/,
+  "EMA cache failure must not prevent the matching K-line snapshot from being displayed");
  assert.doesNotMatch(source,/websocket-hourly-daily-aggregation|aggregateDaily\(hourlyRows/,
   "D history must never be synthesized from 1H websocket updates");
 });
