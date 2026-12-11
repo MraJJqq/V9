@@ -6,7 +6,7 @@ const read = path => readFile(new URL(path, import.meta.url), "utf8");
 
 test("V9 entry installs the home-screen update coordinator without changing app layout", async () => {
   const html = await read("../index.html");
-  assert.match(html, /app-update\.js\?v=v9-20261210-08/);
+  assert.match(html, /app-update\.js\?v=v9-20261211-01/);
   assert.match(html, /id="kline-host"/);
   assert.match(html, /id="logo-frame"/);
   assert.match(html, /id="timeframe-frame"/);
@@ -20,7 +20,12 @@ test("release checker bypasses HTTP cache and checks on launch and foreground", 
   assert.match(source, /updateViaCache:\s*"none"/);
   assert.match(source, /visibilitychange/);
   assert.match(source, /pageshow/);
-  assert.match(source, /sessionStorage\.setItem/);\n  assert.match(source, /deferReloadUntilIdle\(latest\)/);\n  assert.match(source, /setInterval\(tryReloadWhenIdle, 1000\)/);\n  assert.match(source, /state\.known !== true/);\n  assert.match(source, /state\.backfillRunning \|\| state\.maintenanceRunning/);\n  assert.doesNotMatch(source, /location\.reload\(\);[\\s\\S]*?deferReloadUntilIdle/);
+  assert.match(source, /sessionStorage\.setItem/);
+  assert.match(source, /deferReloadUntilIdle\(latest\)/);
+  assert.match(source, /setInterval\(tryReloadWhenIdle, 1000\)/);
+  assert.match(source, /state\.known !== true/);
+  assert.match(source, /state\.backfillRunning \|\| state\.maintenanceRunning/);
+  assert.doesNotMatch(source, /location\.reload\(\);[\\s\\S]*?deferReloadUntilIdle/);
   assert.doesNotMatch(source, /controllerchange|VEGAS_SKIP_WAITING/);
 });
 
@@ -39,6 +44,10 @@ test("release marker matches deployed client version", async () => {
   const updater = await read("../app-update.js");
   const worker = await read("../service-worker.js");
   assert.equal(marker.version, "v9-20261211-01");
-  assert.match(updater, new RegExp(marker.version));\n  const runtime = await read("../modules/v9-runtime.js");\n  assert.match(runtime, /get maintenanceState\\(\\)/);\n  assert.match(runtime, /backfillRunning:backfillState\\.running/);\n  assert.match(runtime, /maintenanceRunning:maintenanceState\\.running/);
+  assert.match(updater, new RegExp(marker.version));
+  const runtime = await read("../modules/v9-runtime.js");
+  assert.match(runtime, /get maintenanceState\\(\\)/);
+  assert.match(runtime, /backfillRunning:backfillState\\.running/);
+  assert.match(runtime, /maintenanceRunning:maintenanceState\\.running/);
   assert.match(worker, new RegExp(marker.version));
 });
