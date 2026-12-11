@@ -541,7 +541,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
      if(targetKey&&task.key!==targetKey)continue;
      const prev=old.get(task.key);
      const meta=await readOne(marketDB,META,task.key);
-     const fullInventoryPass=reason==="websocket-reconnect"||reason==="integrity-mismatch"||reason==="manual-refresh";
+     const fullInventoryPass=reason==="open"||reason==="websocket-reconnect"||reason==="integrity-mismatch"||reason==="manual-refresh";
      // On foreground return, completed series are inspected only across the
      // persisted background interval (with one-candle overlap). A series is
      // queued only when its shared cache is missing an expected closed candle.
