@@ -555,12 +555,11 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
        localRows=await readAll(marketDB,ROWS,"series",task.key);
        resumeWindowHasGap=!!resumeWindow&&hasMissingCandlesInWindow(localRows,task.timeframe,resumeWindow.from,resumeWindow.to);
       }catch(error){localCacheReadFailed=true;emit({status:"backfill-series-cache-read-failed",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,key:task.key,error:String(error?.message||error)})}
-      // Only skip when a persisted background window was actually inspected
-      // and found complete. Without a window, fall through to the full local
-      // cache integrity proof below so completed status cannot hide an old gap.
+      // A clean background window is not proof that older cache ranges are
+      // continuous. Always continue to the full local-cache integrity proof
+      // below before allowing a completed series to be skipped.
       if(resumeWindow&&!resumeWindowHasGap&&!localCacheReadFailed){
-       emit({status:"backfill-series-scan-skipped",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,key:task.key,reason:"background-window-cache-complete"});
-       continue;
+       emit({status:"backfill-series-window-checked",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,key:task.key,reason:"background-window-cache-complete"});
       }
       if(resumeWindowHasGap)emit({status:"backfill-series-window-gap-detected",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,key:task.key,from:resumeWindow.from,to:resumeWindow.to});
      }
