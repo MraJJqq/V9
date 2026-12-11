@@ -35,7 +35,7 @@ function deferReloadUntilIdle(latest) {
   if (pendingRelease && pendingRelease !== latest) return;
   pendingRelease = latest;
   tryReloadWhenIdle();
-  if (!reloadWatch) reloadWatch = setInterval(tryReloadWhenIdle, 1000);
+  if (!reloading && !reloadWatch) reloadWatch = setInterval(tryReloadWhenIdle, 1000);
 }
 
 async function checkRelease() {
