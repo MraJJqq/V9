@@ -40,6 +40,7 @@ export function createKlineMaintenanceCoordinator({controller,backfill,isHidden=
 
   function run(reason="scheduled",targetKey=null) {
     if(!canRun())return Promise.resolve({skipped:true,reason:"not-active"});
+    if(reason!=="open"&&reason!=="integrity-mismatch"&&reason!=="manual-refresh")return Promise.resolve({skipped:true,reason:"no-backfill-trigger"});
     if(cyclePromise){
       pendingRun=true;
       if(priority(reason)>priority(pendingReason))pendingReason=reason;
