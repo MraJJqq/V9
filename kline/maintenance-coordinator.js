@@ -2,21 +2,19 @@ export function createKlineMaintenanceCoordinator({controller,backfill,isHidden=
   if (!controller || !backfill) throw new TypeError("K-line lifecycle requires both engines");
   let destroyed=false,suspended=false,cyclePromise=null,resumePromise=null;
   let pendingRun=false,pendingReason="scheduled",pendingTargetKey=null;
-  let lifecycleEpoch=0,initialBackfillStarted=false;
+  let lifecycleEpoch=0;
 
   const canRun=()=>!destroyed&&!suspended&&!isHidden();
-  const priority=reason=>reason==="integrity-mismatch"?3:(reason==="websocket-reconnect"||reason==="manual-refresh")?2:1;
+  const priority=reason=>reason==="integrity-mismatch"?2:reason==="manual-refresh"?1:0;
 
   async function executeCycle(reason,resuming=false,epoch=lifecycleEpoch,targetKey=null) {
     if(!canRun()||epoch!==lifecycleEpoch)return {skipped:true,reason:"not-active"};
 
-    const backfillDue=resuming||reason==="integrity-mismatch"||
-      reason==="websocket-reconnect"||reason==="manual-refresh"||!initialBackfillStarted;
+    const backfillDue=resuming||reason==="open"||reason==="integrity-mismatch"||reason==="manual-refresh";
     if(!backfillDue)return {skipped:true,reason:"no-backfill-trigger"};
 
-    initialBackfillStarted=true;
     const result=await Promise.resolve().then(()=>
-      resuming?backfill.resume():backfill.requestFullScan(reason,targetKey||undefined)
+      resuming?backfill.resume():backfill.requestRepair(reason,targetKey||undefined)
     );
     const failed=result&&typeof result==="object"?
       Math.max(0,Number(result.failed)||0)+(result.engineFailed&&!(Number(result.failed)>0)?1:0):0;
