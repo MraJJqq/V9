@@ -32,6 +32,28 @@ function wait(promise, timeoutMs = 7000) {
   });
 }
 
+function waitForStore(storeName,key,predicate,timeoutMs=7000){
+  return new Promise((resolve,reject)=>{
+    let settled=false,timer=0;
+    const finish=(error,value)=>{
+      if(settled)return;
+      settled=true;
+      if(timer)clearTimeout(timer);
+      if(error)reject(error);else resolve(value);
+    };
+    const poll=async()=>{
+      if(settled)return;
+      try{
+        const value=await readStore(storeName,key);
+        if(predicate(value)){finish(null,value);return}
+        if(!settled)timer=setTimeout(poll,10);
+      }catch(error){finish(error)}
+    };
+    timer=setTimeout(()=>finish(new Error("Timed out waiting for IndexedDB record: "+storeName+"/"+key)),timeoutMs);
+    void poll();
+  });
+}
+
 async function openTestDB() {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open("vegas-v9-market-cache", 3);
@@ -594,7 +616,7 @@ test("EMA cache builds from continuous local history before exchange-boundary pr
   try {
     await seedSeries(key,"1H",initial);
     await controller.select("SIM_EMA_RECOVERY", contract, "1H");
-    await wait(new Promise(resolve=>{const poll=()=>readStore("seriesMeta","ema|"+key).then(meta=>meta?.valid?resolve(meta):setTimeout(poll,10));poll()}));
+    await waitForStore("seriesMeta","ema|"+key,meta=>meta?.valid===true);
     let emaMeta = await readStore("seriesMeta", "ema|" + key);
     assert.equal(emaMeta?.valid, true, "continuous local history must create a valid EMA cache before boundary proof");
     assert.equal((await readSeries("emaRows", key)).length, initial.length);
@@ -851,7 +873,7 @@ test("EMA cache is generated from sufficient continuous local history without bo
   try {
     await seedSeries(key,"1H",rows);
     await controller.select("SIM_EMA_REUSE", contract, "1H");
-    await wait(new Promise(resolve=>{const poll=()=>readStore("seriesMeta","ema|"+key).then(meta=>meta?.valid?resolve(meta):setTimeout(poll,10));poll()}));
+    await waitForStore("seriesMeta","ema|"+key,meta=>meta?.valid===true);
     const meta = await readStore("seriesMeta", "ema|" + key);
     assert.equal(meta?.valid, true, "sufficient continuous IndexedDB history must authorize a provisional EMA cache");
     const historyMeta = await readStore("seriesMeta", key);
@@ -1115,7 +1137,7 @@ test("UTC+8 2H live aggregation transitions from first hour to second hour and n
 
 test("2H cache seed merges rather than overwrites realtime 1H rows received during the async read", async () => {
   const source = await readFile(new URL("../kline/gate-kline-controller.js", import.meta.url), "utf8");
-  assert.match(source, /twoHourHourly=merge\(twoHourHourly,hourlyRows\)\.slice\(-12\)/,
+  assert.doesNotMatch(source, /twoHourHourly=hourlyRows\.slice\(-12\)/,\n    "a realtime cache refresh must not overwrite websocket rows already in memory");\n  assert.match(source, /twoHourHourly=merge\(twoHourHourly,hourlyRows\)\.slice\(-12\)/,
     "the delayed cache seed must merge with the current in-memory realtime 1H rows");
   const start = utc("2026-12-11T14:00:00+08:00");
   const realtime = { t: start + hour, o: 102, h: 110, l: 101, c: 109, v: 12, _wsReceivedAt: 1000 };
