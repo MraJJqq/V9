@@ -63,13 +63,17 @@ export function createKlineMaintenanceCoordinator({controller,backfill,isHidden=
     if(resumePromise)return resumePromise;
     suspended=false;
     // Resume live K-line immediately; do not wait for a backfill cycle.
-    void Promise.resolve().then(()=>controller.resume()).catch(()=>{});
+    const controllerResume=Promise.resolve().then(()=>controller.resume()).then(
+      value=>({ok:true,value}),error=>({ok:false,error})
+    );
     const current=(async()=>{
       while(cyclePromise){const active=cyclePromise;try{await active}catch(_){}}
       if(!canRun())return false;
       pendingRun=false;pendingReason="scheduled";pendingTargetKey=null;
-      await startCycle("resume",true);
-      return true;
+      const backfillResume=await startCycle("resume",true);
+      const liveResume=await controllerResume;
+      if(!liveResume.ok)throw liveResume.error;
+      return {live:liveResume.value,backfill:backfillResume};
     })().finally(()=>{
       if(resumePromise===current)resumePromise=null;
       if(pendingRun&&canRun()&&!cyclePromise){
