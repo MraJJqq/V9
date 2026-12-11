@@ -11,7 +11,7 @@ test("maintenance coordinator runs only the independent history backfill",async(
     refreshAll(){calls.push("latest-patrol");throw new Error("must not run")},
     suspend(){},resume(){calls.push("controller-resume")},destroy(){}
   };
-  const backfill={requestFullScan(reason,key){calls.push(["backfill",reason,key]);return Promise.resolve({total:110,failed:0})},
+  const backfill={requestRepair(reason,key){calls.push(["backfill",reason,key]);return Promise.resolve({total:110,failed:0})},
     suspend(){},resume(){calls.push("backfill-resume");return Promise.resolve({failed:0})},destroy(){}};
   const coordinator=createKlineMaintenanceCoordinator({controller,backfill});
   await coordinator.run("open");
@@ -20,7 +20,7 @@ test("maintenance coordinator runs only the independent history backfill",async(
   coordinator.destroy();
 });
 
-test("integrity repair and websocket reconnect triggers are queued without a latest-data patrol",async()=>{
+test("integrity repair is queued while websocket reconnect is ignored",async()=>{
   const gate=deferred(),calls=[];
   const controller={refreshAll(){calls.push("latest-patrol")},suspend(){},resume(){},destroy(){}};
   const backfill={requestFullScan(reason,key){calls.push([reason,key]);return calls.length===1?gate.promise:Promise.resolve({failed:0})},
@@ -72,7 +72,7 @@ test("destroy prevents a queued backfill rerun",async()=>{
   assert.equal(calls,1);
 });
 
-test("only startup, integrity recovery, reconnect and resume can trigger backfill",async()=>{
+test("only startup, integrity recovery, manual repair and resume can trigger backfill",async()=>{
   const calls=[];
   const controller={suspend(){},resume(){calls.push("controller-resume")},destroy(){}};
   const backfill={requestFullScan(reason,key){calls.push(["scan",reason,key]);return Promise.resolve({failed:0})},
