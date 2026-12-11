@@ -727,7 +727,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
      const twoSnapshot=await read(twoKey),byTime=new Map((twoSnapshot.candles||[]).map(row=>[row.t,row]));
      const changed=closedPairs.filter(row=>{const old=byTime.get(row.t);return !old||old.o!==row.o||old.h!==row.h||old.l!==row.l||old.c!==row.c||old.v!==row.v});
      if(changed.length)await write(twoKey,changed,twoSnapshot.historyBoundaryReached===true,"websocket-hourly-aggregation");
-     if(contract===sourceContract&&timeframe==="2H")twoHourHourly=hourlyRows.slice(-12);
+     if(contract===sourceContract&&timeframe==="2H")twoHourHourly=merge(twoHourHourly,hourlyRows).slice(-12);
      if(changed.length||contract===sourceContract&&timeframe==="2H"){
       let persistedTwo=twoSnapshot,twoEma=null;
       if(changed.length){
