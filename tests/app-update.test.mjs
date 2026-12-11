@@ -24,7 +24,7 @@ test("release checker bypasses HTTP cache and checks on launch and foreground", 
   assert.match(source, /deferReloadUntilIdle\(latest\)/);
   assert.match(source, /setInterval\(tryReloadWhenIdle, 1000\)/);
   assert.match(source, /state\.known !== true/);
-  assert.match(source, /state\.backfillRunning \|\| state\.backfillRetryPending \|\| state\.maintenanceRunning/);
+  assert.match(source, /state\.backfillRunning \|\| state\.backfillRetryPending \|\| state\.maintenanceRunning/);\n  assert.match(source, /state\.maintenancePending/);
   assert.equal((source.match(/location\.reload\(\)/g) || []).length, 1);
   assert.doesNotMatch(source, /controllerchange|VEGAS_SKIP_WAITING/);
 });
@@ -47,7 +47,10 @@ test("release marker matches deployed client version", async () => {
   assert.match(updater, new RegExp(marker.version));
   const runtime = await read("../modules/v9-runtime.js");
   assert.match(runtime, /get maintenanceState\(\)/);
-  assert.match(runtime, /backfillRunning:backfillState\.running/);\n  assert.match(runtime, /backfillRetryPending:backfillState\.retryPending/);\n  assert.match(runtime, /backfillRetryAt:backfillState\.retryAt/);
-  assert.match(runtime, /maintenanceRunning:maintenanceState\.running/);\n  assert.match(runtime, /maintenancePending:maintenanceState\.pendingRun/);
+  assert.match(runtime, /backfillRunning:backfillState\.running/);
+  assert.match(runtime, /backfillRetryPending:backfillState\.retryPending/);
+  assert.match(runtime, /backfillRetryAt:backfillState\.retryAt/);
+  assert.match(runtime, /maintenanceRunning:maintenanceState\.running/);
+  assert.match(runtime, /maintenancePending:maintenanceState\.pendingRun/);
   assert.match(worker, new RegExp(marker.version));
 });
