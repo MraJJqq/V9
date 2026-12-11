@@ -364,6 +364,8 @@ test("engine startup failure is retried after IndexedDB becomes available", asyn
  try{
   await system.start();
   assert.ok(retry,"engine failure must schedule an automatic retry");
+  assert.equal(system.state.retryPending,true,"the updater-facing state must report a scheduled retry as active work");
+  assert.ok(system.state.retryAt>Date.now(),"the updater-facing state must expose the scheduled retry deadline");
   indexedDB.open=originalOpen;
   globalThis.setTimeout=originalSetTimeout;
   retry();
