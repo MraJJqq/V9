@@ -188,7 +188,7 @@ export function getEmaReadiness(snapshot,rows,tf,now=Date.now()){
 export function mergePendingWriteRows(previous,next){return {rows:merge(previous?.rows,next.rows),done:previous?previous.done===true&&next.done===true:next.done===true,status:next.status||previous?.status||"ok",error:next.error??previous?.error??null}};
 export function aggregate2H(rows,now=Date.now()){
  const groups=new Map();
- for(const candle of merge(rows)){
+ for(const candle of merge(rows).filter(row=>isValidCandle(row,"1H"))){
   const start=Math.floor(candle.t/7200)*7200;
   if(!groups.has(start))groups.set(start,[]);
   groups.get(start).push(candle);
@@ -205,7 +205,7 @@ export function aggregate2H(rows,now=Date.now()){
 }
 export function aggregate2HLive(rows,now=Date.now()){
  const currentHour=Math.floor(now/3600000)*3600,start=Math.floor(currentHour/7200)*7200;
- const items=merge(rows).filter(row=>row.t>=start&&row.t<=currentHour&&row.t<start+7200);
+ const items=merge(rows).filter(row=>isValidCandle(row,"1H")&&row.t>=start&&row.t<=currentHour&&row.t<start+7200);
  // A provisional 2H candle must begin with the even-hour 1H candle.
  // Never relabel an odd-hour candle as the 2H opening candle.
  if(!items.length||items[0].t!==start)return [];
@@ -778,7 +778,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   for(const row of incoming){const prior=byTime.get(row.t);if(!prior||row.t===latestTime&&candleSourceWins(row,prior))byTime.set(row.t,row)}
   return [...byTime.values()].sort((a,b)=>a.t-b.t);
  }
- function render(rows,token=selection,tf=timeframe,emaValues=null,deferEma=false,preserveViewport=true){if(stopped||token!==selection||tf!==timeframe)return false;void deferEma;const w=frame?.contentWindow;if(!w)return false;const live=tf==="2H"?aggregate2HLive(twoHourHourly):[],displayRows=live.length?merge(rows.filter(row=>row.t!==live[0].t),live):rows,emaRows=emaCandlesForRender(rows,displayRows,live.length>0),hasEma=!!emaValues&&typeof emaValues==="object"&&!Array.isArray(emaValues);if(hasEma){w.setCandles?.(displayRows,{preserveViewport});w.setVegasEmaCandles?.(emaRows,emaValues,false)}else{w.setVegasEmaCandles?.([],{ },false);w.setCandles?.(displayRows,{preserveViewport});w.setVegasEmaCandles?.(emaRows,null,false)}w.setHistoryStatus?.(symbol,displayRows.length,complete,complete?"ready":"loading","",tf);return true}
+ function render(rows,token=selection,tf=timeframe,emaValues=null,deferEma=false,preserveViewport=true){if(stopped||token!==selection||tf!==timeframe)return false;void deferEma;const w=frame?.contentWindow;if(!w)return false;const sourceRows=normalize(rows,tf),live=tf==="2H"?aggregate2HLive(normalize(twoHourHourly,"1H")):[],displayRows=normalize(live.length?merge(sourceRows.filter(row=>row.t!==live[0].t),live):sourceRows,tf),emaRows=emaCandlesForRender(sourceRows,displayRows,live.length>0),hasEma=!!emaValues&&typeof emaValues==="object"&&!Array.isArray(emaValues);if(hasEma){w.setCandles?.(displayRows,{preserveViewport});w.setVegasEmaCandles?.(emaRows,emaValues,false)}else{w.setVegasEmaCandles?.([],{ },false);w.setCandles?.(displayRows,{preserveViewport});w.setVegasEmaCandles?.(emaRows,null,false)}w.setHistoryStatus?.(symbol,displayRows.length,complete,complete?"ready":"loading","",tf);return true}
  function current(token=selection){return !stopped&&token===selection}
  async function refreshNativeDaily(nextContract){
   const key=keyOf(nextContract,"D"),last=dailyRefreshAt.get(key)||0;
