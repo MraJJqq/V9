@@ -258,17 +258,21 @@ export function isVerifiedHistoryBoundary(meta,key=null,rows=null,tf=null){
  if(Array.isArray(rows)){const valid=normalize(rows,proof.timeframe);if(!valid.length||valid[0].t!==proof.oldestTimestamp)return false}
  return isValidHistoryBoundaryProof(proof,{key,timeframe:tf,oldestTimestamp:Array.isArray(rows)?proof.oldestTimestamp:null,status:meta?.historyBoundaryStatus});
 }
-function hasVerifiedCompletedHistory(task,meta,key,tf){
- return task?.status==="completed"&&task.result?.boundaryReached===true&&
+export function hasVerifiedCompletedHistory(task,meta,key,tf,rawRows){
+ if(!Array.isArray(rawRows))return false;
+ const rows=normalize(rawRows.map(({id,series,...row})=>row),tf);
+ const rawRowsValid=rawRows.length===rows.length&&rawRows.every(row=>
+  row?.id===key+"|"+Number(row?.t)&&row?.series===key&&isValidCandle(row,tf));
+ return task?.status==="completed"&&task.result?.boundaryReached===true&&rawRowsValid&&rows.length>0&&
   meta?.historyBoundaryReached===true&&meta.historyComplete===true&&meta.historyBoundaryStatus!=="cache-integrity-mismatch"&&
   meta.requestStatus!=="cache-integrity-mismatch"&&meta.latestGapStatus==="clear"&&
   meta.cacheIntegrityStatus==="verified"&&meta.structureVerified===true&&
   Number.isFinite(meta.newestTimestamp)&&meta.newestTimestamp>=expectedLatestCandleTimestamp(tf)&&
-  Number.isFinite(meta.candleCount)&&meta.candleCount>0&&
-  Number.isFinite(meta.oldestTimestamp)&&Number.isFinite(meta.newestTimestamp)&&
+  meta.candleCount===rows.length&&meta.oldestTimestamp===rows[0].t&&meta.newestTimestamp===rows.at(-1).t&&
+  findCandleGaps(rows,tf).length===0&&
   meta.historyBoundaryProof?.oldestTimestamp===meta.oldestTimestamp&&
-  isVerifiedHistoryBoundary(meta,key,null,tf);
-}
+  isVerifiedHistoryBoundary(meta,key,rows,tf);
+ }
 
 export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUpdated=()=>{},verifySeries=async()=>true,isHidden=()=>document.hidden}={}){
  let stopped=false,running=false,paused=false,runPromise=null,abort=null,retryTimer=0,retryAt=0,lockTimer=0,leaseLost=false,engineAttempt=0,rerunRequested=false,rerunTargetKey=null,rerunReason="manual-refresh";
@@ -494,7 +498,9 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
      if(targetKey&&task.key!==targetKey)continue;
      const prev=old.get(task.key),meta=await readOne(marketDB,META,task.key);
      const fullInventoryPass=reason==="open"||reason==="resume"||reason==="websocket-reconnect"||reason==="integrity-mismatch"||reason==="manual-refresh";
-     if(!fullInventoryPass&&hasVerifiedCompletedHistory(prev,meta,task.key,task.timeframe)){
+     // Completion metadata alone must never hide a missing candle.
+     const localRows=fullInventoryPass?null:await readAll(marketDB,ROWS,"series",task.key);
+     if(!fullInventoryPass&&hasVerifiedCompletedHistory(prev,meta,task.key,task.timeframe,localRows)){
       emit({status:"backfill-series-scan-skipped",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,key:task.key,reason:"completed-history-proof-valid"});
       continue;
      }
