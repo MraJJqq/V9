@@ -882,8 +882,10 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    complete=cachedRows.length?isHistorySnapshotVerified(cached,cachedRows,tf):(sameSelectedSeries?previousComplete:false);
    onState({symbol,contract,timeframe,count:cachedRows.length,historyComplete:complete,status:"cache-loaded"});
    const displayEma=cachedEmaPayload&&sameEmaSourceRows(candles,cachedEmaPayload.rows,tf)?cachedEmaPayload.values:null;
+   // Rendering is a presentation concern: a missing or temporarily unavailable view
+   // must not abort cache migration, EMA verification/rebuild, or 2H cache seeding.
    const displayCommitted=render(candles,token,tf,displayEma,false,false);
-   if(!displayCommitted)return false;
+   if(!displayCommitted)onState({symbol,contract,timeframe:tf,key,status:"view-render-deferred",dataReady:true});
    if(displayEma)onState({status:"ema-cache-display-ready",key,candleCount:cachedEmaPayload.rows.length,source:cachedEmaPayload.source,synchronized:true});
 
    // Full signatures, source compatibility and rebuilds run after the paired cache display.
