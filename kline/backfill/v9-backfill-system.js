@@ -518,7 +518,16 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
 
  async function start(reason="scheduled",targetKey=null){
   if(!canSchedule()||running)return runPromise;
-  
+  // A fresh page load is also a foreground return. Reuse the persisted
+  // background timestamp so reload/reopen follows the same bounded-window path.
+  if(reason==="open"){
+   const marker=readLifecycleMarker(),now=Date.now();
+   if(marker&&Number.isFinite(marker.backgroundAt)){
+    resumeWindow={backgroundAt:marker.backgroundAt,from:marker.backgroundAt,to:now};
+    writeLifecycleMarker({...marker,foregroundAt:now});
+    reason="resume";
+   }
+  }
   paused=false;leaseLost=false;running=true;abort=new AbortController();
   runPromise=(async()=>{
    let backDB,marketDB,lease=false;try{
@@ -532,7 +541,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
      if(targetKey&&task.key!==targetKey)continue;
      const prev=old.get(task.key);
      const meta=await readOne(marketDB,META,task.key);
-     const fullInventoryPass=reason==="open"||reason==="websocket-reconnect"||reason==="integrity-mismatch"||reason==="manual-refresh";
+     const fullInventoryPass=reason==="websocket-reconnect"||reason==="integrity-mismatch"||reason==="manual-refresh";
      // On foreground return, completed series are inspected only across the
      // persisted background interval (with one-candle overlap). A series is
      // queued only when its shared cache is missing an expected closed candle.
@@ -656,7 +665,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
   const db=await openBackfillDB();try{
    const [tasks,staged,lease]=await Promise.all([readAll(db,TASKS,null),readAll(db,STAGING,null),readOne(db,LOCKS,"global")]);
    const statusCounts={pending:0,running:0,completed:0,failed:0};for(const task of tasks)statusCounts[task.status]=(statusCounts[task.status]||0)+1;
-   return {generatedAt:new Date().toISOString(),database:BACKFILL_DB,databaseVersion:BACKFILL_VERSION,expectedSeries:instruments.length*TF.length,totalTasks:tasks.length,statusCounts,stagedRows:staged.length,activeLease:!!lease&&lease.expiresAt>Date.now(),leaseExpiresAt:lease?.expiresAt??null,tasks:tasks.map(task=>({symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,status:task.status,historyCursor:task.historyCursor??null,attempt:task.attempt||0,nextRetryAt:task.nextRetryAt||0,lastError:task.lastError||null,result:task.result||null}))};
+   return {generatedAt:new Date().toISOString(),database:BACKFILL_DB,databaseVersion:BACKFILL_VERSION,expectedSeries:instruments.length*TF.length,totalTasks:tasks.length,statusCounts,stagedRows:staged.length,activeLease:!!lease&&lease.expiresAt>Date.now(),leaseExpiresAt:lease?.expiresAt??null,lifecycleMarker:readLifecycleMarker(),activeResumeWindow:resumeWindow?{...resumeWindow}:null,tasks:tasks.map(task=>({symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,status:task.status,historyCursor:task.historyCursor??null,attempt:task.attempt||0,nextRetryAt:task.nextRetryAt||0,lastError:task.lastError||null,result:task.result||null}))};
   }finally{db.close()}
  }
  function suspend(){
