@@ -300,7 +300,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
  let stopped=false,running=false,paused=false,runPromise=null,abort=null,retryTimer=0,retryAt=0,lockTimer=0,leaseLost=false,engineAttempt=0,rerunRequested=false,rerunTargetKey=null,rerunReason="manual-refresh";
  const LIFECYCLE_KEY="vegas-v9-backfill-lifecycle-v2";
  let resumeWindow=null;
- function readLifecycleMarker(){try{const value=JSON.parse(localStorage.getItem(LIFECYCLE_KEY)||"null");return value&&Number.isFinite(value.backgroundAt)?value:null}catch(_){return null}}
+ function readLifecycleMarker(){try{const value=JSON.parse(localStorage.getItem(LIFECYCLE_KEY)||"null");return value&&(Number.isFinite(value.backgroundAt)||Number.isFinite(value.foregroundAt))?value:null}catch(_){return null}}
  function writeLifecycleMarker(value){try{localStorage.setItem(LIFECYCLE_KEY,JSON.stringify(value));return true}catch(_){return false}}
  function hasMissingCandlesInWindow(rawRows,tf,fromMs,toMs){
   if(!Number.isFinite(fromMs)||!Number.isFinite(toMs)||toMs<=fromMs)return false;
@@ -672,7 +672,10 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
   if(stopped||paused)return;
   paused=true;
   const now=Date.now(),marker=readLifecycleMarker()||{};
-  writeLifecycleMarker({...marker,backgroundAt:now,backgroundRecordedAt:now});
+  // If an earlier resume was interrupted, retain its original start so the
+  // next foreground pass cannot lose an older unfilled interval.
+  const backgroundAt=Number.isFinite(marker.backgroundAt)?marker.backgroundAt:now;
+  writeLifecycleMarker({...marker,backgroundAt,backgroundRecordedAt:now});
   abort?.abort("page-hidden");clearRetry();
  }
  function resume(){
