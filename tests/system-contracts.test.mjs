@@ -505,8 +505,8 @@ test("all-series realtime subscriptions and historical backfill are the only K-l
     "startup and explicit repair triggers may inventory every series, but resume must not");
   assert.match(backfill,/reason==="resume"&&prev\?\.status==="completed"/,
     "resume must preserve completed history tasks and only continue unfinished work");
-  assert.match(backfill,/reason==="resume"\?plan:selectedPlan/,
-    "resume must still re-run the lightweight 1H/2H source verification stage");
+  assert.match(backfill,/const sourcePlan=selectedPlan\.filter\(task=>task\.timeframe==="1H"\|\|task\.timeframe==="2H"\)/,
+    "resume must verify 2H sources only for series selected by the timestamp-window gap scan");
   assert.match(backfill,/async function verifyTwoHourSources\([\s\S]*?canContinue=\(\)=>true/);
   assert.match(backfill,/verifyTwoHourSources\(sourcePlan,backDB,marketDB,emit,failed,onSeriesUpdated,reason==="integrity-mismatch",canWork\)/,
     "2H source verification must stop when the page becomes hidden");
