@@ -1137,7 +1137,9 @@ test("UTC+8 2H live aggregation transitions from first hour to second hour and n
 
 test("2H cache seed merges rather than overwrites realtime 1H rows received during the async read", async () => {
   const source = await readFile(new URL("../kline/gate-kline-controller.js", import.meta.url), "utf8");
-  assert.doesNotMatch(source, /twoHourHourly=hourlyRows\.slice\(-12\)/,\n    "a realtime cache refresh must not overwrite websocket rows already in memory");\n  assert.match(source, /twoHourHourly=merge\(twoHourHourly,hourlyRows\)\.slice\(-12\)/,
+  assert.doesNotMatch(source, /twoHourHourly=hourlyRows\.slice\(-12\)/,
+    "a realtime cache refresh must not overwrite websocket rows already in memory");
+  assert.match(source, /twoHourHourly=merge\(twoHourHourly,hourlyRows\)\.slice\(-12\)/,
     "the delayed cache seed must merge with the current in-memory realtime 1H rows");
   const start = utc("2026-12-11T14:00:00+08:00");
   const realtime = { t: start + hour, o: 102, h: 110, l: 101, c: 109, v: 12, _wsReceivedAt: 1000 };
