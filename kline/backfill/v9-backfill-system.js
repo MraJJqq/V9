@@ -197,7 +197,8 @@ async function verifyTwoHourSources(plan,backDB,marketDB,emit,failed,onSeriesUpd
   let actual=normalize(twoRaw.map(({id,series,...row})=>row),"2H");
   const twoFingerprint=fingerprintRows(actual),twoFingerprintCount=actual.length;
   if(oneHourSourceVerified&&twoMeta?.twoHourSourceVerified===true&&shouldSkipTwoHourSourceCheck(twoMeta,sourceFingerprint,sourceFingerprintCount,twoFingerprint,twoFingerprintCount,forceCheck)){
-   emit({status:"backfill-two-hour-source-check-skipped",contract,reason:"verified 1H source and 2H output fingerprints unchanged",sourceFingerprintCount,twoFingerprintCount});   continue;
+   emit({status:"backfill-two-hour-source-check-skipped",contract,reason:"verified 1H source and 2H output fingerprints unchanged",sourceFingerprintCount,twoFingerprintCount});
+   continue;
   }
   const expected=normalize(aggregateComplete2H(hourly),"2H"),expectedTimes=new Set(expected.map(row=>row.t));
   let removedUnpairedRows=0;
@@ -396,7 +397,8 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
   if(findCandleGaps(rows,tf).length||rows.at(-1).t<expected)throw new Error("Final continuity/latest verification failed");
   // Historical pages already came directly from Gate and were checked for continuity.
   // Re-download the entire history only after an explicit integrity repair request.
-  const fullHistoryAuditDue=forceFullHistoryAudit;  let historyAuditPatch={};
+  const fullHistoryAuditDue=forceFullHistoryAudit;
+  let historyAuditPatch={};
   if(fullHistoryAuditDue){
    const historyFrom=rows[0].t;
    if(expected<historyFrom){
@@ -595,7 +597,8 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
    return runPromise;
   }
   return start(reason,targetKey);
- } async function exportDiagnostics(){
+ }
+ async function exportDiagnostics(){
   const db=await openBackfillDB();try{
    const [tasks,staged,lease]=await Promise.all([readAll(db,TASKS,null),readAll(db,STAGING,null),readOne(db,LOCKS,"global")]);
    const statusCounts={pending:0,running:0,completed:0,failed:0};for(const task of tasks)statusCounts[task.status]=(statusCounts[task.status]||0)+1;
