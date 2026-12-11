@@ -20,7 +20,7 @@ test("release checker bypasses HTTP cache and checks on launch and foreground", 
   assert.match(source, /updateViaCache:\s*"none"/);
   assert.match(source, /visibilitychange/);
   assert.match(source, /pageshow/);
-  assert.match(source, /sessionStorage\.setItem/);
+  assert.match(source, /sessionStorage\.setItem/);\n  assert.match(source, /deferReloadUntilIdle\(latest\)/);\n  assert.match(source, /setInterval\(tryReloadWhenIdle, 1000\)/);\n  assert.match(source, /state\.known !== true/);\n  assert.match(source, /state\.backfillRunning \|\| state\.maintenanceRunning/);\n  assert.doesNotMatch(source, /location\.reload\(\);[\\s\\S]*?deferReloadUntilIdle/);
   assert.doesNotMatch(source, /controllerchange|VEGAS_SKIP_WAITING/);
 });
 
@@ -38,7 +38,7 @@ test("release marker matches deployed client version", async () => {
   const marker = JSON.parse(await read("../version.json"));
   const updater = await read("../app-update.js");
   const worker = await read("../service-worker.js");
-  assert.equal(marker.version, "v9-20261210-08");
-  assert.match(updater, new RegExp(marker.version));
+  assert.equal(marker.version, "v9-20261211-01");
+  assert.match(updater, new RegExp(marker.version));\n  const runtime = await read("../modules/v9-runtime.js");\n  assert.match(runtime, /get maintenanceState\\(\\)/);\n  assert.match(runtime, /backfillRunning:backfillState\\.running/);\n  assert.match(runtime, /maintenanceRunning:maintenanceState\\.running/);
   assert.match(worker, new RegExp(marker.version));
 });
