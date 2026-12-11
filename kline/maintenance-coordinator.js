@@ -8,7 +8,6 @@ export function createKlineMaintenanceCoordinator({controller,backfill,isHidden=
   const priority=reason=>reason==="integrity-mismatch"?3:(reason==="websocket-reconnect"||reason==="manual-refresh")?2:1;
 
   async function executeCycle(reason,resuming=false,epoch=lifecycleEpoch,targetKey=null) {
-    if(resuming) await controller.resume();
     if(!canRun()||epoch!==lifecycleEpoch)return {skipped:true,reason:"not-active"};
 
     const backfillDue=resuming||reason==="integrity-mismatch"||
@@ -63,6 +62,8 @@ export function createKlineMaintenanceCoordinator({controller,backfill,isHidden=
     if(destroyed||isHidden())return Promise.resolve(false);
     if(resumePromise)return resumePromise;
     suspended=false;
+    // Resume live K-line immediately; do not wait for a backfill cycle.
+    void Promise.resolve().then(()=>controller.resume()).catch(()=>{});
     const current=(async()=>{
       while(cyclePromise){const active=cyclePromise;try{await active}catch(_){}}
       if(!canRun())return false;
