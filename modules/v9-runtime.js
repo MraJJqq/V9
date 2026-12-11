@@ -120,8 +120,17 @@ function beginTransition(target){
   Promise.resolve(selectionReady).catch(error=>{
    console.warn("[VEGAS V9] viewport selection failed",error);
    return false;
-  }).then(()=>{
+  }).then(selectionApplied=>{
    if(destroyed||isRuntimeHidden()||run!==transitionRun)return;
+   const selected=controller.state;
+   if(selectionApplied!==true||selected.symbol!==item.symbol||selected.contract!==GATE_CONTRACTS[item.symbol]||selected.timeframe!==timeframe){
+    console.warn("[VEGAS V9] viewport selection not committed; keeping mismatched viewport hidden",{
+     expected:{symbol:item.symbol,contract:GATE_CONTRACTS[item.symbol],timeframe},
+     actual:{symbol:selected.symbol,contract:selected.contract,timeframe:selected.timeframe},
+     selectionApplied
+    });
+    return;
+   }
    app.classList.remove("is-symbol-transitioning");
    transitionTimer=setTimeout(()=>{
     transitionTimer=null;
