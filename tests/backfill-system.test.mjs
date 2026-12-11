@@ -203,7 +203,7 @@ test("backfill exposes only the independent historical lifecycle", () => {
 });
 
 // CI-only branch snapshot: validate the same main-branch repair tree.
-test("independent backfill scans all five periods, preserves valid rows, and never writes EMA", async()=>{
+test("independent backfill repairs incomplete periods, preserves valid rows, and never writes EMA", async()=>{
  const seeded=await seed(),oldFetch=globalThis.fetch,events=[],updated=[];let verifyCalls=0;
  const now=Date.now(),currentHour=Math.floor(now/3600000)*hour;
  let historical4hPageSent=false,latestRequests=0;
@@ -281,9 +281,9 @@ test("independent backfill scans all five periods, preserves valid rows, and nev
   assert.equal((await readOne("seriesMeta",seeded.key)).fullHistoryGateVerifiedAt,firstFullHistoryAuditAt,"routine startup must not repeat the explicit full-history audit");
   assert.equal(latestRequests,latestRequestsBeforeRestart,"backfill must not refetch latest OHLCV when the full local cache already contains the expected latest candle");
   const restartSkipped=new Set(events.slice(restartEventOffset).filter(x=>x.status==="backfill-series-scan-skipped").map(x=>x.timeframe));
-  assert.equal(restartSkipped.size,0,"startup must inventory all completed series locally rather than trusting stale completion markers");
+  assert.equal(restartSkipped.size,5,"startup must trust verified shared-cache history and skip all five complete series");
   const restartScanned=new Set(events.slice(restartEventOffset).filter(x=>x.status==="backfill-series-completed"||(x.status==="backfill-series-failed"&&x.retryPending===true)).map(x=>x.timeframe));
-  assert.equal(restartScanned.size,5,"startup must recheck all five timeframe series for local gaps and stale tails");
+  assert.equal(restartScanned.size,0,"a stale metadata update time alone must not trigger another Gate history scan");
   const delayedCleanup=updated.slice(callbacksAfterFirstRun);
   assert.ok(delayedCleanup.length<=1&&delayedCleanup.every(item=>item.reason==="two-hour-unpaired-cleanup"),
     "only a final 2H orphan-row cleanup may be emitted when the 1H boundary becomes verifiable: "+JSON.stringify(delayedCleanup));
