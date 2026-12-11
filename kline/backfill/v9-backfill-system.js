@@ -497,7 +497,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
     for(const task of plan){
      if(targetKey&&task.key!==targetKey)continue;
      const prev=old.get(task.key),meta=await readOne(marketDB,META,task.key);
-     const fullInventoryPass=reason==="open"||reason==="websocket-reconnect"||reason==="integrity-mismatch"||reason==="manual-refresh";
+     const fullInventoryPass=reason==="open"||reason==="resume"||reason==="websocket-reconnect"||reason==="integrity-mismatch"||reason==="manual-refresh";
      // Completion metadata alone must never hide a missing candle. Only
      // previously completed tasks need this pre-skip read; a read fault is
      // isolated to that series and the worker gets its normal repair attempt.
