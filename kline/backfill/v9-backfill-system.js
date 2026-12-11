@@ -298,6 +298,18 @@ export function hasVerifiedCompletedHistory(task,meta,key,tf,rawRows){
 
 export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUpdated=()=>{},verifySeries=async()=>true,isHidden=()=>document.hidden}={}){
  let stopped=false,running=false,paused=false,runPromise=null,abort=null,retryTimer=0,retryAt=0,lockTimer=0,leaseLost=false,engineAttempt=0,rerunRequested=false,rerunTargetKey=null,rerunReason="manual-refresh";
+ const LIFECYCLE_KEY="vegas-v9-backfill-lifecycle-v2";
+ let resumeWindow=null;
+ function readLifecycleMarker(){try{const value=JSON.parse(localStorage.getItem(LIFECYCLE_KEY)||"null");return value&&Number.isFinite(value.backgroundAt)?value:null}catch(_){return null}}
+ function writeLifecycleMarker(value){try{localStorage.setItem(LIFECYCLE_KEY,JSON.stringify(value));return true}catch(_){return false}}
+ function hasMissingCandlesInWindow(rawRows,tf,fromMs,toMs){
+  if(!Number.isFinite(fromMs)||!Number.isFinite(toMs)||toMs<=fromMs)return false;
+  const rows=normalize((rawRows||[]).map(({id,series,...row})=>row),tf),present=new Set(rows.map(row=>row.t));
+  const step=STEP[tf],off=offset(tf),first=Math.max(off,Math.floor((Math.floor(fromMs/1000)-off)/step)*step+off-step);
+  const last=expectedLatestCandleTimestamp(tf,toMs);
+  for(let timestamp=first;timestamp<=last;timestamp+=step)if(!present.has(timestamp))return true;
+  return false;
+ }
  const canSchedule=()=>!stopped&&!paused&&!isHidden();
  function clearRetry(){if(retryTimer){clearTimeout(retryTimer);retryTimer=0}retryAt=0}
  function scheduleRetry(delay){
@@ -519,21 +531,30 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
     for(const task of plan){
      if(targetKey&&task.key!==targetKey)continue;
      const prev=old.get(task.key);
-     if(reason==="resume"&&prev?.status==="completed"){
-      emit({status:"backfill-series-scan-skipped",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,key:task.key,reason:"resume-preserves-completed-series"});
-      continue;
-     }
      const meta=await readOne(marketDB,META,task.key);
      const fullInventoryPass=reason==="open"||reason==="websocket-reconnect"||reason==="integrity-mismatch"||reason==="manual-refresh";
-     // Completion metadata alone must never hide a missing candle. Only
-     // previously completed tasks need this pre-skip read; a read fault is
-     // isolated to that series and the worker gets its normal repair attempt.
-     let localRows=null,localCacheReadFailed=false;
-     if(!fullInventoryPass&&prev?.status==="completed"){
+     // On foreground return, completed series are inspected only across the
+     // persisted background interval (with one-candle overlap). A series is
+     // queued only when its shared cache is missing an expected closed candle.
+     let localRows=null,localCacheReadFailed=false,resumeWindowHasGap=false;
+     if(reason==="resume"&&prev?.status==="completed"){
+      try{
+       localRows=await readAll(marketDB,ROWS,"series",task.key);
+       resumeWindowHasGap=!!resumeWindow&&hasMissingCandlesInWindow(localRows,task.timeframe,resumeWindow.from,resumeWindow.to);
+      }catch(error){localCacheReadFailed=true;emit({status:"backfill-series-cache-read-failed",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,key:task.key,error:String(error?.message||error)})}
+      if(!resumeWindowHasGap&&!localCacheReadFailed){
+       emit({status:"backfill-series-scan-skipped",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,key:task.key,reason:resumeWindow?"background-window-cache-complete":"no-persisted-background-window"});
+       continue;
+      }
+      if(resumeWindowHasGap)emit({status:"backfill-series-window-gap-detected",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,key:task.key,from:resumeWindow.from,to:resumeWindow.to});
+     }
+     // Completion metadata alone must never hide a missing candle. A read
+     // fault is isolated to that series and reaches the normal repair worker.
+     if(!fullInventoryPass&&prev?.status==="completed"&&!localRows&&!localCacheReadFailed){
       try{localRows=await readAll(marketDB,ROWS,"series",task.key)}
       catch(error){localCacheReadFailed=true;emit({status:"backfill-series-cache-read-failed",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,key:task.key,error:String(error?.message||error)})}
      }
-     if(!fullInventoryPass&&!localCacheReadFailed&&hasVerifiedCompletedHistory(prev,meta,task.key,task.timeframe,localRows)){
+     if(!fullInventoryPass&&!localCacheReadFailed&&!(reason==="resume"&&resumeWindowHasGap)&&hasVerifiedCompletedHistory(prev,meta,task.key,task.timeframe,localRows)){
       emit({status:"backfill-series-scan-skipped",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,key:task.key,reason:"completed-history-proof-valid"});
       continue;
      }
@@ -587,7 +608,13 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
     if(canWork()&&sourcePlan.length)await verifyTwoHourSources(sourcePlan,backDB,marketDB,emit,failed,onSeriesUpdated,reason==="integrity-mismatch",canWork);
     const summary={total:selectedPlan.length,failed:failed.length,failedKeys:[...failed],interrupted:!canWork()};
     emit({status:"backfill-finished",...summary});
-    
+    if(reason==="resume"&&resumeWindow&&!summary.failed&&!summary.interrupted){
+     const marker=readLifecycleMarker();
+     if(marker&&marker.backgroundAt===resumeWindow.backgroundAt){
+      writeLifecycleMarker({...marker,completedThrough:resumeWindow.to,backgroundAt:null});
+     }
+     resumeWindow=null;
+    }
     if(canWork())engineAttempt=0;
     if(canWork()){
       const currentTasks=await readAll(backDB,TASKS,null);
@@ -632,8 +659,22 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
    return {generatedAt:new Date().toISOString(),database:BACKFILL_DB,databaseVersion:BACKFILL_VERSION,expectedSeries:instruments.length*TF.length,totalTasks:tasks.length,statusCounts,stagedRows:staged.length,activeLease:!!lease&&lease.expiresAt>Date.now(),leaseExpiresAt:lease?.expiresAt??null,tasks:tasks.map(task=>({symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,status:task.status,historyCursor:task.historyCursor??null,attempt:task.attempt||0,nextRetryAt:task.nextRetryAt||0,lastError:task.lastError||null,result:task.result||null}))};
   }finally{db.close()}
  }
- function suspend(){paused=true;abort?.abort("page-hidden");clearRetry()}
- function resume(){if(stopped||isHidden())return Promise.resolve(false);paused=false;if(running)return runPromise?.finally(()=>{if(canSchedule())return start("resume")})??Promise.resolve(false);return start("resume")}
+ function suspend(){
+  if(stopped||paused)return;
+  paused=true;
+  const now=Date.now(),marker=readLifecycleMarker()||{};
+  writeLifecycleMarker({...marker,backgroundAt:now,backgroundRecordedAt:now});
+  abort?.abort("page-hidden");clearRetry();
+ }
+ function resume(){
+  if(stopped||isHidden())return Promise.resolve(false);
+  const marker=readLifecycleMarker(),now=Date.now();
+  resumeWindow=marker&&Number.isFinite(marker.backgroundAt)?{backgroundAt:marker.backgroundAt,from:marker.backgroundAt,to:now}:null;
+  if(resumeWindow)writeLifecycleMarker({...marker,foregroundAt:now});
+  paused=false;
+  if(running)return runPromise?.finally(()=>{if(canSchedule())return start("resume")})??Promise.resolve(false);
+  return start("resume");
+ }
  function destroy(){stopped=true;paused=true;abort?.abort("destroyed");clearRetry()}
  return Object.freeze({start,requestFullScan,suspend,resume,destroy,exportDiagnostics,get state(){return Object.freeze({running,paused,stopped,retryPending:!!retryTimer||retryAt>0,retryAt})}});
 }
