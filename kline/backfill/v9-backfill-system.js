@@ -545,10 +545,10 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
      if(targetKey&&task.key!==targetKey)continue;
      const prev=old.get(task.key);
      const meta=await readOne(marketDB,META,task.key);
-     const fullInventoryPass=reason==="open"||reason==="integrity-mismatch"||reason==="manual-refresh";
-     // On foreground return, completed series are inspected only across the
-     // persisted background interval (with one-candle overlap). A series is
-     // queued only when its shared cache is missing an expected closed candle.
+     // Completed series are judged from the shared cache, not by blindly
+     // inventorying Gate history on startup. Explicit integrity/manual repair
+     // bypasses this skip only for its selected target series.
+     const explicitTargetRepair=(reason==="integrity-mismatch"||reason==="manual-refresh")&&(!targetKey||task.key===targetKey);
      let localRows=null,localCacheReadFailed=false,resumeWindowHasGap=false;
      if(reason==="resume"&&prev?.status==="completed"){
       try{
@@ -563,11 +563,11 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
      }
      // Completion metadata alone must never hide a missing candle. A read
      // fault is isolated to that series and reaches the normal repair worker.
-     if(!fullInventoryPass&&prev?.status==="completed"&&!localRows&&!localCacheReadFailed){
+     if(prev?.status==="completed"&&!localRows&&!localCacheReadFailed){
       try{localRows=await readAll(marketDB,ROWS,"series",task.key)}
       catch(error){localCacheReadFailed=true;emit({status:"backfill-series-cache-read-failed",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,key:task.key,error:String(error?.message||error)})}
      }
-     if(!fullInventoryPass&&!localCacheReadFailed&&!(reason==="resume"&&resumeWindowHasGap)&&hasVerifiedCompletedHistory(prev,meta,task.key,task.timeframe,localRows)){
+     if(!localCacheReadFailed&&!(reason==="resume"&&resumeWindowHasGap)&&!explicitTargetRepair&&hasVerifiedCompletedHistory(prev,meta,task.key,task.timeframe,localRows)){
       emit({status:"backfill-series-scan-skipped",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,key:task.key,reason:"completed-history-proof-valid"});
       continue;
      }
