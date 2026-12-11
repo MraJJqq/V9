@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import "fake-indexeddb/auto";
-import { createV9BackfillSystem, fetchRange, isVerifiedHistoryBoundary, repairSparseRangeGaps, shouldSkipTwoHourSourceCheck } from "../kline/backfill/v9-backfill-system.js";
+import { createV9BackfillSystem, fetchRange, hasVerifiedCompletedHistory, isVerifiedHistoryBoundary, repairSparseRangeGaps, shouldSkipTwoHourSourceCheck } from "../kline/backfill/v9-backfill-system.js";
+import { createKlineMaintenanceCoordinator } from "../kline/maintenance-coordinator.js";
 import { createGateKlineController, expectedLatestCandleTimestamp } from "../kline/gate-kline-controller.js";
 
 test("2H source verification is reused only while both 1H and 2H fingerprints are unchanged",()=>{
@@ -617,4 +618,33 @@ test("backfill scan returns an explicit zero-failure summary",async()=>{
   assert.deepEqual(result,{total:0,failed:0,failedKeys:[],interrupted:false});
   assert.ok(events.some(event=>event.status==="backfill-finished"&&event.total===0&&event.failed===0));
  }finally{system.destroy()}
+});
+
+ 
+test("completed backfill proof is never trusted when local cache rows contain a gap",()=>{
+ const key="gate-usdt:SIM_USDT:1H",now=Date.now(),step=hour,oldest=expectedLatestCandleTimestamp("1H",now)-2*step;
+ const rows=[0,2].map(index=>({id:key+"|"+(oldest+index*step),series:key,t:oldest+index*step,o:100,h:103,l:99,c:101,v:5}));
+ const proof={version:2,seriesKey:key,timeframe:"1H",oldestTimestamp:oldest,method:"gate-api-empty-multi-window-confirmed",firstVerifiedAt:now-60000,verifiedAt:now,confirmationRounds:2,probeWindows:[{from:oldest-200,to:oldest-1},{from:oldest-400,to:oldest-201}],emptyWindows:2};
+ const meta={historyBoundaryReached:true,historyComplete:true,historyBoundaryStatus:proof.method,historyBoundaryProof:proof,latestGapStatus:"clear",cacheIntegrityStatus:"verified",structureVerified:true,candleCount:2,oldestTimestamp:oldest,newestTimestamp:oldest+2*step};
+ const task={status:"completed",result:{boundaryReached:true}};
+ assert.equal(hasVerifiedCompletedHistory(task,meta,key,"1H",rows),false,"a completed marker cannot conceal an internal missing candle");
+ const completeRows=[0,1,2].map(index=>({id:key+"|"+(oldest+index*step),series:key,t:oldest+index*step,o:100,h:103,l:99,c:101,v:5}));
+ assert.equal(hasVerifiedCompletedHistory(task,{...meta,candleCount:3},key,"1H",completeRows),true,"a structurally complete local series may reuse its verified history proof");
+});
+
+test("maintenance resumes live K-line independently of a pending backfill cycle",async()=>{
+ let releaseBackfill,controllerResumed=false,backfillResumeCalled=false;
+ const pendingBackfill=new Promise(resolve=>{releaseBackfill=resolve});
+ const controller={resume:()=>{controllerResumed=true;return Promise.resolve(true)},suspend(){},destroy(){}};
+ const backfill={resume:()=>{backfillResumeCalled=true;return pendingBackfill},requestFullScan:()=>Promise.resolve({failed:0}),suspend(){},destroy(){}};
+ const coordinator=createKlineMaintenanceCoordinator({controller,backfill,isHidden:()=>false});
+ const initial=coordinator.run("open");
+ await Promise.resolve();
+ const resumed=coordinator.resume();
+ await Promise.resolve();
+ assert.equal(controllerResumed,true,"live K-line controller resumes without waiting for historical backfill");
+ releaseBackfill({failed:0});
+ await Promise.all([initial,resumed]);
+ assert.equal(backfillResumeCalled,true);
+ coordinator.destroy();
 });
