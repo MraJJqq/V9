@@ -859,13 +859,13 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   const key=keyOf(c,tf),sameSelectedSeries=loadedKey===key,previousComplete=complete;
   selection++;const token=selection;twoHourHourly=[];symbol=nextSymbol;contract=c;timeframe=tf;complete=sameSelectedSeries?previousComplete:false;
   frame?.contentWindow?.migrateLegacyViewportKey?.(key);
+  const volatileRows=merge(memoryCache.get(key)?.candles||[]);
   try{
    // Read the K-line and EMA caches in parallel, then submit one matched display snapshot.
    const cachedEmaPromise=readEmaDisplayCacheForSelection(key,{getDB,getHotSeries}).catch(error=>{
     onState({symbol:nextSymbol,contract:c,timeframe:tf,status:"ema-cache-read-failed",error:String(error?.message||error)});
     return null;
    });
-   const volatileRows=merge(memoryCache.get(key)?.candles||[]);
    const [cached,cachedEmaPayload]=await Promise.all([read(key),cachedEmaPromise]);
    if(!current(token)||!canWork())return false;
    const cachedRows=Array.isArray(cached.candles)?cached.candles:[];
