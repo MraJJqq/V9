@@ -269,7 +269,7 @@ test("host, cards, timeframe and Logo retain their message integration contracts
   assert.match(logo, /VEGAS_LOGO_SET_TIMEFRAME/);
 });
 
-test("WebSocket reconnect delegates gap recovery to the backfill queue only after the first ready connection", async () => {
+test("WebSocket reconnect restores subscriptions without triggering historical backfill", async () => {
   const manager=await source("kline/gate-websocket-subscriptions.js"),runtime=await source("modules/v9-runtime.js");
   assert.match(manager,/websocket-subscriptions-ready/);
   assert.match(manager,/const reconnected=hasReachedReady;hasReachedReady=true/);
