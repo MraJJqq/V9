@@ -545,7 +545,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
      if(targetKey&&task.key!==targetKey)continue;
      const prev=old.get(task.key);
      const meta=await readOne(marketDB,META,task.key);
-     const fullInventoryPass=reason==="open"||reason==="websocket-reconnect"||reason==="integrity-mismatch"||reason==="manual-refresh";
+     const fullInventoryPass=reason==="open"||reason==="integrity-mismatch"||reason==="manual-refresh";
      // On foreground return, completed series are inspected only across the
      // persisted background interval (with one-candle overlap). A series is
      // queued only when its shared cache is missing an expected closed candle.
@@ -650,11 +650,11 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
      }
   })();return runPromise;
  }
- function requestFullScan(reason="scheduled",targetKey=null){
+ function requestRepair(reason="scheduled",targetKey=null){
   if(!canSchedule())return runPromise;
   if(running){
-   if(reason==="integrity-mismatch"||reason==="websocket-reconnect"||reason==="manual-refresh"){
-    const priority=value=>value==="integrity-mismatch"?3:value==="websocket-reconnect"?2:1;
+   if(reason==="integrity-mismatch"||reason==="manual-refresh"){
+    const priority=value=>value==="integrity-mismatch"?2:1;
     if(!rerunRequested){rerunRequested=true;rerunReason=reason;rerunTargetKey=targetKey}
     else{
      if(priority(reason)>priority(rerunReason))rerunReason=reason;
@@ -692,5 +692,5 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
   return start("resume");
  }
  function destroy(){stopped=true;paused=true;abort?.abort("destroyed");clearRetry()}
- return Object.freeze({start,requestFullScan,suspend,resume,destroy,exportDiagnostics,get state(){return Object.freeze({running,paused,stopped,retryPending:!!retryTimer||retryAt>0,retryAt})}});
+ return Object.freeze({start,requestRepair,suspend,resume,destroy,exportDiagnostics,get state(){return Object.freeze({running,paused,stopped,retryPending:!!retryTimer||retryAt>0,retryAt})}});
 }
