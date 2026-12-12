@@ -58,7 +58,6 @@ export function findRealtimeCandleGaps(existingRows,incomingRows,tf){
  const incoming=normalize(incomingRows,tf),incomingTimes=new Set(incoming.map(row=>row.t));
  if(!incoming.length)return [];
  const combined=mergeCandleRows(normalize(existingRows,tf),incoming);
- const step=MS[tf]/1000;
  return findCandleGaps(combined,tf).filter(gap=>incomingTimes.has(gap.to+step)||incomingTimes.has(gap.from-step));
 }
 export function expectedLatestCandleTimestamp(tf,now=Date.now(),graceMs=0){
