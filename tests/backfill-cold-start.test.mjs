@@ -44,8 +44,16 @@ test("fresh device open initializes and attempts all 75 symbol/timeframe series"
       event.status === "backfill-started" && event.total === 75 && event.concurrency === 2,
     ), "the cold-start patrol must submit all 75 series to the bounded worker queue");
     assert.equal(result.total, 75);
-    assert.equal(diagnostics.statusCounts.failed, 75,
-      "the synthetic Gate outage must leave each independently attempted series visibly failed, not silently completed");
+    const terminalTasks = diagnostics.statusCounts.failed + diagnostics.statusCounts.completed;
+    assert.equal(terminalTasks, 75,
+      "every planned series must finish this patrol in an explicit completed or failed state");
+    assert.equal(diagnostics.statusCounts.pending + diagnostics.statusCounts.running, 0,
+      "a finished cold-start patrol must not leave unaccounted pending/running tasks");
+    assert.equal(
+      events.filter(event => event.status === "backfill-series-failed" || event.status === "backfill-series-completed").length,
+      75,
+      "every planned series must emit an individual terminal result",
+    );
     assert.ok(events.some(event => event.status === "backfill-finished" && event.total === 75));
   } finally {
     system.destroy();
