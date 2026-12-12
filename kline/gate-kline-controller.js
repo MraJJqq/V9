@@ -792,8 +792,6 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
        const twoDB=await getDB();
        twoEma=twoDB?await readEmaSeries(twoKey,persistedTwo.candles,twoDB):null;
       }
-      const twoHourGaps=findCandleGaps(persistedTwo.candles||[],"2H");
-      if(twoHourGaps.length)onState({status:"cache-integrity-mismatch",key:twoKey,contract:sourceContract,timeframe:"2H",gapCount:twoHourGaps.length,gaps:twoHourGaps.slice(0,5),source:"realtime-2h-aggregation-history-check"});
       if(contract===sourceContract&&timeframe==="2H"){
        candles=merge(persistedTwo.candles||[]);loadedKey=twoKey;
        complete=isHistorySnapshotVerified(persistedTwo,candles,"2H");
@@ -801,6 +799,8 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
       }
      }
 
+     const latestTwoSnapshot=await read(twoKey),twoHourGaps=findCandleGaps(latestTwoSnapshot?.candles||[],"2H");
+     if(twoHourGaps.length)onState({status:"cache-integrity-mismatch",key:twoKey,contract:sourceContract,timeframe:"2H",gapCount:twoHourGaps.length,gaps:twoHourGaps.slice(0,5),source:"realtime-2h-aggregation-history-check"});
     }
     const timeframe=key.slice(key.lastIndexOf(":")+1);
     if(["1H","4H","8H"].includes(timeframe)&&/websocket|realtime/i.test(String(p.status||""))){
