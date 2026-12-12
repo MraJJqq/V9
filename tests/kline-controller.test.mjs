@@ -1155,3 +1155,31 @@ test("2H candle view determines body color from the aggregated close and open", 
   assert.match(source, /#22b07d/);
   assert.match(source, /#e5484d/);
 });
+
+
+test("2H EMA update is gated by successful 2H K-line persistence", async () => {
+  const source = await readFile(new URL("../kline/gate-kline-controller.js", import.meta.url), "utf8");
+  assert.match(source, /const twoPersisted=await write\(twoKey,changed[\s\S]*?if\(twoPersisted!==true\)throw new Error\([\s\S]*?2H K-line persistence is pending/,
+    "2H EMA must not run when the corresponding 2H candle write is not durable");
+});
+
+test("websocket reconnect performs latest-only native timeframe calibration", async () => {
+  const controller = await readFile(new URL("../kline/gate-kline-controller.js", import.meta.url), "utf8");
+  const runtime = await readFile(new URL("../modules/v9-runtime.js", import.meta.url), "utf8");
+  const subscriptions = await readFile(new URL("../kline/gate-websocket-subscriptions.js", import.meta.url), "utf8");
+  assert.match(controller, /async function resyncLatest\(\)/);
+  assert.match(controller, /interval=\"\+interval\+\"&limit=3/);
+  assert.match(controller, /refreshNativeDaily\(nextContract\)/);
+  assert.match(controller, /resyncLatest,resume,suspend/);
+  assert.match(runtime, /onResync:\(\)=>\{void controller\.resyncLatest\(\)\}/);
+  assert.match(subscriptions, /if\(reconnected\)\{try\{onResync\(/);
+  assert.doesNotMatch(controller.slice(controller.indexOf("async function resyncLatest"), controller.indexOf("async function ingestRealtime")),
+    /reconcileBackfillUpdate|requestRepair|history/,
+    "reconnect calibration must not invoke historical backfill or repair");
+});
+
+test("destroyed controller does not schedule cache retry timers", async () => {
+  const source = await readFile(new URL("../kline/gate-kline-controller.js", import.meta.url), "utf8");
+  assert.match(source, /if\(!stopped&&!cacheRetryTimer\)cacheRetryTimer=setTimeout/);
+  assert.match(source, /cacheRetryTimer=0;if\(stopped\)return/);
+});
