@@ -295,6 +295,8 @@ test("realtime continuity and reconnect recovery verify persisted K-lines before
   assert.match(controller,/timeframe:"2H",key:twoHourKey/);
   assert.match(controller,/pendingWriteCount>0\?pendingWriteCount:0/);
   assert.match(controller,/pendingWriteCount,persisted:writeResult\?\.ok===true&&pendingWriteCount===0/);
+  assert.match(controller,/if\(resyncPromise\)return resyncPromise/);
+  assert.match(controller,/resyncPromise=run\.finally\(\(\)=>\{resyncPromise=null\}\)/);
 });
 
 test("Gate quotes retain bounded foreground refresh and failure handling", async () => {
