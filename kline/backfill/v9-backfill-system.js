@@ -104,7 +104,7 @@ export async function repairSparseRangeGaps(rows,tf,from,to,fetchMissing){
   if(!batch.length){
    if(sampleLimit<missing.missingCount){sampleLimit=Math.min(missing.missingCount,sampleLimit+20);continue}
    const first=unavailable[0]?.timestamp??missing.samples[0]??"unknown";
-   throw new Error("Gate historical candles remain unavailable after targeted retries: "+unavailable.length+" unresolved; first timestamp "+first);
+   throw new Error("Gate historical candle unavailable after targeted retries: "+unavailable.length+" unresolved; first timestamp "+first);
   }
   for(const timestamp of batch){
    attempted.add(timestamp);
