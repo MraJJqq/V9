@@ -807,7 +807,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   const job=(async()=>{
    const fresh=await fetchNativeDaily(nextContract);
    if(!fresh.length)throw new Error("Gate native UTC+8 daily candle request returned empty");
-   if(!canWork())return false;
+   if(!canWork()){dailyRefreshFailures.add(key);return false;}
    const persisted=await write(key,fresh,false,"daily-native-rest-update");
    if(persisted!==true)throw new Error("Daily K-line cache persistence is pending");
    const emaResult=await updateEmaCache(key,fresh),snapshot=emaResult.snapshot||await read(key),rows=normalize(snapshot.candles||[],"D");
