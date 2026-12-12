@@ -192,11 +192,6 @@ async function verifyTwoHourSources(plan,backDB,marketDB,emit,failed,onSeriesUpd
   if(!canContinue())return;
   try{
   const oneKey=keyOf(contract,"1H"),twoKey=keyOf(contract,"2H");
-  const deferredTwoTask=await readOne(backDB,TASKS,twoKey);
-  if(!forceCheck&&(deferredTwoTask?.status==="failed"||deferredTwoTask?.status==="pending")&&Number.isFinite(deferredTwoTask?.nextRetryAt)&&deferredTwoTask.nextRetryAt>Date.now()){
-   emit({status:"backfill-two-hour-source-check-deferred",contract,key:twoKey,nextRetryAt:deferredTwoTask.nextRetryAt,reason:"retry-backoff-not-due"});
-   continue;
-  }
   const [oneMeta,twoMeta]=await Promise.all([readOne(marketDB,META,oneKey),readOne(marketDB,META,twoKey)]);
   if(!canContinue())return;
   // Fingerprint current persisted 1H OHLCV rows; unchanged source means the 2H comparison remains valid.
