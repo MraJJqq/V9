@@ -802,10 +802,10 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
      const latestTwoSnapshot=await read(twoKey),twoHourGaps=findCandleGaps(latestTwoSnapshot?.candles||[],"2H");
      if(twoHourGaps.length)onState({status:"cache-integrity-mismatch",key:twoKey,contract:sourceContract,timeframe:"2H",gapCount:twoHourGaps.length,gaps:twoHourGaps.slice(0,5),source:"realtime-2h-aggregation-history-check"});
     }
-    const timeframe=key.slice(key.lastIndexOf(":")+1);
-    if(["1H","4H","8H"].includes(timeframe)&&/websocket|realtime/i.test(String(p.status||""))){
-     const recentGaps=findCandleGaps(snapshot.candles.slice(-4),timeframe);
-     if(recentGaps.length)onState({status:"cache-integrity-mismatch",key,timeframe,gapCount:recentGaps.length,gaps:recentGaps.slice(0,5),source:"realtime-continuity-check"});
+    const seriesTimeframe=key.slice(key.lastIndexOf(":")+1);
+    if(["1H","4H","8H"].includes(seriesTimeframe)&&/websocket|realtime/i.test(String(p.status||""))){
+     const recentGaps=findCandleGaps(snapshot.candles.slice(-4),seriesTimeframe);
+     if(recentGaps.length)onState({status:"cache-integrity-mismatch",key,timeframe:seriesTimeframe,gapCount:recentGaps.length,gaps:recentGaps.slice(0,5),source:"realtime-continuity-check"});
     }
     onState({status:"realtime-write-verified",key,candleCount:snapshot.candles.length,
      emaVerified:emaResult.updated,emaDeferred:emaResult.deferred,renderedFromIndexedDB:true});
