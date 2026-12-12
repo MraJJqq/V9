@@ -43,12 +43,13 @@ test("failed-series retry timer automatically starts another patrol when due", a
     const firstFinished = events.filter(event => event.status === "backfill-finished").length;
     const firstFetchCount = fetchCalls;
     const timer = scheduled.find(item => item.active);
+    const dueAt = system.state.retryAt;
     assert.ok(firstFinished >= 1, "the initial patrol must finish");
     assert.ok(firstFetchCount > 0, "the initial patrol must attempt Gate requests");
-    assert.ok(timer, "failed or dependency-deferred work must schedule an automatic retry");
+    assert.ok(timer && dueAt > 0, "failed or dependency-deferred work must schedule an automatic retry");
     assert.ok(system.state.retryPending, "the engine must expose a pending retry timer");
 
-    Date.now = () => system.state.retryAt + 1;
+    Date.now = () => dueAt + 1;
     timer.active = false;
     timer.fn(...timer.args);
 
