@@ -617,6 +617,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
  }
  let emaRepairTimer=0,emaRepairTimerDue=0,emaRepairRestorePromise=null,emaRepairTasksLoaded=false;
  restorePendingWriteJournal();
+ if(pendingWrites.size&&!writeTimer)writeTimer=setTimeout(()=>{void flushPendingWrites()},100);
  let paused=false;
  const canWork=()=>!stopped&&!paused&&!isHidden();
  function trimMemoryCache(){
