@@ -580,7 +580,7 @@ test("one local cache read failure is isolated to its series and does not abort 
  globalThis.fetch=async()=>response([]);
  const system=createV9BackfillSystem({instruments:[{symbol:"FAULT",gateContract:contract}],isHidden:()=>false,onState:event=>events.push(event)});
  try{
-  await system.start();
+  await system.start("manual-refresh");
   assert.equal(injected,2,"the local cache read fault must be isolated to its series during the direct scan and the independent 2H source audit");
   assert.equal(events.filter(event=>event.status==="backfill-series-cache-check-failed").length,0);
   assert.equal(events.filter(event=>event.status==="backfill-series-cache-read-failed").length,0);
@@ -608,7 +608,7 @@ test("failed Gate requests reconcile EMA from the persisted partial K-line serie
   onState:event=>events.push(event)
  });
  try{
-  await system.start();
+  await system.start("manual-refresh");
   const failed=events.filter(event=>event.status==="backfill-series-failed"&&!event.retryPending);
   assert.ok(failed.length>=4,"each independently failing Gate worker path must record its transport failure");
   const failureRecoveries=handoffs.filter(item=>item.reason==="backfill-failure-ema-recovery");
