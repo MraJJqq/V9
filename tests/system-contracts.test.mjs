@@ -281,6 +281,18 @@ test("WebSocket reconnect restores subscriptions without triggering historical b
   assert.doesNotMatch(runtime,/onResync:[^\n]*refreshAll\(null,\{force:true\}\)/);
 });
 
+test("realtime continuity and reconnect recovery verify persisted K-lines before reporting success", async () => {
+  const controller=await source("kline/gate-kline-controller.js");
+  assert.match(controller,/recentGaps=findCandleGaps\(snapshot\.candles\.slice\(-4\),timeframe\)/);
+  assert.match(controller,/source:"realtime-continuity-check"/);
+  assert.match(controller,/source:"websocket-reconnect-history-check"/);
+  assert.match(controller,/const writeResult=await flushPendingWrites\(\)/);
+  assert.match(controller,/status:ok\?"websocket-resync-latest-completed":"websocket-resync-latest-incomplete"/);
+  assert.match(controller,/failedKeys\.push\(key\)/);
+  assert.match(controller,/source:"daily-native-refresh-history-check"/);
+  assert.match(controller,/source:"realtime-2h-aggregation-history-check"/);
+});
+
 test("Gate quotes retain bounded foreground refresh and failure handling", async () => {
   const runtime = await source("modules/v9-runtime.js");
   assert.match(runtime, /300000/);
