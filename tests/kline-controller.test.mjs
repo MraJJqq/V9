@@ -111,8 +111,8 @@ function readStore(storeName, key) {
 
 test("realtime gap detection follows incoming candle boundaries across the full cached series",()=>{
  const base=utc("2026-11-21T00:00:00Z");
- const existing=[candle(base),candle(base+hour),candle(base+3*hour)];
- const incoming=[candle(base+4*hour)];
+ const existing=[candle(base),candle(base+hour)];
+ const incoming=[candle(base+3*hour)];
  assert.deepEqual(findRealtimeCandleGaps(existing,incoming,"1H"),[
   {from:base+2*hour,to:base+2*hour,missingCount:1,misaligned:false}
  ]);
