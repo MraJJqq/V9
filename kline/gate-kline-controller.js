@@ -487,7 +487,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
  function markDBUnavailable(error){
   dbRetryAt=Date.now()+15000;const pending=dbp;dbp=null;
   if(pending)void pending.then(db=>db?.close()).catch(()=>{});
-  if(!cacheRetryTimer)cacheRetryTimer=setTimeout(()=>{cacheRetryTimer=0;void flushPendingWrites();void restoreEmaRepairTasks().then(()=>scheduleEmaRepair()).catch(error=>onState({status:"ema-repair-task-recovery-failed",error:String(error?.message||error)}))},15000);
+  if(!stopped&&!cacheRetryTimer)cacheRetryTimer=setTimeout(()=>{cacheRetryTimer=0;if(stopped)return;void flushPendingWrites();void restoreEmaRepairTasks().then(()=>scheduleEmaRepair()).catch(error=>onState({status:"ema-repair-task-recovery-failed",error:String(error?.message||error)}))},15000);
   onState({status:"cache-unavailable",mode:"memory-fallback",retryInMs:15000,error:String(error?.message||error)});
  }
  async function updateEmaCache(key,rows,full=false){
@@ -710,7 +710,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   const persisted=await withKlineSeriesLock(key,()=>writeUnlocked(key,rows,done,status,error));
   if(persisted!==true){
    pendingWrites.set(key,mergePendingWriteRows(pendingWrites.get(key),{rows:rows.slice(),done,status,error}));
-   if(!cacheRetryTimer)cacheRetryTimer=setTimeout(()=>{cacheRetryTimer=0;void flushPendingWrites()},15000);
+   if(!stopped&&!cacheRetryTimer)cacheRetryTimer=setTimeout(()=>{cacheRetryTimer=0;if(stopped)return;void flushPendingWrites()},15000);
   }
   return persisted;
  }
@@ -735,7 +735,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
      const closedPairs=aggregate2H(hourlyRows.slice(-8)),twoKey=keyOf(sourceContract,"2H");
      const twoSnapshot=await read(twoKey),byTime=new Map((twoSnapshot.candles||[]).map(row=>[row.t,row]));
      const changed=closedPairs.filter(row=>{const old=byTime.get(row.t);return !old||old.o!==row.o||old.h!==row.h||old.l!==row.l||old.c!==row.c||old.v!==row.v});
-     if(changed.length)await write(twoKey,changed,twoSnapshot.historyBoundaryReached===true,"websocket-hourly-aggregation");
+     if(changed.length){const twoPersisted=await write(twoKey,changed,twoSnapshot.historyBoundaryReached===true,"websocket-hourly-aggregation");if(twoPersisted!==true)throw new Error("2H K-line persistence is pending; EMA update must wait");}
      if(contract===sourceContract&&timeframe==="2H")twoHourHourly=merge(twoHourHourly,hourlyRows).slice(-12);
      if(changed.length||contract===sourceContract&&timeframe==="2H"){
       let persistedTwo=twoSnapshot,twoEma=null;
@@ -763,7 +763,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     const message=String(error?.message||error);
     onState({status:"realtime-write-verification-failed",key,error:message,repairRequired:true});
     pendingWrites.set(key,mergePendingWriteRows(pendingWrites.get(key),p));
-    if(!cacheRetryTimer)cacheRetryTimer=setTimeout(()=>{cacheRetryTimer=0;void flushPendingWrites()},15000);
+    if(!stopped&&!cacheRetryTimer)cacheRetryTimer=setTimeout(()=>{cacheRetryTimer=0;if(stopped)return;void flushPendingWrites()},15000);
     if(/IndexedDB|database|transaction/i.test(message))markDBUnavailable(error);
    }
   }));
@@ -825,6 +825,20 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    return true;
   })().catch(error=>{scheduleDailyRefreshRetry(nextContract);throw error}).finally(()=>dailyRefreshJobs.delete(key));
   dailyRefreshJobs.set(key,job);return job;
+ }
+ async function resyncLatest(){
+  if(!canWork())return false;
+  const native=[["1H","1h"],["4H","4h"],["8H","8h"]],jobs=[];
+  for(const item of instruments){
+   const nextContract=item.gateContract||String(item.contract||"").replace(/USDT$/,"_USDT");
+   if(!nextContract)continue;
+   for(const [tf,interval] of native){
+    const key=keyOf(nextContract,tf),url=API+"/candlesticks?contract="+encodeURIComponent(nextContract)+"&interval="+interval+"&limit=3";
+    jobs.push((async()=>{const rows=await request(url,tf,"latest",key);if(rows.length)scheduleWrite(key,rows,false,"websocket-reconnect-latest-calibration");})().catch(error=>onState({contract:nextContract,timeframe:tf,status:"websocket-resync-failed",error:String(error?.message||error)})));
+   }
+   jobs.push(refreshNativeDaily(nextContract).catch(error=>onState({contract:nextContract,timeframe:"D",status:"websocket-resync-failed",error:String(error?.message||error)})));
+  }
+  await Promise.all(jobs);onState({status:"websocket-resync-latest-completed",seriesCount:jobs.length});return true;
  }
  async function ingestRealtime(nextContract,tf,rawRows){
   if(stopped||!canWork()||!nextContract||!["1H","4H","8H","D"].includes(tf))return false;
@@ -1108,5 +1122,5 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    series
   };
  }
- return Object.freeze({select,ingestRealtime,reconcileBackfillUpdate,resume,suspend,destroy,exportDiagnostics,get state(){const key=keyOf(contract,timeframe);return Object.freeze({symbol,contract,timeframe,count:candles.length,oldestTimestamp:candles[0]?.t??null,newestTimestamp:candles.at(-1)?.t??null,dataReady:loadedKey===key,historyComplete:complete})}});
+ return Object.freeze({select,ingestRealtime,reconcileBackfillUpdate,resyncLatest,resume,suspend,destroy,exportDiagnostics,get state(){const key=keyOf(contract,timeframe);return Object.freeze({symbol,contract,timeframe,count:candles.length,oldestTimestamp:candles[0]?.t??null,newestTimestamp:candles.at(-1)?.t??null,dataReady:loadedKey===key,historyComplete:complete})}});
 }
