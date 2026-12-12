@@ -752,9 +752,13 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
   return persisted;
  }
  function scheduleWrite(key,rows,done,status="ok",error=null){const task={rows:rows.slice(),done,status,error};pendingWrites.set(key,mergePendingWriteRows(pendingWrites.get(key),task));rememberPendingWrite(key,task);if(!writeTimer)writeTimer=setTimeout(()=>{void flushPendingWrites()},100)}
+ let flushPromise=null;
  async function flushPendingWrites(){
+  if(flushPromise)return flushPromise;
+  const run=(async()=>{
   if(writeTimer){clearTimeout(writeTimer);writeTimer=0}
   const jobs=[...pendingWrites.entries()];pendingWrites.clear();
+  const failedKeys=[];
   await Promise.all(jobs.map(async([key,p])=>{
    try{
     const persisted=await write(key,p.rows,p.done,p.status,p.error);
@@ -796,10 +800,16 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
      }
 
     }
+    const timeframe=key.slice(key.lastIndexOf(":")+1);
+    if(["1H","4H","8H"].includes(timeframe)&&/websocket|realtime/i.test(String(p.status||""))){
+     const recentGaps=findCandleGaps(snapshot.candles.slice(-4),timeframe);
+     if(recentGaps.length)onState({status:"cache-integrity-mismatch",key,timeframe,gapCount:recentGaps.length,gaps:recentGaps.slice(0,5),source:"realtime-continuity-check"});
+    }
     onState({status:"realtime-write-verified",key,candleCount:snapshot.candles.length,
      emaVerified:emaResult.updated,emaDeferred:emaResult.deferred,renderedFromIndexedDB:true});
    }catch(error){
     const message=String(error?.message||error);
+    failedKeys.push(key);
     onState({status:"realtime-write-verification-failed",key,error:message,repairRequired:true});
     pendingWrites.set(key,mergePendingWriteRows(pendingWrites.get(key),p));
     rememberPendingWrite(key,p);
@@ -807,6 +817,10 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     if(/IndexedDB|database|transaction/i.test(message))markDBUnavailable(error);
    }
   }));
+  return {ok:failedKeys.length===0,failedKeys};
+  })();
+  flushPromise=run.finally(()=>{flushPromise=null});
+  return flushPromise;
  }
  async function request(url,tf,priority="history",seriesKey=null){
   if(!canWork())throw new Error("History request paused");
@@ -868,17 +882,31 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
  }
  async function resyncLatest(){
   if(!canWork())return false;
-  const native=[["1H","1h"],["4H","4h"],["8H","8h"]],jobs=[];
+  const native=[["1H","1h"],["4H","4h"],["8H","8h"]],jobs=[],series=[];
   for(const item of instruments){
    const nextContract=item.gateContract||String(item.contract||"").replace(/USDT$/,"_USDT");
    if(!nextContract)continue;
    for(const [tf,interval] of native){
     const key=keyOf(nextContract,tf),url=API+"/candlesticks?contract="+encodeURIComponent(nextContract)+"&interval="+interval+"&limit=3";
-    jobs.push((async()=>{const rows=await request(url,tf,"latest",key);if(rows.length)scheduleWrite(key,rows,false,"websocket-reconnect-latest-calibration");})().catch(error=>onState({contract:nextContract,timeframe:tf,status:"websocket-resync-failed",error:String(error?.message||error)})));
+    series.push({contract:nextContract,timeframe:tf,key});
+    jobs.push((async()=>{const rows=await request(url,tf,"latest",key);if(!rows.length)throw new Error("Reconnect calibration returned no valid candles");scheduleWrite(key,rows,false,"websocket-reconnect-latest-calibration");return true;})().catch(error=>{onState({contract:nextContract,timeframe:tf,status:"websocket-resync-failed",error:String(error?.message||error)});return false}));
    }
-   jobs.push(refreshNativeDaily(nextContract).catch(error=>onState({contract:nextContract,timeframe:"D",status:"websocket-resync-failed",error:String(error?.message||error)})));
+   const dailyKey=keyOf(nextContract,"D");series.push({contract:nextContract,timeframe:"D",key:dailyKey});
+   jobs.push(refreshNativeDaily(nextContract).then(Boolean).catch(error=>{onState({contract:nextContract,timeframe:"D",status:"websocket-resync-failed",error:String(error?.message||error)});return false}));
   }
-  await Promise.all(jobs);onState({status:"websocket-resync-latest-completed",seriesCount:jobs.length});return true;
+  const outcomes=await Promise.all(jobs);
+  const writeResult=await flushPendingWrites();
+  let gapSeries=0;
+  for(const item of series){
+   if(!canWork())return false;
+   const snapshot=await read(item.key),rows=merge(snapshot?.candles||[]);
+   const gaps=findCandleGaps(rows,item.timeframe);
+   if(gaps.length){gapSeries++;onState({status:"cache-integrity-mismatch",key:item.key,contract:item.contract,timeframe:item.timeframe,gapCount:gaps.length,gaps:gaps.slice(0,5),source:"websocket-reconnect-history-check"});}
+  }
+  const failed=outcomes.filter(value=>value!==true).length+(writeResult?.ok===false?writeResult.failedKeys.length:0);
+  const ok=failed===0&&gapSeries===0;
+  onState({status:ok?"websocket-resync-latest-completed":"websocket-resync-latest-incomplete",seriesCount:series.length,failedSeries:failed,gapSeries,persisted:writeResult?.ok===true});
+  return ok;
  }
  async function ingestRealtime(nextContract,tf,rawRows){
   if(stopped||!canWork()||!nextContract||!["1H","4H","8H","D"].includes(tf))return false;
