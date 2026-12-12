@@ -580,7 +580,43 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
  }
  let symbol="",contract="",timeframe="4H",candles=[],twoHourHourly=[],complete=false,stopped=false,selection=0,writeTimer=0,loadedKey="";
  const pendingWrites=new Map(),requestControllers=new Set(),dailyRefreshJobs=new Map(),dailyRefreshAt=new Map(),dailyRefreshRetryTimers=new Map(),dailyRefreshRetryAttempts=new Map(),dailyRefreshFailures=new Set(),emaRepairTasks=new Map();
+ const PENDING_WRITE_JOURNAL_KEY="vegas-v9-pending-kline-writes-v1",durablePendingWrites=new Map();
+ let pendingJournalWarning=false;
+ function persistPendingWriteJournal(){
+  try{
+   if(typeof localStorage==="undefined")throw new Error("localStorage unavailable");
+   if(!durablePendingWrites.size){localStorage.removeItem(PENDING_WRITE_JOURNAL_KEY);pendingJournalWarning=false;return true}
+   const entries=[...durablePendingWrites.entries()];
+   localStorage.setItem(PENDING_WRITE_JOURNAL_KEY,JSON.stringify({version:1,savedAt:Date.now(),entries}));
+   pendingJournalWarning=false;return true;
+  }catch(error){
+   if(!pendingJournalWarning){pendingJournalWarning=true;onState({status:"pending-kline-journal-write-failed",durable:false,error:String(error?.message||error)})}
+   return false;
+  }
+ }
+ function restorePendingWriteJournal(){
+  try{
+   if(typeof localStorage==="undefined")return;
+   const raw=localStorage.getItem(PENDING_WRITE_JOURNAL_KEY);if(!raw)return;
+   const journal=JSON.parse(raw);
+   if(journal?.version!==1||!Array.isArray(journal.entries))throw new Error("Unsupported pending K-line journal format");
+   for(const entry of journal.entries){
+    if(!Array.isArray(entry)||entry.length!==2)continue;
+    const [key,value]=entry,tf=String(key).slice(String(key).lastIndexOf(":")+1);
+    if(typeof key!=="string"||!key.startsWith("gate-usdt:")||!TIMEFRAMES.includes(tf)||!Array.isArray(value?.rows))continue;
+    const rows=normalize(value.rows,tf);if(!rows.length)continue;
+    const task={rows,done:value.done===true,status:String(value.status||"recovered-pending-write"),error:value.error==null?null:String(value.error)};
+    durablePendingWrites.set(key,task);pendingWrites.set(key,mergePendingWriteRows(pendingWrites.get(key),task));
+   }
+   if(pendingWrites.size)onState({status:"pending-kline-journal-restored",seriesCount:pendingWrites.size,savedAt:Number(journal.savedAt)||null});
+  }catch(error){onState({status:"pending-kline-journal-restore-failed",durable:false,error:String(error?.message||error)})}
+ }
+ function rememberPendingWrite(key,task){
+  durablePendingWrites.set(key,mergePendingWriteRows(durablePendingWrites.get(key),task));
+  persistPendingWriteJournal();
+ }
  let emaRepairTimer=0,emaRepairTimerDue=0,emaRepairRestorePromise=null,emaRepairTasksLoaded=false;
+ restorePendingWriteJournal();
  let paused=false;
  const canWork=()=>!stopped&&!paused&&!isHidden();
  function trimMemoryCache(){
@@ -709,12 +745,12 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
  async function write(key,rows,done,status="ok",error=null){
   const persisted=await withKlineSeriesLock(key,()=>writeUnlocked(key,rows,done,status,error));
   if(persisted!==true){
-   pendingWrites.set(key,mergePendingWriteRows(pendingWrites.get(key),{rows:rows.slice(),done,status,error}));
+   const task={rows:rows.slice(),done,status,error};pendingWrites.set(key,mergePendingWriteRows(pendingWrites.get(key),task));rememberPendingWrite(key,task);
    if(!stopped&&!cacheRetryTimer)cacheRetryTimer=setTimeout(()=>{cacheRetryTimer=0;if(stopped)return;void flushPendingWrites()},15000);
   }
   return persisted;
  }
- function scheduleWrite(key,rows,done,status="ok",error=null){pendingWrites.set(key,mergePendingWriteRows(pendingWrites.get(key),{rows:rows.slice(),done,status,error}));if(!writeTimer)writeTimer=setTimeout(()=>{void flushPendingWrites()},100)}
+ function scheduleWrite(key,rows,done,status="ok",error=null){const task={rows:rows.slice(),done,status,error};pendingWrites.set(key,mergePendingWriteRows(pendingWrites.get(key),task));rememberPendingWrite(key,task);if(!writeTimer)writeTimer=setTimeout(()=>{void flushPendingWrites()},100)}
  async function flushPendingWrites(){
   if(writeTimer){clearTimeout(writeTimer);writeTimer=0}
   const jobs=[...pendingWrites.entries()];pendingWrites.clear();
@@ -722,6 +758,8 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    try{
     const persisted=await write(key,p.rows,p.done,p.status,p.error);
     if(persisted!==true)throw new Error("K-line cache write is still pending persistence");
+    const journalTask=durablePendingWrites.get(key);
+    if(journalTask&&JSON.stringify(journalTask)===JSON.stringify(p)){durablePendingWrites.delete(key);persistPendingWriteJournal();}
     const emaResult=await updateEmaCache(key,p.rows),snapshot=emaResult.snapshot||await read(key);
     if(emaResult.status==="failed")throw new Error("EMA persistence failed after K-line write");
     let emaValues=emaResult.values||null;
@@ -763,6 +801,7 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
     const message=String(error?.message||error);
     onState({status:"realtime-write-verification-failed",key,error:message,repairRequired:true});
     pendingWrites.set(key,mergePendingWriteRows(pendingWrites.get(key),p));
+    rememberPendingWrite(key,p);
     if(!stopped&&!cacheRetryTimer)cacheRetryTimer=setTimeout(()=>{cacheRetryTimer=0;if(stopped)return;void flushPendingWrites()},15000);
     if(/IndexedDB|database|transaction/i.test(message))markDBUnavailable(error);
    }
