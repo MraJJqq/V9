@@ -234,7 +234,7 @@ test("independent backfill repairs incomplete periods, preserves valid rows, and
  try{
   await system.start();
   assert.ok(events.some(event=>event.status==="backfill-series-failed"&&event.retryPending===true),"a single patrol must leave an unconfirmed Gate history boundary pending");
-  const realNow=Date.now,twoHourBoundary=(Math.floor(realNow()/(2*hour))+1)*2*hour;
+  const realNow=Date.now,twoHourBoundary=(Math.floor(realNow()/(2*hour*1000))+1)*2*hour*1000;
   try{
    for(let pass=1;pass<=5&&new Set(events.filter(event=>event.status==="backfill-series-completed").map(event=>event.timeframe)).size<5;pass++){
     // Advance enough for the 30s boundary proof without crossing into a new 2H candle.
