@@ -1,4 +1,34 @@
 /* V9 drawing engine: crayon texture + pause-based shape recognition. */
+/* Pure geometry/data helpers are exported for deterministic integrity tests. */
+const finitePoint=p=>!!p&&Number.isFinite(p.x)&&Number.isFinite(p.y);
+export function validateDrawingStroke(value){
+ if(!value||typeof value!=="object"||!Array.isArray(value.points)||value.points.length<1||value.points.length>100000||!value.points.every(finitePoint))return null;
+ const points=value.points.map(p=>({x:p.x,y:p.y})),shape=value.shape;
+ if(!shape)return{points,shape:null};
+ const validPair=finitePoint(shape.a)&&finitePoint(shape.b);
+ if(shape.type==="line"&&validPair)return{points,shape:{type:"line",a:{...shape.a},b:{...shape.b}}};
+ if(shape.type==="arrow"&&validPair&&Number.isFinite(shape.k)&&Number.isFinite(shape.length)&&shape.length>0&&finitePoint(shape.n)&&Math.hypot(shape.n.x,shape.n.y)>.000001){
+  const nLength=Math.hypot(shape.n.x,shape.n.y);
+  return{points,shape:{type:"arrow",a:{...shape.a},b:{...shape.b},k:shape.k,n:{x:shape.n.x/nLength,y:shape.n.y/nLength},length:shape.length}};
+ }
+ if((shape.type==="rect"||shape.type==="tri")&&Array.isArray(shape.points)&&shape.points.length>=(shape.type==="tri"?3:4)&&shape.points.length<=16&&shape.points.every(finitePoint))return{points,shape:{type:shape.type,points:shape.points.map(p=>({x:p.x,y:p.y}))}};
+ if(shape.type==="ellipse"&&[shape.cx,shape.cy,shape.rx,shape.ry].every(Number.isFinite)&&shape.rx>0&&shape.ry>0)return{points,shape:{type:"ellipse",cx:shape.cx,cy:shape.cy,rx:shape.rx,ry:shape.ry}};
+ return{points,shape:null};
+}
+export function scaleDrawingShape(shape,sx,sy){
+ if(!shape)return shape;
+ const point=p=>({x:p.x*sx,y:p.y*sy}),z={...shape};
+ if(z.a)z.a=point(z.a);if(z.b)z.b=point(z.b);if(z.points)z.points=z.points.map(point);
+ if(z.type==="ellipse"){z.cx*=sx;z.cy*=sy;z.rx*=Math.abs(sx);z.ry*=Math.abs(sy);}
+ if(z.type==="arrow"){
+  const n={x:z.n.x*sx,y:z.n.y*sy},factor=Math.hypot(n.x,n.y),dx=(shape.b.x-shape.a.x)*sx,dy=(shape.b.y-shape.a.y)*sy;
+  z.n=factor?{x:n.x/factor,y:n.y/factor}:{x:0,y:1};z.k*=factor;z.length=Math.hypot(dx,dy);
+ }
+ return z;
+}
+export function scaleDrawingStroke(stroke,sx,sy){
+ return{...stroke,points:stroke.points.map(p=>({x:p.x*sx,y:p.y*sy})),shape:scaleDrawingShape(stroke.shape,sx,sy)};
+}
 export function mountV9DrawingTools({app,onModeChange=()=>{}}){
  if(!app)throw new TypeError("V9 drawing app root is required");
  const canvas=document.createElement("canvas");canvas.id="v9-drawing-layer";canvas.setAttribute("aria-label","交易图表绘图层");
@@ -104,17 +134,16 @@ export function mountV9DrawingTools({app,onModeChange=()=>{}}){
  function resize(){
   const rect=app.getBoundingClientRect(),nextDpr=Math.min(window.devicePixelRatio||1,2),w=Math.max(1,rect.width),h=Math.max(1,rect.height);
   if(viewW!==w||viewH!==h){const sx=w/viewW,sy=h/viewH;const scalePoint=p=>({x:p.x*sx,y:p.y*sy});
-   const scaleShape=s=>{if(!s)return s;const z={...s};for(const k of ["a","b"])if(z[k])z[k]=scalePoint(z[k]);if(z.points)z.points=z.points.map(scalePoint);if(z.type==="ellipse"){z.cx*=sx;z.cy*=sy;z.rx*=sx;z.ry*=sy;}if(z.type==="arrow"){z.k*=Math.hypot(sx,sy)/Math.SQRT2;z.length*=Math.hypot(sx,sy)/Math.SQRT2;}return z;};
-   strokes=strokes.map(s=>({...s,points:s.points.map(scalePoint),shape:scaleShape(s.shape)}));
-   if(active)active={...active,points:active.points.map(scalePoint),shape:scaleShape(active.shape)};
+   strokes=strokes.map(s=>scaleDrawingStroke(s,sx,sy));
+   if(active)active=scaleDrawingStroke(active,sx,sy);
    viewW=w;viewH=h;save();
   }
   if(dpr!==nextDpr){dpr=nextDpr;makeTile();brushKey="";}canvas.width=Math.round(w*dpr);canvas.height=Math.round(h*dpr);
   canvas.style.width=w+"px";canvas.style.height=h+"px";brushKey="";redraw();
  }
  function load(next){
-  clearHold();active=null;symbol=validSymbol(next)?next:"";
-  try{const data=symbol?JSON.parse(localStorage.getItem(key())||"[]"):[];strokes=Array.isArray(data)?data.filter(s=>Array.isArray(s.points)&&s.points.every(p=>Number.isFinite(p.x)&&Number.isFinite(p.y))):[];}
+  cancelInteractionPointers();clearHold();symbol=validSymbol(next)?next:"";
+  try{const data=symbol?JSON.parse(localStorage.getItem(key())||"[]"):[];strokes=Array.isArray(data)?data.map(validateDrawingStroke).filter(Boolean):[];}
   catch(_){strokes=[];}
   setInk(strokes.length>0);redraw();
  }
@@ -226,7 +255,7 @@ export function mountV9DrawingTools({app,onModeChange=()=>{}}){
    const trash=bar.querySelector("#pd-trash");
    if(trash.classList.contains("off"))return;
    trash.classList.remove("shake");void trash.offsetWidth;trash.classList.add("shake");
-   fire("pd:clear");clearHold();active=null;activeId=null;strokes=[];save();setInk(false);redraw();
+   fire("pd:clear");clearHold();cancelDrawingPointer();active=null;strokes=[];save();setInk(false);redraw();
   }
  }
  // Track the complete toolbar pointer lifecycle; invalidate taps across viewport rotation.
