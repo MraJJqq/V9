@@ -624,6 +624,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
        if(!taskStarted){
         failed.push(task.key);
         emit({status:"backfill-task-state-write-failed",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,key:task.key,error:String(error?.message||error)});
+        if(canWork())scheduleRetry(30000);
         continue;
        }
        if(!canWork()||abort?.signal.aborted){
@@ -639,7 +640,7 @@ export function createV9BackfillSystem({instruments=[],onState=()=>{},onSeriesUp
        const attempt=(prior?.attempt||0)+1,nextRetryAt=Date.now()+retryDelay(attempt);
        failed.push(task.key);
        try{await writeTask(backDB,{id:task.key,...task,status:"failed",attempt,nextRetryAt,lastError:message,updatedAt:Date.now()})}
-       catch(persistError){message+="; task failure state could not be persisted: "+String(persistError?.message||persistError)}
+       catch(persistError){message+="; task failure state could not be persisted: "+String(persistError?.message||persistError);if(canWork())scheduleRetry(30000)}
        emit({status:"backfill-series-failed",symbol:task.symbol,contract:task.contract,timeframe:task.timeframe,error:message,nextRetryAt});
       }
      }
