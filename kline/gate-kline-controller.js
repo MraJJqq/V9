@@ -792,6 +792,8 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
        const twoDB=await getDB();
        twoEma=twoDB?await readEmaSeries(twoKey,persistedTwo.candles,twoDB):null;
       }
+      const twoHourGaps=findCandleGaps(persistedTwo.candles||[],"2H");
+      if(twoHourGaps.length)onState({status:"cache-integrity-mismatch",key:twoKey,contract:sourceContract,timeframe:"2H",gapCount:twoHourGaps.length,gaps:twoHourGaps.slice(0,5),source:"realtime-2h-aggregation-history-check"});
       if(contract===sourceContract&&timeframe==="2H"){
        candles=merge(persistedTwo.candles||[]);loadedKey=twoKey;
        complete=isHistorySnapshotVerified(persistedTwo,candles,"2H");
@@ -865,6 +867,8 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    const persisted=await write(key,fresh,false,"daily-native-rest-update");
    if(persisted!==true)throw new Error("Daily K-line cache persistence is pending");
    const emaResult=await updateEmaCache(key,fresh),snapshot=emaResult.snapshot||await read(key),rows=normalize(snapshot.candles||[],"D");
+   const dailyGaps=findCandleGaps(rows,"D");
+   if(dailyGaps.length)onState({status:"cache-integrity-mismatch",key,contract:nextContract,timeframe:"D",gapCount:dailyGaps.length,gaps:dailyGaps.slice(0,5),source:"daily-native-refresh-history-check"});
    if(emaResult.status==="failed")throw new Error("Daily EMA cache update failed after native REST refresh");
    if(contract===nextContract&&timeframe==="D"&&canWork()){
     candles=rows;loadedKey=key;
@@ -895,7 +899,8 @@ export function createGateKlineController({frame,instruments=[],onState=()=>{},i
    jobs.push(refreshNativeDaily(nextContract).then(Boolean).catch(error=>{onState({contract:nextContract,timeframe:"D",status:"websocket-resync-failed",error:String(error?.message||error)});return false}));
   }
   const outcomes=await Promise.all(jobs);
-  const writeResult=await flushPendingWrites();
+  let writeResult=await flushPendingWrites();
+  for(let attempt=0;attempt<3&&pendingWrites.size>0&&writeResult?.ok!==false;attempt++)writeResult=await flushPendingWrites();
   let gapSeries=0;
   for(const item of series){
    if(!canWork())return false;
